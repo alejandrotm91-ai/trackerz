@@ -263,18 +263,49 @@ export function MasterXlsSheetView({
   ], [weeksShown]);
   const columnaPorKey = useMemo(() => new Map(columnasFiltro.map(c => [c.key, c])), [columnasFiltro]);
   // Las columnas semanales se evalúan solo sobre la propia partida (el valor de una p6 es la suma de sus rubros).
+  // Status de la actividad = columna «p6» de la pestaña cdo del Master (Completed / In Progress / Not Started / p6),
+  // por Activity ID (también el de los rubros de las p6); las partidas de M₃ no lo traen.
+  const SIN_STATUS = '(sin status)';
+  const [filterStatus, setFilterStatus] = useState<string>('all');
+  const statusPorId = useMemo(() => {
+    const r = new Map<string, string>();
+    for (const a of actividades || []) {
+      if (a.activityId) r.set(String(a.activityId).trim(), String(a.status || '').trim());
+      for (const h of a.hijosP6 || []) if (h.activityId) r.set(String(h.activityId).trim(), String(h.status || '').trim());
+    }
+    return r;
+  }, [actividades]);
+  const statusDe = (n: MasterHierarchyNode) => statusPorId.get(String(n.activityId || '').trim()) || SIN_STATUS;
+  const opcionesStatus = useMemo(() => {
+    const c = new Map<string, number>();
+    for (const n of hojasTodas) c.set(statusDe(n), (c.get(statusDe(n)) || 0) + 1);
+    const orden = ['Not Started', 'In Progress', 'Completed', 'p6'];
+    return [...c].sort(([a], [b]) => {
+      const ia = orden.indexOf(a), ib = orden.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hojasTodas, statusPorId]);
   const predicadoHoja = useMemo(() => {
     const esSemana = (k: string) => k.startsWith('wq_') || k.startsWith('wv_');
     const pFijas = construirPredicado(filtrosCol, columnasFiltro.filter(c => !esSemana(c.key)), hojasTodas);
     const pSemana = construirPredicado(filtrosCol, columnasFiltro.filter(c => esSemana(c.key)), hojasTodas);
-    if (!pFijas && !pSemana) return undefined;
+    // Status: la propia partida o, en los rubros, su actividad p6
+    const pStatus = filterStatus === 'all' ? undefined : (n: MasterHierarchyNode) => {
+      if (statusDe(n) === filterStatus) return true;
+      const padre = n.parentKey ? nodeMap?.get(n.parentKey) : undefined;
+      return !!(padre && !padre.esHoja && padre.activityId && statusDe(padre) === filterStatus);
+    };
+    if (!pFijas && !pSemana && !pStatus) return undefined;
     return (n: MasterHierarchyNode) => {
+      if (pStatus && !pStatus(n)) return false;
       if (pSemana && !pSemana(n)) return false;
       if (!pFijas || pFijas(n)) return true;
       const padre = n.parentKey ? nodeMap?.get(n.parentKey) : undefined;
       return !!(padre && !padre.esHoja && padre.activityId && pFijas(padre));
     };
-  }, [filtrosCol, hojasTodas, nodeMap, columnasFiltro]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtrosCol, hojasTodas, nodeMap, columnasFiltro, filterStatus, statusPorId]);
   const filtrosActivos = Object.entries(filtrosCol).filter(([k, f]) => columnaPorKey.has(k) && filtroActivo(f));
   const cabeceraFiltro = (key: string, contenido: React.ReactNode, alinear: 'izq' | 'der' | 'centro' = 'izq') => {
     const col = columnaPorKey.get(key)!;
@@ -1279,7 +1310,7 @@ export function MasterXlsSheetView({
               />
             </div>
             {(() => {
-              const hay = !!searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filtrosActivos.length > 0;
+              const hay = !!searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus !== 'all' || filtrosActivos.length > 0;
               return (
                 <>
                 <button id="m3-buscar" type="button" onClick={abrirBuscador} title="Buscar en la hoja (Ctrl+F): WBS, id.Orig, Activity ID o descripción, también en lo plegado"
@@ -1287,8 +1318,8 @@ export function MasterXlsSheetView({
                   <Search className="w-3.5 h-3.5" />Buscar
                 </button>
                 <button id="m3-quitar-filtros" type="button" disabled={!hay}
-                  onClick={() => { setSearchTerm(''); setFilterSubc('all'); setFilterAvance('all'); setFiltrosCol({}); }}
-                  title="Quitar todos los filtros: búsqueda, SubC, avance y filtros de columna"
+                  onClick={() => { setSearchTerm(''); setFilterSubc('all'); setFilterAvance('all'); setFilterStatus('all'); setFiltrosCol({}); }}
+                  title="Quitar todos los filtros: búsqueda, SubC, status, avance y filtros de columna"
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border text-xs font-bold ${hay ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100 cursor-pointer' : 'bg-white border-slate-200 text-slate-300 cursor-default'}`}>
                   <FilterX className="w-3.5 h-3.5" /> Quitar filtros
                 </button>
@@ -1367,6 +1398,21 @@ export function MasterXlsSheetView({
                     <option value="all">👷 Todos SubC</option>
                     {subcontratistasList.map(s => (
                       <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                )}
+                {/* Status de la actividad (columna «p6» de la pestaña cdo) */}
+                {opcionesStatus.length > 0 && (
+                  <select
+                    id="m3-status"
+                    value={filterStatus}
+                    onChange={e => setFilterStatus(e.target.value)}
+                    title="Status de la actividad: columna «p6» de la pestaña cdo del Master (en los rubros de una p6, el suyo o el de su p6)"
+                    className={`border rounded-xl px-2 py-1 text-xs font-semibold outline-none ${filterStatus !== 'all' ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-700'}`}
+                  >
+                    <option value="all">🏷️ Todos status</option>
+                    {opcionesStatus.map(([st, n]) => (
+                      <option key={st} value={st}>{st} ({n.toLocaleString('es-EC')})</option>
                     ))}
                   </select>
                 )}
@@ -1550,7 +1596,7 @@ export function MasterXlsSheetView({
             <button type="button" title="Siguiente (Enter)" disabled={!hallados.length} onClick={() => irAHallado(posBuscar + 1)}
               className="p-1 rounded hover:bg-slate-100 disabled:opacity-40 cursor-pointer"><ChevronDown className="w-4 h-4" /></button>
             <button type="button" title="Cerrar (Esc)" onClick={cerrarBuscador} className="p-1 rounded hover:bg-slate-100 cursor-pointer"><X className="w-4 h-4" /></button>
-            {textoBuscar && !hallados.length && (filtrosActivos.length > 0 || searchTerm || filterSubc !== 'all' || filterAvance !== 'all') && (
+            {textoBuscar && !hallados.length && (filtrosActivos.length > 0 || searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus !== 'all') && (
               <span className="text-[10px] text-amber-700">hay filtros activos</span>
             )}
           </div>
