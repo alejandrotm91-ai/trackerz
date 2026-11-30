@@ -700,8 +700,48 @@ export const VistaCashflow: React.FC<{
   return (
     <div id="p6-vista-recursos" className="flex-1 flex flex-col min-h-0 bg-white">
       {/* Barra de opciones */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 border-b border-[#D5DEE2] bg-[#F7F8FA] text-[11px] text-[#14212A]">
-        <span className="font-semibold text-[12px]">Cashflow</span>
+      <div className="flex items-start gap-3 px-3 py-1.5 border-b border-[#D5DEE2] bg-[#F7F8FA] text-[11px] text-[#14212A]">
+        {/* Título y, debajo, el desplegable Certification (cálculo y «Show only») */}
+        <div className="flex flex-col items-start gap-1 shrink-0">
+          <span className="font-semibold text-[12px] leading-[22px]">Cashflow</span>
+            {aj.regla && (
+              <div ref={menuCertRef} className="relative">
+                <button id="p6-cf-cert-menu" onClick={() => setVerMenuCert(v => !v)} disabled={!certFam}
+                  title={certFam ? 'Certification (Planillas): how the equipment Remaining is calculated and which items to show' : 'No Certification (Planillas) loaded with the Master'}
+                  className={`px-2 py-0.5 rounded border text-[11px] cursor-pointer flex items-center gap-1 disabled:opacity-50 ${aj.verCert !== 'todo' && aj.remCert && certFam ? 'bg-[#FFF2C2] border-[#E3B505] text-[#6B5200] font-semibold' : aj.remCert && certFam ? 'bg-[#E0E3F5] border-[#B9BEEA] text-[#312E81]' : 'bg-white border-[#C3C3C3]'}`}>
+                  Certification{!certFam ? '' : !aj.remCert ? ': off' : aj.verCert === 'cert' ? ` · only certified (${certFam.size})` : aj.verCert === 'sinCert' ? ` · only without certification (${sinCertFam.length})` : aj.verCert === 'terminados' ? ` · only finished & certified (${nAnul})` : ` (${certFam.size})`}
+                  {verMenuCert ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                </button>
+                {verMenuCert && certFam && (
+                  <div id="p6-cf-cert-panel" className="absolute left-0 top-full mt-1 z-[30] bg-white border border-[#C3C3C3] rounded-lg shadow-xl p-2.5 w-[430px] text-[11px] flex flex-col gap-1.5">
+                    <div className="text-[10px] uppercase tracking-wide text-[#5A6A74] font-semibold">Calculation</div>
+                    <label className="flex items-start gap-1.5 cursor-pointer" title="Equipment Remaining from the Certification (Planillas, column H = «32. Variacion»): what is not yet certified of the 80 % is billed at the freight start (already started → next month) and of the 20 % with the installation rule; the rest keep the T₃ rule">
+                      <input id="p6-cf-cert" type="checkbox" className="mt-0.5" checked={aj.remCert} onChange={e => set('remCert', e.target.checked)} />
+                      <span>Remaining from Certification <span className="text-[#5A6A74]">({certFam.size} items matched; the «cert n %» tag in their rows)</span></span>
+                    </label>
+                    <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Equipment items finished in T₃ (purchase, freight and installation completed) with a certification below 100 % (e.g. 16.8.4.1): what is not certified is a quantification error, so they get no Remaining">
+                      <input id="p6-cf-sin-rem-terminados" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.sinRemTerminados} onChange={e => set('sinRemTerminados', e.target.checked)} />
+                      <span>Finished &amp; certified → no remaining <span className="text-[#5A6A74]">({nAnul} · {fmt(totAnul)})</span></span>
+                    </label>
+                    <div className="text-[10px] uppercase tracking-wide text-[#5A6A74] font-semibold mt-1 border-t border-[#EEF0F2] pt-1.5">Show only</div>
+                    <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Only the equipment items (.D / .E / .F) matched with the Certification: table, chart, cards and Excel">
+                      <input id="p6-cf-solo-cert" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.verCert === 'cert'} onChange={e => set('verCert', e.target.checked ? 'cert' : 'todo')} />
+                      <span>Certified items <span className="text-[#5A6A74]">({certFam.size})</span></span>
+                    </label>
+                    <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Only the equipment items (.D / .E / .F) with no match in the Certification (no «32. Variacion», H not in the Sábana or contract 0): they keep the T₃ rule">
+                      <input id="p6-cf-solo-sin-cert" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.verCert === 'sinCert'} onChange={e => set('verCert', e.target.checked ? 'sinCert' : 'todo')} />
+                      <span>Without certification <span className="text-[#5A6A74]">({sinCertFam.length})</span></span>
+                    </label>
+                    <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Only the finished & certified items, with the Remaining that is not certified (not removed while this is on), to review them and update the contract">
+                      <input id="p6-cf-solo-terminados" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.verCert === 'terminados'} onChange={e => set('verCert', e.target.checked ? 'terminados' : 'todo')} />
+                      <span>Finished &amp; certified, with their remaining to review <span className="text-[#5A6A74]">({nAnul} · {fmt(totAnul)})</span></span>
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 flex-1 min-w-0">
         <label className="flex items-center gap-1">Group by
           <select id="p6-cf-agrupar" value={aj.agrupar} onChange={e => { set('agrupar', e.target.value as Agrupar); setAbiertos(new Set()); }} className="border border-[#C3C3C3] rounded px-1 py-0.5 bg-white">
             {AGRUPAR.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
@@ -777,42 +817,6 @@ export const VistaCashflow: React.FC<{
           )}
         </div>
         {aj.regla && (
-          <div ref={menuCertRef} className="relative">
-            <button id="p6-cf-cert-menu" onClick={() => setVerMenuCert(v => !v)} disabled={!certFam}
-              title={certFam ? 'Certification (Planillas): how the equipment Remaining is calculated and which items to show' : 'No Certification (Planillas) loaded with the Master'}
-              className={`px-2 py-0.5 rounded border text-[11px] cursor-pointer flex items-center gap-1 disabled:opacity-50 ${aj.verCert !== 'todo' && aj.remCert && certFam ? 'bg-[#FFF2C2] border-[#E3B505] text-[#6B5200] font-semibold' : aj.remCert && certFam ? 'bg-[#E0E3F5] border-[#B9BEEA] text-[#312E81]' : 'bg-white border-[#C3C3C3]'}`}>
-              Certification{!certFam ? '' : !aj.remCert ? ': off' : aj.verCert === 'cert' ? ` · only certified (${certFam.size})` : aj.verCert === 'sinCert' ? ` · only without certification (${sinCertFam.length})` : aj.verCert === 'terminados' ? ` · only finished & certified (${nAnul})` : ` (${certFam.size})`}
-              {verMenuCert ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-            </button>
-            {verMenuCert && certFam && (
-              <div id="p6-cf-cert-panel" className="absolute left-0 top-full mt-1 z-[30] bg-white border border-[#C3C3C3] rounded-lg shadow-xl p-2.5 w-[430px] text-[11px] flex flex-col gap-1.5">
-                <div className="text-[10px] uppercase tracking-wide text-[#5A6A74] font-semibold">Calculation</div>
-                <label className="flex items-start gap-1.5 cursor-pointer" title="Equipment Remaining from the Certification (Planillas, column H = «32. Variacion»): what is not yet certified of the 80 % is billed at the freight start (already started → next month) and of the 20 % with the installation rule; the rest keep the T₃ rule">
-                  <input id="p6-cf-cert" type="checkbox" className="mt-0.5" checked={aj.remCert} onChange={e => set('remCert', e.target.checked)} />
-                  <span>Remaining from Certification <span className="text-[#5A6A74]">({certFam.size} items matched; the «cert n %» tag in their rows)</span></span>
-                </label>
-                <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Equipment items finished in T₃ (purchase, freight and installation completed) with a certification below 100 % (e.g. 16.8.4.1): what is not certified is a quantification error, so they get no Remaining">
-                  <input id="p6-cf-sin-rem-terminados" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.sinRemTerminados} onChange={e => set('sinRemTerminados', e.target.checked)} />
-                  <span>Finished &amp; certified → no remaining <span className="text-[#5A6A74]">({nAnul} · {fmt(totAnul)})</span></span>
-                </label>
-                <div className="text-[10px] uppercase tracking-wide text-[#5A6A74] font-semibold mt-1 border-t border-[#EEF0F2] pt-1.5">Show only</div>
-                <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Only the equipment items (.D / .E / .F) matched with the Certification: table, chart, cards and Excel">
-                  <input id="p6-cf-solo-cert" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.verCert === 'cert'} onChange={e => set('verCert', e.target.checked ? 'cert' : 'todo')} />
-                  <span>Certified items <span className="text-[#5A6A74]">({certFam.size})</span></span>
-                </label>
-                <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Only the equipment items (.D / .E / .F) with no match in the Certification (no «32. Variacion», H not in the Sábana or contract 0): they keep the T₃ rule">
-                  <input id="p6-cf-solo-sin-cert" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.verCert === 'sinCert'} onChange={e => set('verCert', e.target.checked ? 'sinCert' : 'todo')} />
-                  <span>Without certification <span className="text-[#5A6A74]">({sinCertFam.length})</span></span>
-                </label>
-                <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Only the finished & certified items, with the Remaining that is not certified (not removed while this is on), to review them and update the contract">
-                  <input id="p6-cf-solo-terminados" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.verCert === 'terminados'} onChange={e => set('verCert', e.target.checked ? 'terminados' : 'todo')} />
-                  <span>Finished &amp; certified, with their remaining to review <span className="text-[#5A6A74]">({nAnul} · {fmt(totAnul)})</span></span>
-                </label>
-              </div>
-            )}
-          </div>
-        )}
-        {aj.regla && (
           <label className="flex items-center gap-1" title="Freight billing cut-off: a freight billing (80 %) dated after this day of the month moves to the 1st of the next month. 0 = no cut-off.">
             Freight cut-off day
             <input id="p6-cf-corte" type="number" min={0} max={31} value={aj.corteFlete}
@@ -824,6 +828,7 @@ export const VistaCashflow: React.FC<{
           <button className={boton(false)} onClick={() => abrirNivel(1)}>Collapse</button>
           <button className={boton(false)} onClick={() => abrirNivel(9)}>Expand groups</button>
           <button id="p6-cf-exportar" className={`${boton(false)} flex items-center gap-1`} onClick={exportar} disabled={exportando}><Download className="w-3 h-3" />{exportando ? 'Exporting…' : 'Export Excel'}</button>
+        </div>
         </div>
       </div>
 
