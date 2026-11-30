@@ -1035,7 +1035,7 @@ export const VistaCashflow: React.FC<{
                   return (
                     <div key={s} className="flex text-[10.5px]" style={{ height: FILA }}>
                       <div className={`sticky left-0 z-[5] flex border-r border-[#D5DEE2] ${fondo}`} style={{ width: ANCHO_IZQ }}>
-                        <div className="flex items-center overflow-hidden" style={{ width: ANCHO_NOMBRE, paddingLeft: 4 + Math.max(0, nivel) * 10 }}>
+                        <div className="flex items-center overflow-hidden" style={{ width: ANCHO_NOMBRE, paddingLeft: 2 + Math.max(0, nivel) * 4 }}>
                           {si === 0 && (
                             <>
                               {tieneHijos ? (
@@ -1043,7 +1043,7 @@ export const VistaCashflow: React.FC<{
                                   onClick={() => setAbiertos(a => { const x = new Set(a); if (x.has(n!.key)) x.delete(n!.key); else x.add(n!.key); return x; })}>
                                   {abierto ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                                 </button>
-                              ) : <span className="w-4 shrink-0" />}
+                              ) : <span className={esNodo ? "w-4 shrink-0" : "w-0.5 shrink-0"} />}
                               <span className={`truncate ${esNodo ? 'font-semibold' : ''}`} title={etiqueta}>{etiqueta}</span>
                               {!esNodo && aj.regla && fletesFam.has(fl.i) && <span className="ml-1 text-[9px] px-1 rounded bg-[#FFF2C2] text-[#8A6D00] shrink-0" title="Freight row: bills its own 20 % plus the purchase (.D) 60 % on the day the freight starts">80 %</span>}
                               {!esNodo && aj.regla && flujo?.instalaciones.has(fl.i) && <span className="ml-1 text-[9px] px-1 rounded bg-[#E3F1EA] text-[#2B7F52] shrink-0" title={`Equipment installation: ${PI} % billed on the start day, ${PF} % on the finish day`}>{PI}/{PF}</span>}
