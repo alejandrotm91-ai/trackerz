@@ -492,8 +492,16 @@ export function udfsDeActividad(m: ModeloP6, i: number): CampoUdf[] {
     .sort((a, b) => a.etiqueta.localeCompare(b.etiqueta, 'es', { numeric: true }));
 }
 
-/** Pone (o borra, si el valor queda vacío) un campo de usuario de la actividad i. */
-export function ponerUdf(m: ModeloP6, i: number, udfTypeId: string, valor: string, log: Cambio[]): string | null {
+/** Índice de UDFVALUE por «task_id|udf_type_id» → fila, para cambios en bloque (lo mantiene `ponerUdf`). */
+export function indiceUdf(m: ModeloP6): Map<string, string[]> {
+  const valores = m.xer.tablas.get('UDFVALUE');
+  const r = new Map<string, string[]>();
+  for (const f of valores?.filas || []) r.set(`${celda(valores!, f, 'fk_id')}|${celda(valores!, f, 'udf_type_id')}`, f);
+  return r;
+}
+
+/** Pone (o borra, si el valor queda vacío) un campo de usuario de la actividad i. Con `indice` (de `indiceUdf`) no recorre la tabla. */
+export function ponerUdf(m: ModeloP6, i: number, udfTypeId: string, valor: string, log: Cambio[], indice?: Map<string, string[]>): string | null {
   const tipos = m.xer.tablas.get('UDFTYPE');
   const valores = m.xer.tablas.get('UDFVALUE');
   if (!tipos || !valores) return 'This XER has no user defined fields.';
@@ -510,13 +518,14 @@ export function ponerUdf(m: ModeloP6, i: number, udfTypeId: string, valor: strin
     if (!Number.isFinite(n)) return `«${valor}» is not a number.`;
     v = String(tipo === 'FT_INT' ? Math.round(n) : n);
   }
-  const k = valores.filas.findIndex(f => celda(valores, f, 'fk_id') === taskId && celda(valores, f, 'udf_type_id') === udfTypeId);
-  const antes = k >= 0 ? celda(valores, valores.filas[k], col) : '';
+  const clave = `${taskId}|${udfTypeId}`;
+  const existente = indice ? indice.get(clave) : valores.filas.find(f => celda(valores, f, 'fk_id') === taskId && celda(valores, f, 'udf_type_id') === udfTypeId);
+  const antes = existente ? celda(valores, existente, col) : '';
   if (antes === v) return null;
   if (v === '') {
-    if (k >= 0) valores.filas.splice(k, 1);
-  } else if (k >= 0) {
-    ponerCelda(valores, valores.filas[k], col, v);
+    if (existente) { valores.filas.splice(valores.filas.indexOf(existente), 1); indice?.delete(clave); }
+  } else if (existente) {
+    ponerCelda(valores, existente, col, v);
   } else {
     const fila = valores.campos.map(() => '');
     ponerCelda(valores, fila, 'udf_type_id', udfTypeId);
@@ -524,6 +533,7 @@ export function ponerUdf(m: ModeloP6, i: number, udfTypeId: string, valor: strin
     ponerCelda(valores, fila, 'proj_id', celda(t, fa, 'proj_id'));
     ponerCelda(valores, fila, col, v);
     valores.filas.push(fila);
+    indice?.set(clave, fila);
   }
   registrar(log, celda(t, fa, 'task_code'), `UDF ${etq}`, antes, v);
   return null;

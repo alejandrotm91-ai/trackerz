@@ -23,6 +23,7 @@ import { DesplegableVistas, useNombresVistas } from './nombresVistas';
 import { DialogoCorte } from './corteP6';
 import { DialogoLlegadas } from './llegadasP6';
 import { DialogoSoloMaster } from './soloMasterP6';
+import { compararAtributosMaster, aplicarAtributosMaster } from '../../utils/p6/atributosMaster';
 import { useMasterVivo, FUENTE_LABEL } from '../../utils/masterLive';
 import { DialogoCalendarios } from './calendariosP6';
 import { DialogoCuadrillas, useMatrizPersonal } from './cuadrillasP6';
@@ -986,19 +987,32 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     const cantidad = new Map<string, number | null>();
     for (const [id, a] of idxMaster) cantidad.set(id, cantidadParaUnits(id, a));
     const prev = cargarUnidadesMaster(m, cantidad, false, []);
-    if (!prev.cambian) { mostrar(`Budgeted Units already match the Master (${prev.iguales.toLocaleString('en-US')} activities). Nothing to load.`); return; }
+    // Atributos: campos de usuario de T₃ que se llaman igual que las columnas del Master (ver atributosMaster.ts)
+    const atr = compararAtributosMaster(m, actividadesMaster ?? []);
+    if (!prev.cambian && !atr.cambios.length) { mostrar(`Budgeted Units and attributes already match the Master (${prev.iguales.toLocaleString('en-US')} activities). Nothing to load.`); return; }
     const est = (k: string) => (prev.porEstado[k] ?? 0).toLocaleString('en-US');
-    if (!window.confirm(`Load Budgeted Units from the Master «Cantidad» column?\n\n`
-      + `• ${prev.cambian.toLocaleString('en-US')} activities will change (Not Started ${est('TK_NotStart')} · In Progress ${est('TK_Active')} · Completed ${est('TK_Complete')})\n`
-      + `• ${prev.iguales.toLocaleString('en-US')} already match\n`
-      + `• Every activity in the Master is overwritten by Activity ID, «p6» included (${prev.conP6.toLocaleString('en-US')}: sum of the «Cantidad» of the rows whose column A is that ID, as in Control de Ejecución; SCAP Tub.Aerea: only rows in «m»)\n`
-      + `• ${prev.aCero.toLocaleString('en-US')} have no «Cantidad» in the Master and will get 0 Budgeted Units\n`
-      + `• ${prev.sinMaster.toLocaleString('en-US')} not in the Master (not changed) · ${prev.sinAsignacion.toLocaleString('en-US')} without resource assignment\n\n`
-      + `Remaining Units: Not Started = Budgeted; In Progress = Budgeted − Actual, or Budgeted × (1 − Physical %) when no actual units are recorded (${prev.enCursoRem.toLocaleString('en-US')} in progress adjusted); Completed unchanged. Actual units and costs are not changed.`)) return;
+    const n = (x: number) => x.toLocaleString('en-US');
+    const lineasAtr = atr.porCampo.filter(c => c.cambian || c.soloT3).map(c => `   ${c.etiqueta}: ${n(c.cambian)} change${c.cambian === 1 ? '' : 's'}${c.soloT3 ? ` (${n(c.soloT3)} only in T₃, kept)` : ''}`);
+    if (!window.confirm(`Load from the Master (by Activity ID)?\n\n`
+      + `BUDGETED UNITS («Cantidad»)\n`
+      + (prev.cambian
+        ? `• ${n(prev.cambian)} activities will change (Not Started ${est('TK_NotStart')} · In Progress ${est('TK_Active')} · Completed ${est('TK_Complete')})\n`
+          + `• ${n(prev.iguales)} already match\n`
+          + `• Every activity in the Master is overwritten by Activity ID, «p6» included (${n(prev.conP6)}: sum of the «Cantidad» of the rows whose column A is that ID, as in Control de Ejecución; SCAP Tub.Aerea: only rows in «m»)\n`
+          + `• ${n(prev.aCero)} have no «Cantidad» in the Master and will get 0 Budgeted Units\n`
+          + `• ${n(prev.sinMaster)} not in the Master (not changed) · ${n(prev.sinAsignacion)} without resource assignment\n`
+          + `Remaining Units: Not Started = Budgeted; In Progress = Budgeted − Actual, or Budgeted × (1 − Physical %) when no actual units are recorded (${n(prev.enCursoRem)} in progress adjusted); Completed unchanged. Actual units and costs are not changed.\n`
+        : `• Already match (${n(prev.iguales)} activities)\n`)
+      + `\nATTRIBUTES (User Defined fields with the same name as the Master columns)\n`
+      + (atr.cambios.length
+        ? `• ${n(atr.cambios.length)} values will change in ${n(new Set(atr.cambios.map(c => c.i)).size)} activities:\n${lineasAtr.join('\n')}\n`
+          + `• Empty in the Master: the T₃ value is kept`
+        : `• Already match`))) return;
     const log = [...cambios];
-    const res = cargarUnidadesMaster(m, cantidad, true, log);
+    const res = prev.cambian ? cargarUnidadesMaster(m, cantidad, true, log) : prev;
+    const errores = aplicarAtributosMaster(m, atr.cambios, log);
     marcarCambio(log);
-    mostrar(`Budgeted Units loaded from the Master in ${res.cambian.toLocaleString('en-US')} activities (${res.aCero.toLocaleString('en-US')} set to 0: no «Cantidad» in the Master). Press «Save» to keep them.`);
+    mostrar(`Loaded from the Master: Budgeted Units in ${n(prev.cambian ? res.cambian : 0)} activities${prev.cambian && res.aCero ? ` (${n(res.aCero)} set to 0)` : ''} · ${n(atr.cambios.length - errores.length)} attribute values${errores.length ? ` (${errores.length} with problems: ${errores.slice(0, 2).join('; ')})` : ''}. Press «Save» to keep them.`);
   };
 
   // El botón Filter se resalta solo con los filtros de su menú (Critical y Longest tienen sus botones)
@@ -1645,8 +1659,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                 {filtro && <button onClick={() => { setFiltro(''); setFiltroTmp(''); }} className="text-[#5A6A74] hover:text-red-600 cursor-pointer">Clear search ✕</button>}
                 {editable && hayMaster && (
                   <button onClick={cargarUnidades} className="px-2 py-1.5 border border-[#D5DEE2] rounded-lg hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-1"
-                    title="Load the Budgeted Units of each activity's material resource («Venta») from the Master «Cantidad» column, linked by Activity ID (overwrites every activity in the Master, «p6» included; no «Cantidad» = 0)">
-                    <Download className="w-3.5 h-3.5" /> Units ← Master
+                    title="Load from the Master, linked by Activity ID: the Budgeted Units of each activity's material resource («Venta») from the «Cantidad» column (overwrites every activity in the Master, «p6» included; no «Cantidad» = 0) and the attributes — the User Defined fields with the same name as the Master columns: 01.Grupos, 02.Ubicacion, 03.Proceso, 04.Partidas, 05.Tipo, 06.CAP, 07.SCAP, 08.Unit, 10.Componente, 11.SubC, 29. Resp, 30.Unidad (UND), 32. Variacion (id.Orig), 36.P.Ac (empty in the Master = kept)">
+                    <Download className="w-3.5 h-3.5" /> Units &amp; attributes ← Master
                   </button>
                 )}
                 <div className="ml-auto flex items-center gap-1 text-[#5A6A74]">
