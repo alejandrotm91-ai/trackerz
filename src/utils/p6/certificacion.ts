@@ -39,8 +39,11 @@ export interface CertFamilia {
 export function cruzarCertificacion(m: ModeloP6, hojas: PlanillaItem[], familias: Map<number, number>): Map<number, CertFamilia> {
   const t = m.task;
   const eq = hojas.filter(h => h.tipoG === 'EQ' || h.tipoG === 'EE');
+  // Todas las hojas de la Sábana (EQ, EE, OC…): una partida de equipo puede certificarse en la de obra civil con
+  // la misma H (p. ej. CP-S-123: 16.3.3.3.2.14 en EE sin certificar y 24.271 / 24.273 en OC con lo certificado;
+  // decisión del 30-nov-2026)
   const porH = new Map<string, PlanillaItem[]>();
-  for (const h of eq) { const k = normLlave(h.partida); if (!k) continue; if (!porH.has(k)) porH.set(k, []); porH.get(k)!.push(h); }
+  for (const h of hojas) { const k = normLlave(h.partida); if (!k) continue; if (!porH.has(k)) porH.set(k, []); porH.get(k)!.push(h); }
   const porCodCert = new Map(eq.map(h => [String(h.cod).trim(), h]));
   const capitulo = (c: string) => String(c).trim().split('.')[0];
 
@@ -61,22 +64,30 @@ export function cruzarCertificacion(m: ModeloP6, hojas: PlanillaItem[], familias
   });
   const reclamadas = new Set(fams.map(f => f.k).filter(Boolean));
 
+  // Capítulos (primer tramo del Activity ID) de las familias que reclaman cada H: solo si hay más de uno se reparten
+  // las filas por capítulo (ids duplicados de la partida 16); si no, la familia toma todas las filas de su H
+  const capsPorH = new Map<string, Set<string>>();
+  for (const f of fams) if (f.k) { if (!capsPorH.has(f.k)) capsPorH.set(f.k, new Set()); capsPorH.get(f.k)!.add(capitulo(f.base)); }
+  const filasDe = (k: string, base: string): { filas: PlanillaItem[]; porCapitulo: boolean } => {
+    const todas = porH.get(k) || [];
+    if ((capsPorH.get(k)?.size || 0) < 2) return { filas: todas, porCapitulo: false };
+    const cap = todas.filter(h => capitulo(h.cod) === capitulo(base));
+    return cap.length ? { filas: cap, porCapitulo: true } : { filas: todas, porCapitulo: false };
+  };
+
   // Filas de la Sábana de cada familia
   const elegidas = new Map<number, { filas: PlanillaItem[]; via: CertFamilia['via']; grupo: string }>();
   for (const f of fams) {
     let filas: PlanillaItem[] = [], via: CertFamilia['via'] = 'H', k = f.k;
     if (k && porH.has(k)) {
-      const todas = porH.get(k)!;
-      const cap = todas.filter(h => capitulo(h.cod) === capitulo(f.base));
-      filas = cap.length && cap.length < todas.length ? cap : todas;
-      if (cap.length && cap.length < todas.length) via = 'H (capítulo)';
+      const r = filasDe(k, f.base);
+      filas = r.filas;
+      if (r.porCapitulo) via = 'H (capítulo)';
     } else {
       const h = porCodCert.get(f.base);
       const kh = h ? normLlave(h.partida) : '';
       if (h && kh && !reclamadas.has(kh)) {
-        const todas = porH.get(kh) || [h];
-        const cap = todas.filter(x => capitulo(x.cod) === capitulo(f.base));
-        filas = cap.length ? cap : todas; via = 'cod'; k = kh;
+        filas = porH.get(kh) || [h]; via = 'cod'; k = kh;
       }
     }
     if (filas.length) elegidas.set(f.iD, { filas, via, grupo: `${k}|${filas.map(h => h.cod).sort().join(',')}` });
