@@ -2261,7 +2261,7 @@ const VistaWbs: React.FC<{
 /** Panel inferior «Activity Usage» (como el Usage Spreadsheet de P6): valores por período de cada fila. */
 /** Configuración del panel Activity Usage (vive en el componente principal para guardarla en los Layouts). */
 export interface CfgUso { medida: MedidaUso; vistaRec: 'personnel' | 'crews'; series: SerieUso[]; acumulado: boolean; alto: number }
-export const CFG_USO_DEF: CfgUso = { medida: 'cost', vistaRec: 'personnel', series: ['b', 'r', 'a'], acumulado: false, alto: 280 };
+export const CFG_USO_DEF: CfgUso = { medida: 'cost', vistaRec: 'personnel', series: ['b', 'a', 'r'], acumulado: false, alto: 280 };
 
 /** Filtro global de fase (barra superior): misma regla que Procura / Flete / Montaje / Construcción del Gantt del Master. */
 const FASES_GLOBALES = [
@@ -2343,7 +2343,8 @@ const PanelUso: React.FC<{
     const s2 = subcDe(i);
     return tamManual[s2] ?? estCuad.get(s2)?.estimado ?? tamDefecto;
   }, [vistaRec, subcDe, tamManual, estCuad, tamDefecto]);
-  const series = cfg.series;
+  // Siempre Budgeted, Actual y Remaining, en ese orden (aunque el ajuste o un layout guardado traiga otro)
+  const series = (['b', 'a', 'r'] as SerieUso[]).filter(k => cfg.series.includes(k));
   const setSeries = (f: SerieUso[] | ((s: SerieUso[]) => SerieUso[])) => setCfg(c => ({ ...c, series: typeof f === 'function' ? f(c.series) : f }));
   const acumulado = cfg.acumulado;
   const setAcumulado = (x: boolean) => setCfg(c => ({ ...c, acumulado: x }));
@@ -2451,9 +2452,9 @@ const PanelUso: React.FC<{
             </button>
           </>
         )}
-        {(['b', 'r', 'a'] as SerieUso[]).map(k => (
+        {(['b', 'a', 'r'] as SerieUso[]).map(k => (
           <label key={k} className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={series.includes(k)} onChange={e => setSeries(sx => (e.target.checked ? (['b', 'r', 'a'] as SerieUso[]).filter(z => sx.includes(z) || z === k) : sx.filter(z => z !== k)))} />
+            <input type="checkbox" checked={series.includes(k)} onChange={e => setSeries(sx => (e.target.checked ? (['b', 'a', 'r'] as SerieUso[]).filter(z => sx.includes(z) || z === k) : sx.filter(z => z !== k)))} />
             <span title={k === 'b' ? `Spread over the baseline dates in use: ${nombreLB} (activities without baseline: their planned dates)` : undefined}>{NOMBRE_SERIE[k]}</span>
           </label>
         ))}
