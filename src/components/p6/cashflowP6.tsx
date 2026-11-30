@@ -467,10 +467,46 @@ export const VistaCashflow: React.FC<{
       const totSerie = seriesV.map(([sr]) => valores(raiz, sr));
       const perExp = (perSel == null ? lim.etq.map((_, k) => k) : [perSel]).filter(k => totSerie.some(v => Math.abs(v[k]) >= 0.005));
       const cabNiveles = [...nivelesCab, ...(conSubc ? ['SubC'] : [])];
-      const cab = [AGRUPAR.find(x => x[0] === aj.agrupar)![1], 'Series', 'Total', 'Not billable', ...perExp.map(k => lim.etq[k]), ...cabNiveles];
+      // Columnas: nombre, Activity ID, 32. Variacion, Contract (Certificación), serie, Total, Not billable, períodos, niveles
+      const C_SER = 5, C_TOT = 6, C_PEND = 7, P0 = 8, PN = P0 + perExp.length - 1;
+      const cab = [AGRUPAR.find(x => x[0] === aj.agrupar)![1], 'Activity ID', '32. Variacion', 'Contract (Certification)', 'Series', 'Total', 'Not billable', ...perExp.map(k => lim.etq[k]), ...cabNiveles];
+      // «32. Variacion» de cada actividad
+      const tipos = m.xer.tablas.get('UDFTYPE'), valoresUdf = m.xer.tablas.get('UDFVALUE');
+      const tv = tipos?.filas.find(f => celda(tipos, f, 'table_name') === 'TASK' && celda(tipos, f, 'udf_type_label') === '32. Variacion');
+      const idVar = tv ? celda(tipos!, tv, 'udf_type_id') : null;
+      const variacion = new Map<string, string>();
+      for (const f of valoresUdf?.filas || []) if (celda(valoresUdf!, f, 'udf_type_id') === idVar) variacion.set(celda(valoresUdf!, f, 'fk_id'), celda(valoresUdf!, f, 'udf_text') || celda(valoresUdf!, f, 'udf_number'));
+      // Contrato de la Certificación (Σ contrato de sus filas de la Sábana) en la fila del flete .E de cada familia
+      // (la que cobra el 80 %); si varias familias comparten las mismas filas, se reparte según su Budgeted D + E + F
+      // para no contarlo dos veces al sumar los grupos.
+      const contratoAct = new Map<number, number>();
+      if (certFam) {
+        const tot = totalesCosto(m, 'cost');
+        const bDe = (i: number | null) => (i == null ? 0 : tot.get(celda(m.task, m.task.filas[i], 'task_id'))?.b || 0);
+        const grupos = new Map<string, { i: number; v: number; c: number }[]>();
+        for (const c of certFam.values()) {
+          const k = `${c.partida}|${c.codCert}`;
+          if (!grupos.has(k)) grupos.set(k, []);
+          grupos.get(k)!.push({ i: c.iE ?? c.iD, v: bDe(c.iD) + bDe(c.iE) + bDe(c.iF), c: c.contrato });
+        }
+        for (const fs of grupos.values()) {
+          const sv = fs.reduce((a, f) => a + f.v, 0);
+          for (const f of fs) contratoAct.set(f.i, f.c * (sv > 0 ? f.v / sv : 1 / fs.length));
+        }
+      }
+      const memoContrato = new Map<string, number>();
+      const contratoNodo = (n: Nodo): number => {
+        const c = memoContrato.get(n.key);
+        if (c != null) return c;
+        let x = 0;
+        for (const i of n.acts) x += contratoAct.get(i) || 0;
+        for (const h of n.hijos.values()) x += contratoNodo(h);
+        memoContrato.set(n.key, x);
+        return x;
+      };
       const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet('Cashflow', { views: [{ state: 'frozen', xSplit: 4, ySplit: 1 }], properties: { outlineProperties: { summaryBelow: false, summaryRight: false } } as never });
-      ws.columns = cab.map((_, c) => ({ width: c === 0 ? 60 : c === 1 ? 12 : c < 4 ? 18 : c < 4 + perExp.length ? 15 : 24 }));
+      const ws = wb.addWorksheet('Cashflow', { views: [{ state: 'frozen', xSplit: C_PEND, ySplit: 1 }], properties: { outlineProperties: { summaryBelow: false, summaryRight: false } } as never });
+      ws.columns = cab.map((_, c) => ({ width: c === 0 ? 55 : c === 1 || c === 2 ? 16 : c === 3 ? 18 : c === 4 ? 12 : c < P0 - 1 ? 18 : c <= PN - 1 ? 15 : 24 }));
       const hx = (c: string) => `FF${c.replace('#', '').toUpperCase()}`;
       const relleno = (c: string) => ({ type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: hx(c) } });
       const borde = { style: 'thin' as const, color: { argb: 'FFE3E8EB' } };
@@ -478,9 +514,9 @@ export const VistaCashflow: React.FC<{
       h.font = { bold: true, size: 9, color: { argb: 'FF2D3A42' } };
       h.height = 18;
       h.eachCell((c, ci) => {
-        const k = perExp[ci - 5];
-        c.fill = relleno(ci > 4 && k === perDD ? '#FFE9A8' : ci > 4 + perExp.length ? '#F4F5F7' : '#EEF0F2');
-        c.alignment = { vertical: 'middle', horizontal: ci > 2 && ci <= 4 + perExp.length ? 'right' : 'left' };
+        const k = perExp[ci - P0];
+        c.fill = relleno(ci >= P0 && k === perDD ? '#FFE9A8' : ci > PN ? '#F4F5F7' : '#EEF0F2');
+        c.alignment = { vertical: 'middle', wrapText: ci === 4, horizontal: ci === 4 || (ci >= C_TOT && ci <= PN) ? 'right' : 'left' };
         c.border = { bottom: { style: 'thin', color: { argb: 'FF9AA6AD' } } };
       });
       // Camino (etiquetas por nivel) y SubC de cada fila a la vista
@@ -511,21 +547,24 @@ export const VistaCashflow: React.FC<{
           const v = valores(datos, sr);
           const total = sr === 'f' ? datos.tot.a + datos.tot.r : datos.tot[sr as 'b' | 'a' | 'r'];
           const pend = si === 0 && Math.abs(datos.tot.p) >= 0.005 ? r2(datos.tot.p) : null;
-          const fila = ws.addRow([nombre, l, r2(total), pend, ...perExp.map(k => (Math.abs(v[k]) >= 0.005 ? r2(v[k]) : null)),
+          const idAct = esNodo ? '' : celda(m.task, m.task.filas[fl.i], 'task_code');
+          const varAct = esNodo ? '' : variacion.get(celda(m.task, m.task.filas[fl.i], 'task_id')) || '';
+          const contr = si > 0 ? null : esNodo ? contratoNodo(fl.n) : contratoAct.get(fl.i) ?? null;
+          const fila = ws.addRow([nombre, idAct, varAct, contr != null && Math.abs(contr) >= 0.005 ? r2(contr) : null, l, r2(total), pend, ...perExp.map(k => (Math.abs(v[k]) >= 0.005 ? r2(v[k]) : null)),
             ...nivelesCab.map((_, k) => (nivel < 0 ? (k === 0 ? 'Total' : '') : camino[k] ?? '')), ...(conSubc ? [subc] : [])]);
           fila.outlineLevel = Math.min(7, Math.max(0, nivel + 1));
           fila.font = { size: 9 };
           fila.eachCell({ includeEmpty: true }, (c, ci) => {
-            const k = perExp[ci - 5];
-            const enPer = ci > 4 && ci <= 4 + perExp.length;
-            c.fill = relleno(ci > 4 + perExp.length ? (blanco ? '#14212A' : '#FAFBFC') : enPer && k === perDD && !blanco && !esNodo ? '#FFFBEA' : fondo);
+            const k = perExp[ci - P0];
+            const enPer = ci >= P0 && ci <= PN;
+            c.fill = relleno(ci > PN ? (blanco ? '#14212A' : '#FAFBFC') : enPer && k === perDD && !blanco && !esNodo ? '#FFFBEA' : fondo);
             c.font = {
               size: 9,
-              bold: (ci === 1 && esNodo) || ci === 3,
-              color: { argb: blanco ? 'FFFFFFFF' : ci === 1 ? 'FF1B2A33' : ci === 4 ? 'FF8A6D00' : ci === 2 || ci === 3 || enPer ? hx(col) : 'FF5A6A74' },
+              bold: (ci === 1 && esNodo) || ci === C_TOT || (ci === 4 && esNodo),
+              color: { argb: blanco ? 'FFFFFFFF' : ci === 1 || ci === 2 || ci === 3 ? 'FF1B2A33' : ci === 4 ? 'FF312E81' : ci === C_PEND ? 'FF8A6D00' : ci === C_SER || ci === C_TOT || enPer ? hx(col) : 'FF5A6A74' },
             };
             if (ci === 1) c.alignment = { indent: Math.max(0, nivel + 1), vertical: 'middle' };
-            if (ci >= 3 && ci <= 4 + perExp.length) c.numFmt = '#,##0.00';
+            if (ci === 4 || (ci >= C_TOT && ci <= PN)) c.numFmt = '#,##0.00';
             if (si === seriesV.length - 1) c.border = { bottom: borde };
           });
         });
