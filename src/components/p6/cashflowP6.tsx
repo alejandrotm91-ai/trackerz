@@ -52,8 +52,9 @@ interface Ajustes {
   /** Equipos terminados y certificados: sin Remaining (error de cuantificación). */
   /** Rubros de equipo terminados en T₃ y con certificación: sin Remaining (lo no certificado es error de cuantificación). */
   sinRemTerminados: boolean;
-  /** Ver solo: todo, las familias cruzadas con la Certificación o las terminadas y certificadas (con su Remaining). */
-  verCert: 'todo' | 'cert' | 'terminados';
+  /** Ver solo: todo, las familias cruzadas con la Certificación, las de equipo sin certificación o las terminadas y
+   * certificadas (con su Remaining). */
+  verCert: 'todo' | 'cert' | 'sinCert' | 'terminados';
 }
 const AJUSTES_DEF: Ajustes = { agrupar: 'tipo', nivelesWbs: 3, escala: 'months', series: ['b', 'a', 'r'], acumulado: false, regla: true, ambito: 'todo', subcEquipo: true, corteFlete: 22, remCert: true, sinRemTerminados: true, verCert: 'todo' };
 const LS = 'p6.cashflow';
@@ -206,14 +207,29 @@ export const VistaCashflow: React.FC<{
   const flujo = React.useMemo(() => (nP ? calcularFlujo(m, lim.t, lineaBase, grupo, aj.regla, aj.corteFlete || null, factorRestante, aj.remCert && certFam ? certFam : undefined, aj.sinRemTerminados && aj.verCert !== 'terminados') : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [m, version, lim, lineaBase, grupo, aj.regla, aj.corteFlete, factorRestante, aj.remCert, certFam, aj.sinRemTerminados, aj.verCert]);
+  // Familias de equipo (.D → .E, con su .F) que no cruzan con la Certificación
+  const sinCertFam = React.useMemo(() => {
+    if (!certFam || !flujo) return [] as { iD: number; iE: number; iF: number | null }[];
+    const porCod = new Map<string, number>();
+    m.task.filas.forEach((f, i) => porCod.set(celda(m.task, f, 'task_code'), i));
+    return [...flujo.familias].filter(([iD]) => !certFam.has(iD)).map(([iD, iE]) => ({
+      iD, iE, iF: porCod.get(celda(m.task, m.task.filas[iD], 'task_code').replace(/\.D$/, '.F')) ?? null,
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [certFam, flujo, m, version]);
   // «Ver solo»: las actividades (.D, .E y .F) de las familias cruzadas con la Certificación, o solo de las terminadas
   // y certificadas con faltante (en ese caso con su Remaining, para revisarlas y actualizar el contrato)
   const revTerminados = React.useMemo(() => {
     if (aj.verCert === 'todo' || !aj.remCert || !certFam || !flujo) return null;
     const r = new Set<number>();
+    if (aj.verCert === 'sinCert') {
+      for (const f of sinCertFam) { r.add(f.iD); r.add(f.iE); if (f.iF != null) r.add(f.iF); }
+      return r;
+    }
     const ids = aj.verCert === 'terminados' ? [...flujo.anuladas.keys()] : [...certFam.keys()];
     for (const iD of ids) { const c = certFam.get(iD); if (!c) continue; r.add(iD); r.add(c.iE); if (c.iF != null) r.add(c.iF); }
     return r;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aj.verCert, aj.remCert, certFam, flujo]);
   const [verMenuCert, setVerMenuCert] = React.useState(false);
   const menuCertRef = React.useRef<HTMLDivElement>(null);
@@ -765,7 +781,7 @@ export const VistaCashflow: React.FC<{
             <button id="p6-cf-cert-menu" onClick={() => setVerMenuCert(v => !v)} disabled={!certFam}
               title={certFam ? 'Certification (Planillas): how the equipment Remaining is calculated and which items to show' : 'No Certification (Planillas) loaded with the Master'}
               className={`px-2 py-0.5 rounded border text-[11px] cursor-pointer flex items-center gap-1 disabled:opacity-50 ${aj.verCert !== 'todo' && aj.remCert && certFam ? 'bg-[#FFF2C2] border-[#E3B505] text-[#6B5200] font-semibold' : aj.remCert && certFam ? 'bg-[#E0E3F5] border-[#B9BEEA] text-[#312E81]' : 'bg-white border-[#C3C3C3]'}`}>
-              Certification{!certFam ? '' : !aj.remCert ? ': off' : aj.verCert === 'cert' ? ` · only certified (${certFam.size})` : aj.verCert === 'terminados' ? ` · only finished & certified (${nAnul})` : ` (${certFam.size})`}
+              Certification{!certFam ? '' : !aj.remCert ? ': off' : aj.verCert === 'cert' ? ` · only certified (${certFam.size})` : aj.verCert === 'sinCert' ? ` · only without certification (${sinCertFam.length})` : aj.verCert === 'terminados' ? ` · only finished & certified (${nAnul})` : ` (${certFam.size})`}
               {verMenuCert ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
             </button>
             {verMenuCert && certFam && (
@@ -783,6 +799,10 @@ export const VistaCashflow: React.FC<{
                 <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Only the equipment items (.D / .E / .F) matched with the Certification: table, chart, cards and Excel">
                   <input id="p6-cf-solo-cert" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.verCert === 'cert'} onChange={e => set('verCert', e.target.checked ? 'cert' : 'todo')} />
                   <span>Certified items <span className="text-[#5A6A74]">({certFam.size})</span></span>
+                </label>
+                <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Only the equipment items (.D / .E / .F) with no match in the Certification (no «32. Variacion», H not in the Sábana or contract 0): they keep the T₃ rule">
+                  <input id="p6-cf-solo-sin-cert" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.verCert === 'sinCert'} onChange={e => set('verCert', e.target.checked ? 'sinCert' : 'todo')} />
+                  <span>Without certification <span className="text-[#5A6A74]">({sinCertFam.length})</span></span>
                 </label>
                 <label className={`flex items-start gap-1.5 ${aj.remCert ? 'cursor-pointer' : 'opacity-50'}`} title="Only the finished & certified items, with the Remaining that is not certified (not removed while this is on), to review them and update the contract">
                   <input id="p6-cf-solo-terminados" type="checkbox" className="mt-0.5" disabled={!aj.remCert} checked={aj.verCert === 'terminados'} onChange={e => set('verCert', e.target.checked ? 'terminados' : 'todo')} />
