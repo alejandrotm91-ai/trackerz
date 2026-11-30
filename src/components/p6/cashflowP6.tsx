@@ -645,7 +645,8 @@ export const VistaCashflow: React.FC<{
               bold: (ci === 1 && esNodo) || ci === C_TOT || (ci === 4 && esNodo),
               color: { argb: blanco ? 'FFFFFFFF' : ci === 1 || ci === 2 || ci === 3 ? 'FF1B2A33' : ci === 4 ? 'FF312E81' : ci === C_PEND ? 'FF8A6D00' : ci === C_SER || ci === C_TOT || enPer ? hx(col) : 'FF5A6A74' },
             };
-            if (ci === 1) c.alignment = { indent: Math.max(0, nivel + 1), vertical: 'middle' };
+            // Sangría mínima, como en pantalla: grupos un nivel por nivel (el Total y el primer nivel sin sangría) y las actividades a la altura de su grupo
+            if (ci === 1) c.alignment = { indent: Math.max(0, esNodo ? nivel : nivel - 1), vertical: 'middle' };
             if (ci === 4 || (ci >= C_TOT && ci <= PN)) c.numFmt = '#,##0.00';
             if (si === seriesV.length - 1) c.border = { bottom: borde };
           });
