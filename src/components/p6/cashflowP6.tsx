@@ -310,11 +310,54 @@ export const VistaCashflow: React.FC<{
     return d ? [{ k: CLAVE_D, l: ETQ_D }, ...r] : r;
   }, [aj.agrupar, aj.nivelesWbs, aj.subcEquipo, campo, rutaWbs, grupo, compraDe, esPartidaD]);
 
+  // Filtros por SubC (el del flete sin SubC es el de su compra, como en la agrupación), Activity ID y «32. Variacion»
+  // (texto contenido, sin distinguir mayúsculas; varios separados por coma = cualquiera de ellos)
+  const subcDe = React.useCallback((i: number) => {
+    const d = compraDe.get(i);
+    return campo(i, 'subcontratista') || (d != null ? campo(d, 'subcontratista') : '');
+  }, [campo, compraDe]);
+  const variacionDe = React.useMemo(() => {
+    const tipos = m.xer.tablas.get('UDFTYPE'), valoresUdf = m.xer.tablas.get('UDFVALUE');
+    const tv = tipos?.filas.find(f => celda(tipos, f, 'table_name') === 'TASK' && celda(tipos, f, 'udf_type_label') === '32. Variacion');
+    const idVar = tv ? celda(tipos!, tv, 'udf_type_id') : null;
+    const porTask = new Map<string, string>();
+    for (const f of valoresUdf?.filas || []) if (celda(valoresUdf!, f, 'udf_type_id') === idVar) porTask.set(celda(valoresUdf!, f, 'fk_id'), celda(valoresUdf!, f, 'udf_text') || celda(valoresUdf!, f, 'udf_number'));
+    return (i: number) => porTask.get(celda(m.task, m.task.filas[i], 'task_id')) || '';
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m, version]);
+  const [fSubc, setFSubc] = React.useState('');
+  const [fId, setFId] = React.useState('');
+  const [fVar, setFVar] = React.useState('');
+  const terminos = (t: string) => t.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  const tId = React.useMemo(() => terminos(fId), [fId]);
+  const tVar = React.useMemo(() => terminos(fVar), [fVar]);
+  const hayFiltroTexto = !!fSubc || tId.length > 0 || tVar.length > 0;
   const enAmbito = React.useCallback((i: number) => {
     if (revTerminados && !revTerminados.has(i)) return false;
+    if (fSubc && (subcDe(i) || '(no SubC)') !== fSubc) return false;
+    if (tId.length) { const c = celda(m.task, m.task.filas[i], 'task_code').toLowerCase(); if (!tId.some(t => c.includes(t))) return false; }
+    if (tVar.length) { const v = variacionDe(i).toLowerCase(); if (!tVar.some(t => v.includes(t))) return false; }
     if (aj.ambito === 'todo') return true;
     return esGrupoEquipo(grupo(i)) === (aj.ambito === 'equipo');
-  }, [aj.ambito, grupo, revTerminados]);
+  }, [aj.ambito, grupo, revTerminados, fSubc, tId, tVar, subcDe, variacionDe, m]);
+  // SubC con importe en el flujo, para el desplegable
+  const listaSubc = React.useMemo(() => {
+    if (!flujo) return [] as string[];
+    const r = new Set<string>();
+    for (const i of flujo.porAct.keys()) r.add(subcDe(i) || '(no SubC)');
+    return [...r].sort((a, b) => (a === '(no SubC)' ? 1 : b === '(no SubC)' ? -1 : a.localeCompare(b, 'es')));
+  }, [flujo, subcDe]);
+  // Ctrl/⌘ + «+» despliega todo y Ctrl/⌘ + «−» lo pliega (en vez del zoom del navegador)
+  const teclasNivel = React.useRef<{ todo: () => void; nada: () => void } | null>(null);
+  React.useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') { e.preventDefault(); teclasNivel.current?.todo(); }
+      else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') { e.preventDefault(); teclasNivel.current?.nada(); }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
 
   // Árbol con los valores por período de cada nivel
   const raiz = React.useMemo<Nodo | null>(() => {
@@ -687,6 +730,7 @@ export const VistaCashflow: React.FC<{
     rec(raiz);
     setAbiertos(ks);
   };
+  teclasNivel.current = { todo: () => abrirNivel(99), nada: () => setAbiertos(new Set()) };
   const boton = (activo: boolean) => `px-2 py-0.5 rounded border text-[11px] cursor-pointer ${activo ? 'bg-[#312E81] border-[#312E81] text-white' : 'bg-white border-[#C3C3C3] text-[#14212A] hover:bg-[#F2F4F7]'}`;
   const anchoTotal = ANCHO_IZQ + nP * CW;
   // Ventana visible: filas [f0, f1) y columnas de período [c0, c1), con margen
@@ -824,9 +868,22 @@ export const VistaCashflow: React.FC<{
               className="w-12 border border-[#C3C3C3] rounded px-1 py-0.5 bg-white text-right" />
           </label>
         )}
+        {/* Filtros: SubC, Activity ID y 32. Variacion */}
+        <div className="flex items-center gap-1.5">
+          <select id="p6-cf-f-subc" value={fSubc} onChange={e => setFSubc(e.target.value)} title="Only the activities of this SubC (a freight without SubC takes the one of its purchase)"
+            className={`border rounded px-1 py-0.5 max-w-[150px] ${fSubc ? 'bg-[#FFF2C2] border-[#E3B505] text-[#6B5200] font-semibold' : 'bg-white border-[#C3C3C3]'}`}>
+            <option value="">All SubC</option>
+            {listaSubc.map(x => <option key={x} value={x}>{x}</option>)}
+          </select>
+          <input id="p6-cf-f-id" value={fId} onChange={e => setFId(e.target.value)} placeholder="Activity ID" title="Activity ID contains (several separated by commas)"
+            className={`w-28 border rounded px-1 py-0.5 ${tId.length ? 'bg-[#FFF2C2] border-[#E3B505]' : 'bg-white border-[#C3C3C3]'}`} />
+          <input id="p6-cf-f-var" value={fVar} onChange={e => setFVar(e.target.value)} placeholder="32. Variacion" title="«32. Variacion» contains (several separated by commas)"
+            className={`w-28 border rounded px-1 py-0.5 ${tVar.length ? 'bg-[#FFF2C2] border-[#E3B505]' : 'bg-white border-[#C3C3C3]'}`} />
+          {hayFiltroTexto && <button id="p6-cf-f-quitar" className="text-[#5A6A74] hover:text-red-600 cursor-pointer px-1" title="Clear the SubC / Activity ID / 32. Variacion filters" onClick={() => { setFSubc(''); setFId(''); setFVar(''); }}>✕</button>}
+        </div>
         <div className="flex items-center gap-1 ml-auto">
-          <button className={boton(false)} onClick={() => abrirNivel(1)}>Collapse</button>
-          <button className={boton(false)} onClick={() => abrirNivel(9)}>Expand groups</button>
+          <button className={boton(false)} onClick={() => setAbiertos(new Set())} title="Collapse all (Ctrl −)">Collapse</button>
+          <button className={boton(false)} onClick={() => abrirNivel(99)} title="Expand all, down to the activities (Ctrl +)">Expand all</button>
           <button id="p6-cf-exportar" className={`${boton(false)} flex items-center gap-1`} onClick={exportar} disabled={exportando}><Download className="w-3 h-3" />{exportando ? 'Exporting…' : 'Export Excel'}</button>
         </div>
         </div>
