@@ -1615,33 +1615,18 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           <div className={`px-4 py-2 bg-white border-b border-[#D5DEE2] flex items-center gap-2 flex-wrap shrink-0 text-xs ${vista === 'actividades' ? '' : 'hidden'}`}>
             {vista === 'actividades' && (
               <>
-                <MenuVistas inicio={inicioVistas} mostrar={mostrar} esAdmin={editable} nombreVista={nv}
-                  tituloColumna={id => catalogo.find(c => c.id === id)?.titulo ?? id}
-                  actual={(): AjustesVista => ({ agrupacion, niveles, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG })}
-                  onAplicar={a => {
-                    if (a.agrupacion === 'wbs' || a.agrupacion === 'ejecucion') {
-                      setAgrupacion(a.agrupacion);
-                      setAbiertos(new Set([RAIZ_CONSTRUCTIVA, ...arbolWbs.raices.map(x => x.id)]));
-                    }
-                    if (Array.isArray(a.niveles) && a.niveles.length) setNiveles(a.niveles as CampoAgrupacion[]);
-                    if (a.ambito === 'todo' || a.ambito === 'construccion' || a.ambito === 'equipamiento' || a.ambito === 'aereas') setAmbito(a.ambito);
-                    if (a.opcGrupo && typeof a.opcGrupo === 'object') setOpcGrupo({ ...OPC_GRUPO_DEF, ...(a.opcGrupo as Partial<OpcionesGrupo>) });
-                    if (a.paletas && typeof a.paletas === 'object') setPaletas({ ...PALETAS_DEF, ...(a.paletas as Partial<Paletas>) });
-                    if (Array.isArray(a.columnas) && a.columnas.length) setColumnasSel(a.columnas);
-                    if (a.anchos && typeof a.anchos === 'object') setAnchosCol(a.anchos);
-                    if (a.orden !== undefined) setOrden(a.orden);
-                    if (typeof a.filtroEstado === 'string' && (a.filtroEstado in NOMBRE_FILTRO || a.filtroEstado === 'todas')) setFiltroEstado(a.filtroEstado as typeof filtroEstado);
-                    if (Array.isArray(a.filtrosUdf)) setFiltrosUdf(a.filtrosUdf as FiltroUdf[]);
-                    if (typeof a.px === 'number' && a.px > 0) setPx(a.px);
-                    if (typeof a.verUso === 'boolean') setVerUso(a.verUso);
-                    if (typeof a.verRelaciones === 'boolean') setVerRelaciones(a.verRelaciones);
-                    if (typeof a.verLB === 'boolean') setVerLB(a.verLB);
-                    if (a.uso && typeof a.uso === 'object') setUsoCfg({ ...CFG_USO_DEF, ...(a.uso as Partial<CfgUso>) });
-                    // Fase y ubicación (los layouts antiguos traían la fase dentro del panel Usage)
-                    const fasesL = Array.isArray(a.fases) ? a.fases : Array.isArray(a.uso?.fases) ? a.uso!.fases : [];
-                    setFasesG(fasesL.filter((x): x is FaseUso => FASES_GLOBALES.some(([k]) => k === x)));
-                    setUbicG(Array.isArray(a.ubicaciones) ? a.ubicaciones.filter((x): x is UbicFiltro => UBICACIONES_FILTRO.some(([k]) => k === x)) : []);
-                  }} />
+                <DesplegableVistas id="p6-agrupacion" valor={enEjecucion ? 'ejecucion' : 'wbs'} opciones={['wbs', 'ejecucion']} prefijo="Group by: "
+                  onCambiar={v => { setAgrupacion(v); setAbiertos(new Set([RAIZ_CONSTRUCTIVA, ...arbolWbs.raices.map(x => x.id)])); }}
+                  disabled={!hayMaster} title={hayMaster ? 'How activities are grouped (pencil: rename a view)' : 'Load the Master to use the Construction view'}
+                  nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
+                  activo={enEjecucion ? 'bg-[#312E81] border-[#312E81] text-white' : undefined} />
+                {enEjecucion && (
+                  <DesplegableVistas id="p6-ambito" valor={ambito} opciones={['todo', 'construccion', 'equipamiento', 'aereas']}
+                    onCambiar={v => { setAmbito(v); setAbiertos(new Set([RAIZ_CONSTRUCTIVA])); }}
+                    title={`${nv('construccion')}: Master groups with «Construccion» or «Constr.»; ${nv('equipamiento')}: the rest; ${nv('aereas')}: SCAP Soport.Tub.Aerea, Tub.Aerea and Valvulas (pencil: rename a view)`}
+                    nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
+                    activo={ambito !== 'todo' ? 'bg-[#EEF0FB] border-[#312E81] text-[#312E81]' : undefined} />
+                )}
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-[#5A6A74]" />
                   <input value={filtroTmp} onChange={e => setFiltroTmp(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') setFiltro(filtroTmp.trim()); }}
@@ -1677,20 +1662,35 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   {/* Encabezado */}
                   <div className="sticky top-0 z-20 flex bg-[#F5F8F9] border-b border-[#D5DEE2] text-[10px] font-semibold text-[#5A6A74]" style={{ height: ENC }}>
                     <div className="sticky left-0 z-30 bg-[#F5F8F9] flex flex-col border-r border-[#D5DEE2]" style={{ width: ANCHO_IZQ }}>
-                      {/* Franja «Group by» encima de Activity ID (como el «Layout:» de P6) */}
-                      <div id="p6-franja-grupo" className="flex items-center gap-1.5 px-1 py-0.5 border-b border-[#D5DEE2] bg-[#ECEFF1] font-normal text-[11px] text-[#14212A] shrink-0" style={{ height: 26 }}>
-                            <DesplegableVistas id="p6-agrupacion" valor={enEjecucion ? 'ejecucion' : 'wbs'} opciones={['wbs', 'ejecucion']} prefijo="Group by: "
-                              onCambiar={v => { setAgrupacion(v); setAbiertos(new Set([RAIZ_CONSTRUCTIVA, ...arbolWbs.raices.map(x => x.id)])); }}
-                              disabled={!hayMaster} title={hayMaster ? 'How activities are grouped (pencil: rename a view)' : 'Load the Master to use the Construction view'}
-                              nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
-                              activo={enEjecucion ? 'bg-[#312E81] border-[#312E81] text-white' : undefined} />
-                            {enEjecucion && (
-                              <DesplegableVistas id="p6-ambito" valor={ambito} opciones={['todo', 'construccion', 'equipamiento', 'aereas']}
-                                onCambiar={v => { setAmbito(v); setAbiertos(new Set([RAIZ_CONSTRUCTIVA])); }}
-                                title={`${nv('construccion')}: Master groups with «Construccion» or «Constr.»; ${nv('equipamiento')}: the rest; ${nv('aereas')}: SCAP Soport.Tub.Aerea, Tub.Aerea and Valvulas (pencil: rename a view)`}
-                                nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
-                                activo={ambito !== 'todo' ? 'bg-[#EEF0FB] border-[#312E81] text-[#312E81]' : undefined} />
-                            )}
+                      {/* Barra «Layout:» encima de Activity ID, a lo ancho de la tabla (como en P6) */}
+                      <div id="p6-franja-layout" className="flex items-center px-0.5 py-0.5 border-b border-[#D5DEE2] bg-[#ECEFF1] font-normal text-[11px] text-[#14212A] shrink-0" style={{ height: 26 }}>
+                            <MenuVistas comoBarra inicio={inicioVistas} mostrar={mostrar} esAdmin={editable} nombreVista={nv}
+                              tituloColumna={id => catalogo.find(c => c.id === id)?.titulo ?? id}
+                              actual={(): AjustesVista => ({ agrupacion, niveles, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG })}
+                              onAplicar={a => {
+                                if (a.agrupacion === 'wbs' || a.agrupacion === 'ejecucion') {
+                                  setAgrupacion(a.agrupacion);
+                                  setAbiertos(new Set([RAIZ_CONSTRUCTIVA, ...arbolWbs.raices.map(x => x.id)]));
+                                }
+                                if (Array.isArray(a.niveles) && a.niveles.length) setNiveles(a.niveles as CampoAgrupacion[]);
+                                if (a.ambito === 'todo' || a.ambito === 'construccion' || a.ambito === 'equipamiento' || a.ambito === 'aereas') setAmbito(a.ambito);
+                                if (a.opcGrupo && typeof a.opcGrupo === 'object') setOpcGrupo({ ...OPC_GRUPO_DEF, ...(a.opcGrupo as Partial<OpcionesGrupo>) });
+                                if (a.paletas && typeof a.paletas === 'object') setPaletas({ ...PALETAS_DEF, ...(a.paletas as Partial<Paletas>) });
+                                if (Array.isArray(a.columnas) && a.columnas.length) setColumnasSel(a.columnas);
+                                if (a.anchos && typeof a.anchos === 'object') setAnchosCol(a.anchos);
+                                if (a.orden !== undefined) setOrden(a.orden);
+                                if (typeof a.filtroEstado === 'string' && (a.filtroEstado in NOMBRE_FILTRO || a.filtroEstado === 'todas')) setFiltroEstado(a.filtroEstado as typeof filtroEstado);
+                                if (Array.isArray(a.filtrosUdf)) setFiltrosUdf(a.filtrosUdf as FiltroUdf[]);
+                                if (typeof a.px === 'number' && a.px > 0) setPx(a.px);
+                                if (typeof a.verUso === 'boolean') setVerUso(a.verUso);
+                                if (typeof a.verRelaciones === 'boolean') setVerRelaciones(a.verRelaciones);
+                                if (typeof a.verLB === 'boolean') setVerLB(a.verLB);
+                                if (a.uso && typeof a.uso === 'object') setUsoCfg({ ...CFG_USO_DEF, ...(a.uso as Partial<CfgUso>) });
+                                // Fase y ubicación (los layouts antiguos traían la fase dentro del panel Usage)
+                                const fasesL = Array.isArray(a.fases) ? a.fases : Array.isArray(a.uso?.fases) ? a.uso!.fases : [];
+                                setFasesG(fasesL.filter((x): x is FaseUso => FASES_GLOBALES.some(([k]) => k === x)));
+                                setUbicG(Array.isArray(a.ubicaciones) ? a.ubicaciones.filter((x): x is UbicFiltro => UBICACIONES_FILTRO.some(([k]) => k === x)) : []);
+                              }} />
                       </div>
                       <div className="flex items-end pb-1 flex-1 min-h-0">
                       {cols.map(c => (

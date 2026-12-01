@@ -5,7 +5,7 @@
  * así que siguen al usuario en cualquier equipo.
  */
 import React from 'react';
-import { Check, Star, Trash2, X, Save, Share2, Users } from 'lucide-react';
+import { Check, Star, Trash2, X, Save, Share2, Users, ChevronDown } from 'lucide-react';
 import { apiFetch } from '../../utils/api';
 import { NOMBRES_VISTA_DEF, type ClaveVista } from './nombresVistas';
 
@@ -92,7 +92,9 @@ export const MenuVistas: React.FC<{
   nombreVista?: (k: ClaveVista) => string;
   /** Título de una columna por su id (para el resumen de cada layout). */
   tituloColumna?: (id: string) => string;
-}> = ({ actual, onAplicar, mostrar, inicio, esAdmin, nombreVista, tituloColumna }) => {
+  /** Como una barra larga «▾ Layout: nombre» a todo el ancho (encima de la cabecera de la tabla, como en P6). */
+  comoBarra?: boolean;
+}> = ({ actual, onAplicar, mostrar, inicio, esAdmin, nombreVista, tituloColumna, comoBarra }) => {
   const detalle = (a: AjustesVista) => `${resumen(a, nombreVista, tituloColumna)}${a.columnas?.length ? `\n\nColumns (in order): ${a.columnas.map(c => (tituloColumna ? tituloColumna(c) : c)).join(' · ')}` : ''}`;
   const [doc, setDoc] = React.useState<DocVistas | null>(null);
   const [compartidas, setCompartidas] = React.useState<VistaGuardada[]>([]);
@@ -161,11 +163,19 @@ export const MenuVistas: React.FC<{
   const deOtros = esAdmin ? [] : compartidas;
 
   return (
-    <div className="relative">
-      <button onClick={() => setAbierto(v => !v)} title="Layouts: save the current view (grouping, Group and Sort, columns, sort, filters…) and choose the one that opens by default"
-        className={`border rounded-lg px-2 py-1.5 font-semibold flex items-center gap-1.5 cursor-pointer ${activa ? 'bg-[#EEF0FB] border-[#312E81] text-[#312E81]' : 'bg-white border-[#D5DEE2]'}`}>
-        <Save className="w-3.5 h-3.5" /> Layout{activa ? `: ${activa}` : ''}
-      </button>
+    <div className={comoBarra ? 'relative w-full' : 'relative'}>
+      {comoBarra ? (
+        <button id="p6-layout" onClick={() => setAbierto(v => !v)} title="Layouts: save the current view (grouping, Group and Sort, columns, sort, filters…) and choose the one that opens by default"
+          className={`w-full h-[22px] border rounded-sm px-1.5 flex items-center gap-1 cursor-pointer text-left text-[11px] ${abierto ? 'bg-white border-[#8A8FC9]' : 'bg-[#F8F9FA] border-[#B9C2C8] hover:bg-white'}`}>
+          <ChevronDown className="w-3 h-3 shrink-0 text-[#5A6A74]" />
+          <span className="truncate">Layout: <b className={activa ? 'text-[#312E81]' : 'font-normal text-[#5A6A74]'}>{activa ?? '(none)'}</b></span>
+        </button>
+      ) : (
+        <button onClick={() => setAbierto(v => !v)} title="Layouts: save the current view (grouping, Group and Sort, columns, sort, filters…) and choose the one that opens by default"
+          className={`border rounded-lg px-2 py-1.5 font-semibold flex items-center gap-1.5 cursor-pointer ${activa ? 'bg-[#EEF0FB] border-[#312E81] text-[#312E81]' : 'bg-white border-[#D5DEE2]'}`}>
+          <Save className="w-3.5 h-3.5" /> Layout{activa ? `: ${activa}` : ''}
+        </button>
+      )}
       {abierto && (
         <>
           <div className="fixed inset-0 z-[60]" onClick={() => setAbierto(false)} />
