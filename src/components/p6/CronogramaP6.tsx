@@ -33,6 +33,8 @@ import { aplicarNivelacion } from '../../utils/p6/nivelacion';
 import { COLUMNAS_DEF, DialogoColumnas, NOMBRE_ESTADO, NOMBRE_RESTR, NOMBRE_TIPO, catalogoColumnas, valoresUdf, type ColumnaP6 } from './columnasP6';
 
 const FILA = 22;
+/** Alto de la cabecera de la tabla: franja «Group by» (como el «Layout:» de P6) + títulos de columna. */
+const ENC = 58;
 const ANCHO_IZQ = 870;
 const MESES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FILTROS_ESTADO = [
@@ -1110,7 +1112,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     const k = filaDeActividad.get(irPendiente);
     const sc = scroller.current;
     if (k === undefined || !sc) return;
-    sc.scrollTop = Math.max(0, 34 + k * FILA - sc.clientHeight / 2);
+    sc.scrollTop = Math.max(0, ENC + k * FILA - sc.clientHeight / 2);
     const v = vts[irPendiente];
     if (v) verFecha(v.resto ?? v.ini);
     setIrPendiente(null);
@@ -1613,18 +1615,6 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           <div className={`px-4 py-2 bg-white border-b border-[#D5DEE2] flex items-center gap-2 flex-wrap shrink-0 text-xs ${vista === 'actividades' ? '' : 'hidden'}`}>
             {vista === 'actividades' && (
               <>
-                <DesplegableVistas id="p6-agrupacion" valor={enEjecucion ? 'ejecucion' : 'wbs'} opciones={['wbs', 'ejecucion']} prefijo="Group by: "
-                  onCambiar={v => { setAgrupacion(v); setAbiertos(new Set([RAIZ_CONSTRUCTIVA, ...arbolWbs.raices.map(x => x.id)])); }}
-                  disabled={!hayMaster} title={hayMaster ? 'How activities are grouped (pencil: rename a view)' : 'Load the Master to use the Construction view'}
-                  nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
-                  activo={enEjecucion ? 'bg-[#312E81] border-[#312E81] text-white' : undefined} />
-                {enEjecucion && (
-                  <DesplegableVistas id="p6-ambito" valor={ambito} opciones={['todo', 'construccion', 'equipamiento', 'aereas']}
-                    onCambiar={v => { setAmbito(v); setAbiertos(new Set([RAIZ_CONSTRUCTIVA])); }}
-                    title={`${nv('construccion')}: Master groups with «Construccion» or «Constr.»; ${nv('equipamiento')}: the rest; ${nv('aereas')}: SCAP Soport.Tub.Aerea, Tub.Aerea and Valvulas (pencil: rename a view)`}
-                    nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
-                    activo={ambito !== 'todo' ? 'bg-[#EEF0FB] border-[#312E81] text-[#312E81]' : undefined} />
-                )}
                 <MenuVistas inicio={inicioVistas} mostrar={mostrar} esAdmin={editable} nombreVista={nv}
                   tituloColumna={id => catalogo.find(c => c.id === id)?.titulo ?? id}
                   actual={(): AjustesVista => ({ agrupacion, niveles, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG })}
@@ -1683,10 +1673,26 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                 // Desplazamiento horizontal sincronizado con el panel Activity Usage
                 if (usoRef.current && Math.abs(usoRef.current.scrollLeft - el.scrollLeft) > 1) usoRef.current.scrollLeft = el.scrollLeft;
               }} className="flex-1 overflow-auto bg-white relative">
-                <div style={{ width: ANCHO_IZQ + anchoGantt, height: filas.length * FILA + 34, position: 'relative' }}>
+                <div style={{ width: ANCHO_IZQ + anchoGantt, height: filas.length * FILA + ENC, position: 'relative' }}>
                   {/* Encabezado */}
-                  <div className="sticky top-0 z-20 flex bg-[#F5F8F9] border-b border-[#D5DEE2] text-[10px] font-semibold text-[#5A6A74]" style={{ height: 34 }}>
-                    <div className="sticky left-0 z-30 bg-[#F5F8F9] flex items-end pb-1 border-r border-[#D5DEE2]" style={{ width: ANCHO_IZQ }}>
+                  <div className="sticky top-0 z-20 flex bg-[#F5F8F9] border-b border-[#D5DEE2] text-[10px] font-semibold text-[#5A6A74]" style={{ height: ENC }}>
+                    <div className="sticky left-0 z-30 bg-[#F5F8F9] flex flex-col border-r border-[#D5DEE2]" style={{ width: ANCHO_IZQ }}>
+                      {/* Franja «Group by» encima de Activity ID (como el «Layout:» de P6) */}
+                      <div id="p6-franja-grupo" className="flex items-center gap-1.5 px-1 py-0.5 border-b border-[#D5DEE2] bg-[#ECEFF1] font-normal text-[11px] text-[#14212A] shrink-0" style={{ height: 26 }}>
+                            <DesplegableVistas id="p6-agrupacion" valor={enEjecucion ? 'ejecucion' : 'wbs'} opciones={['wbs', 'ejecucion']} prefijo="Group by: "
+                              onCambiar={v => { setAgrupacion(v); setAbiertos(new Set([RAIZ_CONSTRUCTIVA, ...arbolWbs.raices.map(x => x.id)])); }}
+                              disabled={!hayMaster} title={hayMaster ? 'How activities are grouped (pencil: rename a view)' : 'Load the Master to use the Construction view'}
+                              nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
+                              activo={enEjecucion ? 'bg-[#312E81] border-[#312E81] text-white' : undefined} />
+                            {enEjecucion && (
+                              <DesplegableVistas id="p6-ambito" valor={ambito} opciones={['todo', 'construccion', 'equipamiento', 'aereas']}
+                                onCambiar={v => { setAmbito(v); setAbiertos(new Set([RAIZ_CONSTRUCTIVA])); }}
+                                title={`${nv('construccion')}: Master groups with «Construccion» or «Constr.»; ${nv('equipamiento')}: the rest; ${nv('aereas')}: SCAP Soport.Tub.Aerea, Tub.Aerea and Valvulas (pencil: rename a view)`}
+                                nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
+                                activo={ambito !== 'todo' ? 'bg-[#EEF0FB] border-[#312E81] text-[#312E81]' : undefined} />
+                            )}
+                      </div>
+                      <div className="flex items-end pb-1 flex-1 min-h-0">
                       {cols.map(c => (
                         <div key={c.id} className="relative shrink-0 self-stretch flex items-end" style={{ width: c.ancho }}>
                           {(c.id === 'ini' || c.id === 'fin') ? (
@@ -1706,6 +1712,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           </div>
                         </div>
                       ))}
+                      </div>
                     </div>
                     <div className="relative" style={{ width: anchoGantt }}>
                       {meses.map(mo => (mo.mes === 0 || mo === meses[0]) && (
@@ -1720,7 +1727,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   </div>
                   {/* Líneas de relación (solo las de las filas visibles) */}
                   {verRelaciones && lineasRelacion.length > 0 && (
-                    <svg className="absolute pointer-events-none" style={{ left: ANCHO_IZQ, top: 34, width: anchoGantt, height: filas.length * FILA, overflow: 'visible', zIndex: 4 }}>
+                    <svg className="absolute pointer-events-none" style={{ left: ANCHO_IZQ, top: ENC, width: anchoGantt, height: filas.length * FILA, overflow: 'visible', zIndex: 4 }}>
                       <defs>
                         <marker id="p6-flecha" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#5A6A74" /></marker>
                         <marker id="p6-flecha-r" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#CD0000" /></marker>
@@ -1732,11 +1739,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                     </svg>
                   )}
                   {/* Línea de fecha de datos */}
-                  <div className="absolute z-10 w-0.5 bg-[#CD0000]/70 pointer-events-none" style={{ left: ANCHO_IZQ + xDatos, top: 34, height: filas.length * FILA }} title="Data Date" />
+                  <div className="absolute z-10 w-0.5 bg-[#CD0000]/70 pointer-events-none" style={{ left: ANCHO_IZQ + xDatos, top: ENC, height: filas.length * FILA }} title="Data Date" />
                   {/* Filas */}
                   {filas.slice(desdeFila, hastaFila).map((fl, k) => {
                     const idx = desdeFila + k;
-                    const top = 34 + idx * FILA;
+                    const top = ENC + idx * FILA;
                     if (fl.tipo === 'wbs') {
                       const n = fl.nodo;
                       const abierto = filtrando ? !cerradosF.has(n.id) : abiertos.has(n.id);
@@ -1933,8 +1940,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                       setSel(fl.vt.i);
                       const sc = scroller.current;
                       if (sc) {
-                        const y = 34 + k * FILA;
-                        if (y < sc.scrollTop + 34) sc.scrollTop = y - 34;
+                        const y = ENC + k * FILA;
+                        if (y < sc.scrollTop + ENC) sc.scrollTop = y - ENC;
                         else if (y + FILA > sc.scrollTop + sc.clientHeight) sc.scrollTop = y + FILA - sc.clientHeight;
                       }
                       break;
