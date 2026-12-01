@@ -61,9 +61,14 @@ async function escribirCompartidas(vistas: VistaGuardada[]) {
 }
 
 /** Resumen legible de una vista, para el menú. */
-function resumen(a: AjustesVista, nombre: (k: ClaveVista) => string = k => NOMBRES_VISTA_DEF[k]): string {
+function resumen(a: AjustesVista, nombre: (k: ClaveVista) => string = k => NOMBRES_VISTA_DEF[k], columna?: (id: string) => string): string {
   const partes: string[] = [];
   partes.push(a.agrupacion === 'ejecucion' ? `${nombre('ejecucion')} view` : nombre('wbs'));
+  // Columnas guardadas (sin Activity ID ni el nombre, que van siempre)
+  if (a.columnas?.length) {
+    const otras = a.columnas.filter(c => c !== 'id' && c !== 'nombre');
+    partes.push(`${a.columnas.length} columns${otras.length ? `: ${otras.map(c => (columna ? columna(c) : c)).join(', ')}` : ''}`);
+  }
   if (a.agrupacion === 'ejecucion' && a.ambito && a.ambito !== 'todo') partes.push(a.ambito in NOMBRES_VISTA_DEF ? nombre(a.ambito as ClaveVista) : a.ambito);
   if (a.orden) partes.push(`sorted by ${a.orden.col === 'ini' ? 'Start' : 'Finish'} ${a.orden.dir === 1 ? '↑' : '↓'}`);
   const F: Record<string, string> = { pendientes: 'In Progress + Not Started', noiniciadas: 'Not Started', encurso: 'In Progress', terminadas: 'Completed', criticas: 'Critical', longest: 'Longest Path', soloMaster: 'M₃ Only' };
@@ -85,7 +90,10 @@ export const MenuVistas: React.FC<{
   esAdmin: boolean;
   /** Nombres de las vistas que el usuario puso (para el resumen de cada layout). */
   nombreVista?: (k: ClaveVista) => string;
-}> = ({ actual, onAplicar, mostrar, inicio, esAdmin, nombreVista }) => {
+  /** Título de una columna por su id (para el resumen de cada layout). */
+  tituloColumna?: (id: string) => string;
+}> = ({ actual, onAplicar, mostrar, inicio, esAdmin, nombreVista, tituloColumna }) => {
+  const detalle = (a: AjustesVista) => `${resumen(a, nombreVista, tituloColumna)}${a.columnas?.length ? `\n\nColumns (in order): ${a.columnas.map(c => (tituloColumna ? tituloColumna(c) : c)).join(' · ')}` : ''}`;
   const [doc, setDoc] = React.useState<DocVistas | null>(null);
   const [compartidas, setCompartidas] = React.useState<VistaGuardada[]>([]);
   const compartida = (n: string) => compartidas.some(x => x.nombre === n);
@@ -173,7 +181,7 @@ export const MenuVistas: React.FC<{
                 <div key={v.nombre} className={`flex items-center gap-1 px-2 py-1.5 rounded border ${activa === v.nombre ? 'border-[#8A8FC9] bg-[#EEF0FB]' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
                   <button onClick={() => aplicar(v)} className="flex-1 min-w-0 text-left cursor-pointer" title="Apply this layout">
                     <div className="font-semibold truncate">{v.nombre}{doc.porDefecto === v.nombre && <span className="ml-1.5 text-[10px] font-normal text-[#7A5B00] bg-[#FFF3C4] rounded px-1">default</span>}{esAdmin && compartida(v.nombre) && <span className="ml-1.5 text-[10px] font-normal text-[#2B7F52] bg-[#E3F4EA] rounded px-1">shared</span>}</div>
-                    <div className="text-[10.5px] text-[#5A6A74] truncate">{resumen(v.ajustes, nombreVista)}</div>
+                    <div className="text-[10.5px] text-[#5A6A74] truncate" title={detalle(v.ajustes)}>{resumen(v.ajustes, nombreVista, tituloColumna)}</div>
                   </button>
                   {esAdmin && (
                     <button onClick={() => alternarCompartir(v.nombre)} disabled={guardando} title={compartida(v.nombre) ? 'Stop sharing this layout' : 'Share this layout with the visitor (and everyone)'} className="p-1 rounded hover:bg-white cursor-pointer">
@@ -196,7 +204,7 @@ export const MenuVistas: React.FC<{
                       <div key={clave} className={`flex items-center gap-1 px-2 py-1.5 rounded border ${activa === v.nombre ? 'border-[#8A8FC9] bg-[#EEF0FB]' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
                         <button onClick={() => aplicar(v)} className="flex-1 min-w-0 text-left cursor-pointer" title="Apply this layout (shared by the admin; read-only)">
                           <div className="font-semibold truncate">{v.nombre}{doc.porDefecto === clave && <span className="ml-1.5 text-[10px] font-normal text-[#7A5B00] bg-[#FFF3C4] rounded px-1">default</span>}</div>
-                          <div className="text-[10.5px] text-[#5A6A74] truncate">{resumen(v.ajustes, nombreVista)}</div>
+                          <div className="text-[10.5px] text-[#5A6A74] truncate" title={detalle(v.ajustes)}>{resumen(v.ajustes, nombreVista, tituloColumna)}</div>
                         </button>
                         <button onClick={() => predeterminar(clave, v.nombre)} disabled={guardando} title={doc.porDefecto === clave ? 'Stop opening this layout by default' : 'Open this layout by default'} className="p-1 rounded hover:bg-white cursor-pointer">
                           <Star className={`w-3.5 h-3.5 ${doc.porDefecto === clave ? 'fill-[#E3B505] text-[#C99F00]' : 'text-[#9AA6AD]'}`} />
@@ -212,7 +220,7 @@ export const MenuVistas: React.FC<{
                 placeholder="Name for the current view…" className="flex-1 min-w-0 border border-[#D5DEE2] rounded px-2 py-1" />
               <button onClick={guardarComo} disabled={!nombre.trim() || guardando || !doc} className="px-2 py-1 rounded bg-[#312E81] text-white font-semibold cursor-pointer disabled:opacity-50">Save layout</button>
             </div>
-            <div className="px-3 pb-2 text-[10.5px] text-[#5A6A74]">Saved for your user on the server: grouping and levels, Group and Sort, colors, columns, sort, status and User Defined filters, scope, timescale, the Relations / Baseline panels and the Activity Usage panel (Units / Cost / Resources, Personnel / Crews, series, cumulative, phase buttons and height).{esAdmin ? ' Use the share icon to make a layout available to the visitor.' : ''}</div>
+            <div className="px-3 pb-2 text-[10.5px] text-[#5A6A74]">Saved for your user on the server: grouping and levels, Group and Sort, colors, columns (which ones, their order and widths), sort, status and User Defined filters, scope, timescale, the Relations / Baseline panels and the Activity Usage panel (Units / Cost / Resources, Personnel / Crews, series, cumulative, phase buttons and height).{esAdmin ? ' Use the share icon to make a layout available to the visitor.' : ''} To change a saved layout, set the view and press ✓ on it (or save with the same name).</div>
           </div>
         </>
       )}
