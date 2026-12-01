@@ -166,8 +166,8 @@ export const MenuVistas: React.FC<{
     <div className={comoBarra ? 'relative w-full' : 'relative'}>
       {comoBarra ? (
         <button id="p6-layout" onClick={() => setAbierto(v => !v)} title="Layouts: save the current view (grouping, Group and Sort, columns, sort, filters…) and choose the one that opens by default"
-          className={`w-full h-[22px] border rounded-sm px-1.5 flex items-center gap-1 cursor-pointer text-left text-[11px] ${abierto ? 'bg-white border-[#8A8FC9]' : 'bg-[#F8F9FA] border-[#B9C2C8] hover:bg-white'}`}>
-          <ChevronDown className="w-3 h-3 shrink-0 text-[#5A6A74]" />
+          className={`w-full h-[15px] leading-none border rounded-sm px-1 flex items-center gap-1 cursor-pointer text-left text-[10.5px] ${abierto ? 'bg-white border-[#8A8FC9]' : 'bg-[#F8F9FA] border-[#B9C2C8] hover:bg-white'}`}>
+          <ChevronDown className="w-2.5 h-2.5 shrink-0 text-[#5A6A74]" />
           <span className="truncate">Layout: <b className={activa ? 'text-[#312E81]' : 'font-normal text-[#5A6A74]'}>{activa ?? '(none)'}</b></span>
         </button>
       ) : (

@@ -34,7 +34,7 @@ import { COLUMNAS_DEF, DialogoColumnas, NOMBRE_ESTADO, NOMBRE_RESTR, NOMBRE_TIPO
 
 const FILA = 22;
 /** Alto de la cabecera de la tabla: franja «Group by» (como el «Layout:» de P6) + títulos de columna. */
-const ENC = 58;
+const ENC = 50;
 const ANCHO_IZQ = 870;
 const MESES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FILTROS_ESTADO = [
@@ -1663,7 +1663,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   <div className="sticky top-0 z-20 flex bg-[#F5F8F9] border-b border-[#D5DEE2] text-[10px] font-semibold text-[#5A6A74]" style={{ height: ENC }}>
                     <div className="sticky left-0 z-30 bg-[#F5F8F9] flex flex-col border-r border-[#D5DEE2]" style={{ width: ANCHO_IZQ }}>
                       {/* Barra «Layout:» encima de Activity ID, a lo ancho de la tabla (como en P6) */}
-                      <div id="p6-franja-layout" className="flex items-center px-0.5 py-0.5 border-b border-[#D5DEE2] bg-[#ECEFF1] font-normal text-[11px] text-[#14212A] shrink-0" style={{ height: 26 }}>
+                      <div id="p6-franja-layout" className="flex items-center px-0.5 border-b border-[#D5DEE2] bg-[#ECEFF1] font-normal text-[10.5px] text-[#14212A] shrink-0" style={{ height: 18 }}>
                             <MenuVistas comoBarra inicio={inicioVistas} mostrar={mostrar} esAdmin={editable} nombreVista={nv}
                               tituloColumna={id => catalogo.find(c => c.id === id)?.titulo ?? id}
                               actual={(): AjustesVista => ({ agrupacion, niveles, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG })}
