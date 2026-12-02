@@ -934,10 +934,6 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     try {
       const texto = decodificarXer(new Uint8Array(await file.arrayBuffer()));
       if (!texto.startsWith('ERMHDR')) throw new Error('The file does not look like a Trakciona T₃ XER.');
-      // Antes de reemplazarlo: guardar Start / Finish del cronograma abierto como comparación (el corte anterior)
-      if (m && editable && window.confirm(`Keep the Start / Finish dates of the schedule you are replacing (${nombreArchivo || proyecto}, Data Date ${fCorta(m.fechaDatos)}) as the comparison?\n\nThen the «Cmp. Start / Cmp. Finish» columns and their variances compare the new XER with it.`)) {
-        await guardarCmp(lineaBaseDeXer(m.xer, `${nombreArchivo || proyecto} · Data Date ${fCorta(m.fechaDatos)}`, username || 'admin', 'programacion'), 'Comparison saved with the previous schedule.', false);
-      }
       setNombreArchivo(file.name);
       abrirTexto(texto);
       setSinGuardar(true);
@@ -1620,7 +1616,6 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           </button>
                         </div>
                       )}
-                      {editable && <div className="text-[10px] text-[#5A6A74]">Importing a new XER (Import) also offers to keep the dates of the schedule it replaces as the comparison.</div>}
                     </div>
                   </div>
                 </>
