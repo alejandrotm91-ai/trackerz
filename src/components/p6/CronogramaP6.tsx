@@ -436,7 +436,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         if (h == null) continue;
         if (!mejor || h < mejor.heredada) mejor = { pred: c.pred, tipo: c.tipo, heredada: h };
       }
-      return { valor: propia - (mejor?.heredada ?? 0), propia, conductora: mejor ? { cod: vts[mejor.pred].cod, tipo: mejor.tipo, heredada: mejor.heredada } : null, nConductoras: cond[k].length };
+      return {
+        valor: propia - (mejor?.heredada ?? 0), propia, conductora: mejor ? { cod: vts[mejor.pred].cod, tipo: mejor.tipo, heredada: mejor.heredada } : null, nConductoras: cond[k].length,
+        // Para las bandas: todas sus conductoras con su Finish Var.
+        preds: cond[k].map(c => ({ pred: c.pred, fin: vars[c.pred]?.fin ?? null })),
+      };
     });
   };
   const verIncCmp = columnasSel.includes('varIncCmp');
@@ -1338,6 +1342,33 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     arbol.raices.forEach(ver);
     return out;
   }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc]);
+  /**
+   * «Cmp. Incr. Var.» de las bandas (decisión del 2-dic-2026): lo que añade el grupo a la desviación que le entra =
+   * Cmp. Finish Var. de la banda (su fin más tardío contra el de la comparación, como las otras columnas) − la mayor
+   * desviación (Finish Var. más negativa) de las predecesoras conductoras de FUERA del grupo que conducen a alguna de sus
+   * actividades (0 si no le entra ninguna). Mismas actividades que el resto de la banda (las que pasan los filtros).
+   */
+  const heredadaBanda = React.useMemo(() => {
+    const out = new Map<string, number | null>();
+    if (!incCmp) return out;
+    const filtrandoR = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
+    const ver = (n: Nodo): number[] => {
+      const idx: number[] = [];
+      for (const h of n.hijos) idx.push(...ver(h));
+      for (const v of n.tareas) if (!filtrandoR || pasa(v)) idx.push(v.i);
+      const dentro = new Set(idx);
+      let her: number | null = null;
+      for (const i of idx) for (const c of incCmp[i]?.preds ?? []) {
+        if (dentro.has(c.pred) || c.fin == null) continue;
+        if (her == null || c.fin < her) her = c.fin;
+      }
+      out.set(n.id, her);
+      return idx;
+    };
+    arbol.raices.forEach(ver);
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incCmp, arbol, filtro, filtroEstado, pasa, hayFiltroUdf, hayFiltroGlobal]);
   const barrasLB = verLB ? lbPorAct : null;
 
   const lineasRelacion = React.useMemo(() => {
@@ -1968,7 +1999,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           <div className="sticky left-0 z-[5] flex items-center border-r border-[#9AA6AD]" style={{ width: ANCHO_IZQ, background: fondo, color: texto }}>
                             {(() => {
                               // La etiqueta ocupa las columnas iniciales sin total; el resto muestra el total de la banda
-                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC'].includes(id);
+                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC'].includes(id);
                               let k = 0;
                               while (k < cols.length - 1 && !conTotal(cols[k].id)) k++;
                               if (k === 0) k = Math.min(2, cols.length);
@@ -1991,6 +2022,13 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                     if (vc == null) return '';
                                     // Negativa en rojo (como la Total Float de la banda); positiva o cero, con el color del texto de la banda
                                     return <span className={vc < 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{`${vc > 0 ? '+' : ''}${vc}`}</span>;
+                                  }
+                                  case 'varIncCmp': {
+                                    const vf = variacionesCmpFechas(rs?.cmpIni, rs?.cmpFin, rs?.ini ?? n.ini, rs?.fin ?? n.fin).fin;
+                                    if (vf == null || !heredadaBanda.has(n.id)) return '';
+                                    const her = heredadaBanda.get(n.id);
+                                    const vc = vf - (her ?? 0);
+                                    return <span title={`Band Finish Var. (${vf}) − largest delay entering from driving predecessors outside the band (${her ?? 'none → 0'})`} className={vc < 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{`${vc > 0 ? '+' : ''}${vc}`}</span>;
                                   }
                                   case 'varFin': {
                                     // En el proyecto de la vista constructiva: la variación más negativa de sus grupos
