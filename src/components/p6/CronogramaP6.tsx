@@ -2187,7 +2187,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   onScrollX={x => { const el = scroller.current; if (el && Math.abs(el.scrollLeft - x) > 1) el.scrollLeft = x; }} />
               )}
               {sel != null && sel < vts.length && (
-                <PanelActividad m={m} i={sel} editable={editable} cambios={cambios} version={version} onCambio={marcarCambio} onCerrar={() => setSel(null)}
+                <PanelActividad m={m} i={sel} editable={editable} cambios={cambios} version={version} onCambio={marcarCambio} onCerrar={() => setSel(null)} onProgramar={() => setTimeout(programar, 0)}
                   nombreWbs={(() => { const n = arbolWbs.nodos.get(vts[sel]?.wbs ?? ''); return n ? `${n.codCompleto} · ${n.nombre}` : ''; })()}
                   onIr={irAActividad}
                   onNavegar={dir => {
@@ -3042,8 +3042,8 @@ const NuevaActividadDialog: React.FC<{
 const PanelActividad: React.FC<{
   m: ModeloP6; i: number; editable: boolean; cambios: Cambio[]; version: number;
   onCambio: (log: Cambio[]) => void; onCerrar: () => void; onEliminar: () => void; onNavegar: (dir: 1 | -1) => void;
-  nombreWbs: string; onIr: (i: number) => void;
-}> = ({ m, i, editable, cambios, version, onCambio, onCerrar, onEliminar, onNavegar, nombreWbs, onIr }) => {
+  nombreWbs: string; onIr: (i: number) => void; onProgramar?: () => void;
+}> = ({ m, i, editable, cambios, version, onCambio, onCerrar, onEliminar, onNavegar, nombreWbs, onIr, onProgramar }) => {
   const [pest, setPest] = React.useState<'general' | 'estado' | 'recursos' | 'relaciones' | 'notas' | 'cambios' | 'udf'>('estado');
   const [udfBusca, setUdfBusca] = React.useState('');
   const [udfSoloConValor, setUdfSoloConValor] = React.useState(false);
@@ -3141,6 +3141,23 @@ const PanelActividad: React.FC<{
     return `${aTexto(v).slice(0, 10)} ${hora}`;
   };
 
+  /**
+   * Fin previsto editable en «Status» sin marcar «Finished» (decisión del 2-dic-2026): la fecha que se ve es el fin
+   * temprano; al cambiarla, la duración restante (en curso) o la original (sin iniciar) pasa a ser el tiempo laborable
+   * desde el inicio restante (en curso: no antes de la fecha de datos) hasta el fin de la jornada de ese día, en el
+   * calendario de la actividad, y se reprograma (F9). La lógica puede moverla después si sus predecesoras empujan.
+   */
+  const cambiarFinPrevisto = (v: string) => {
+    if (!cal) return;
+    const fin = cal.aFin(aMinutos(`${v} 23:59`) ?? m.fechaDatos);
+    const es = aMinutos(g('early_start_date'));
+    const inicio = cal.aInicio(estado === 'TK_Active' ? Math.max(m.fechaDatos, es ?? m.fechaDatos) : es ?? m.fechaDatos);
+    if (fin < inicio) { window.alert(`The forecast finish cannot be before the ${estado === 'TK_Active' ? 'remaining start / Data Date' : 'start'} (${fNum(inicio)}).`); return; }
+    const h = Math.round(cal.entre(inicio, fin) / 60 * 100) / 100;
+    editar(estado === 'TK_Active' ? { durRestante: h } : { durOriginal: h });
+    onProgramar?.();
+  };
+
   // Estilo P6: cajas grises con título y campos blancos
   const caja = 'h-[22px] w-full border border-[#A9A9A9] bg-white px-1.5 text-[11px] text-[#1A1A1A] outline-none focus:border-[#3C7DE0] disabled:bg-[#F3F3F3] disabled:text-[#6B6B6B]';
   const soloLectura = 'h-[22px] w-full border border-[#BDBDBD] bg-[#EFEFEF] px-1.5 text-[11px] text-[#1A1A1A] flex items-center truncate';
@@ -3212,8 +3229,13 @@ const PanelActividad: React.FC<{
                   </Fila>
                   <Fila etq={<label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" disabled={!editable || !g('act_start_date')} checked={!!g('act_end_date')}
                     onChange={e => editar({ finReal: e.target.checked ? fechaPorDefecto('early_end_date', '16:00') : null })} /> Finished</label>}>
-                    <CampoFecha className={caja} disabled={!editable || !g('act_end_date')} valor={fechaInput(g('act_end_date'))}
-                      onConfirmar={v => editar({ finReal: `${v} 16:00` })} />
+                    {g('act_end_date')
+                      ? <CampoFecha className={caja} disabled={!editable} valor={fechaInput(g('act_end_date'))}
+                          onConfirmar={v => editar({ finReal: `${v} 16:00` })} />
+                      : <div title={editable ? 'Forecast finish (Early Finish). Change it to set the Remaining Duration (Original if Not Started) so the activity finishes that day; the schedule is recalculated (F9). Check «Finished» to record an actual finish.' : 'Forecast finish (Early Finish)'}>
+                          <CampoFecha className={`${caja} !text-[#1F5FBF] italic`} disabled={!editable} valor={fechaInput(g('early_end_date'))}
+                            onConfirmar={cambiarFinPrevisto} />
+                        </div>}
                   </Fila>
                   <Fila etq="Suspend"><div className={soloLectura}>{fNum(aMinutos(g('suspend_date')))}</div></Fila>
                   <Fila etq="Exp Finish"><div className={soloLectura}>{fNum(aMinutos(g('expect_end_date')))}</div></Fila>
