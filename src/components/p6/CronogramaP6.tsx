@@ -1617,7 +1617,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                 if (f.finReal) { editarActividad(mm, f.i, { finReal: f.finReal, ...(f.avance != null ? { avance: f.avance } : {}) }, log); fin++; }
               } else if (f.accion === 'restante' && f.restanteH != null) {
                 editarActividad(mm, f.i, { durRestante: f.restanteH }, log); rem++;
-              } else if (f.accion === 'cerrar' && f.finReal) {
+              } else if ((f.accion === 'cerrar' || f.accion === 'estancada') && f.finReal) {
                 editarActividad(mm, f.i, { finReal: f.finReal, ...(f.avance != null ? { avance: f.avance } : {}) }, log); fin++;
               }
             }

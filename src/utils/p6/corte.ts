@@ -17,6 +17,9 @@
  * - Cerrar (pestaña DEF_100): paquetes .D (compra y fabricación), .E (flete) y .F (instalación) en curso
  *   en el XER con % Ex ≥ 99,5 % (.D/.E) o ≥ 95 % (.F) → fin real = última semana + 4 días 16:00 y
  *   % físico = % Ex.
+ * - Sin avance (pestaña «No progress»): en curso en el XER cuya última semana con ejecución terminó hace al menos
+ *   N semanas (4 por defecto) antes de la nueva fecha de datos → mismo cierre que DEF_100; marcadas por defecto
+ *   solo las de % Ex ≥ el mínimo elegido (95 % por defecto).
  * - Válvulas (SCAP Valvulas): el corte no las inicia ni las cierra (salen como excluidas).
  * - Ninguna fecha real puede quedar después de la nueva fecha de datos (por defecto, el sábado 16:00 de
  *   la última semana con ejecución del Master).
@@ -28,7 +31,8 @@ import { aMinutos } from './calendario';
 import { valorCampo, type Clasificacion } from './vistaEjecucion';
 
 /** «restante»: en curso iniciada por un corte anterior (inicio = 1ª semana + 1 día 08:00) cuya duración restante sigue igual a la original. */
-export type AccionCorte = 'iniciar' | 'cerrar' | 'restante';
+/** «estancada»: en curso en el XER sin avance en el Master desde hace semanas (se cierra como «cerrar»). */
+export type AccionCorte = 'iniciar' | 'cerrar' | 'restante' | 'estancada';
 
 export interface FilaCorte {
   accion: AccionCorte;
@@ -62,6 +66,8 @@ export interface FilaCorte {
   /** Duración original y días por hora de su calendario (para mostrar). */
   originalH: number | null;
   horasDia: number;
+  /** Semanas completas sin avance entre la última semana con ejecución y la nueva fecha de datos («estancada»). */
+  semanasSin?: number;
   /** Se puede aplicar; si no, el motivo. */
   ok: boolean;
   motivo: string;
@@ -70,6 +76,8 @@ export interface FilaCorte {
 export interface Corte {
   iniciar: FilaCorte[];
   cerrar: FilaCorte[];
+  /** En curso en T₃ sin avance en el Master desde hace al menos `semanasSinAvance` semanas (sin las de DEF_100). */
+  estancadas: FilaCorte[];
   /** Domingo de la última semana con ejecución en el Master. */
   ultimaSemana: string | null;
   /** Fecha de datos sugerida: sábado 16:00 de esa semana. */
@@ -119,7 +127,7 @@ function restanteDe(m: ModeloP6, i: number, inicioReal: string, dd: string) {
   return { originalH, horasDia, restanteH: Math.max(originalH - transcurrido, horasDia) };
 }
 
-export function calcularCorte(m: ModeloP6, master: Actividad[], clasif: Map<string, Clasificacion>, fechaDatos?: string | null): Corte {
+export function calcularCorte(m: ModeloP6, master: Actividad[], clasif: Map<string, Clasificacion>, fechaDatos?: string | null, semanasSinAvance = 4): Corte {
   const t = m.task;
   const porCod = new Map<string, number>();
   t.filas.forEach((f, i) => porCod.set(celda(t, f, 'task_code'), i));
@@ -138,7 +146,7 @@ export function calcularCorte(m: ModeloP6, master: Actividad[], clasif: Map<stri
   const dd = fechaDatos || fechaDatosSugerida;
   const anio = dd ? Number(dd.slice(0, 4)) : new Date().getFullYear();
 
-  const iniciar: FilaCorte[] = [], cerrar: FilaCorte[] = [];
+  const iniciar: FilaCorte[] = [], cerrar: FilaCorte[] = [], estancadas: FilaCorte[] = [];
   let yaIniciadas = 0, yaCerradas = 0;
   for (const a of vivos) {
     const cod = String(a.activityId).trim();
@@ -198,8 +206,29 @@ export function calcularCorte(m: ModeloP6, master: Actividad[], clasif: Map<stri
       yaIniciadas++;
     }
 
+    // Sin avance (decisión del 2-dic-2026): en curso en el XER cuya última semana con ejecución terminó hace al menos
+    // N semanas antes de la nueva fecha de datos → se propone cerrarla como en DEF_100 (fin real = última semana + 4 días
+    // 16:00, % físico = % Ex). Las de DEF_100 (.D/.E/.F sobre el umbral) van en su pestaña.
+    const enDef100 = !!(paqueteDe && pct != null && pct >= (paqueteDe === 'Instalación' ? 0.95 : 0.995));
+    if (i !== undefined && estadoXer === 'TK_Active' && ultima && dd && !enDef100) {
+      const finSemana = Date.parse(`${masDias(ultima, 6, '16:00').replace(' ', 'T')}:00Z`);
+      const semanasSin = Math.floor((Date.parse(`${dd.slice(0, 16).replace(' ', 'T')}:00Z`) - finSemana) / (7 * 86400000));
+      if (semanasSin >= semanasSinAvance) {
+        const finReal = masDias(ultima, 4, '16:00');
+        const iniXer = celda(t, t.filas[i], 'act_start_date');
+        let motivo = '';
+        if (esValvula) motivo = 'Valves are not closed by the cut';
+        else if (tarde(finReal)) motivo = 'Date after the data date';
+        else if (iniXer && finReal < iniXer.slice(0, 16)) motivo = `Finish before its actual start (${iniXer.slice(0, 10)})`;
+        estancadas.push({
+          ...base, accion: 'estancada', paquete: paqueteDe, inicioReal: null, finReal, restanteH: null, originalH: null, horasDia: 8,
+          avance: pct == null ? null : Math.min(100, Math.max(0, pct * 100)), semanasSin, ok: !motivo, motivo,
+        });
+      }
+    }
+
     // Cerrar: paquetes .D/.E/.F en curso con % Ex sobre el umbral
-    if (paqueteDe && pct != null && pct >= (paqueteDe === 'Instalación' ? 0.95 : 0.995)) {
+    if (enDef100) {
       if (estadoXer === 'TK_Complete') { yaCerradas++; continue; }
       if (estadoXer !== 'TK_Active' && !(i === undefined && sinEsp(a.p6Status) === 'inprogress')) continue;
       const finReal = ultima ? masDias(ultima, 4, '16:00') : null;
@@ -218,5 +247,7 @@ export function calcularCorte(m: ModeloP6, master: Actividad[], clasif: Map<stri
   }
   const orden = (x: FilaCorte, y: FilaCorte) => Number(y.ok) - Number(x.ok) || (x.filaExcel ?? 0) - (y.filaExcel ?? 0);
   iniciar.sort(orden); cerrar.sort(orden);
-  return { iniciar, cerrar, ultimaSemana, fechaDatosSugerida, yaIniciadas, yaCerradas };
+  // Sin avance: primero las de más semanas paradas (la ventana pone arriba las que marca por defecto)
+  estancadas.sort((x, y) => Number(y.ok) - Number(x.ok) || (y.semanasSin ?? 0) - (x.semanasSin ?? 0) || (y.pctEx ?? 0) - (x.pctEx ?? 0));
+  return { iniciar, cerrar, estancadas, ultimaSemana, fechaDatosSugerida, yaIniciadas, yaCerradas };
 }
