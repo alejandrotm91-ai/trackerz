@@ -98,7 +98,9 @@ export const DialogoCorte: React.FC<{
   const corte = React.useMemo(() => calcularCorte(m, master, clasif, fechaDatos, Math.max(1, semanasSin || 1)), [m, master, clasif, fechaDatos, version, semanasSin]);
   const [tab, setTab] = React.useState<'iniciar' | 'cerrar' | 'estancadas' | 'costo'>('iniciar');
   const [marcaEst, setMarcaEst] = React.useState<Map<string, boolean>>(new Map());
-  const marcadaEst = (f: FilaCorte) => f.ok && (marcaEst.get(f.cod) ?? ((f.pctEx ?? 0) * 100 >= pctMin - 1e-9));
+  // El % mínimo filtra la lista (decisión del 2-dic-2026): solo se ven —y se aplican— las de % Ex ≥ mínimo; marcadas por defecto
+  const estVisibles = React.useMemo(() => corte.estancadas.filter(f => (f.pctEx ?? 0) * 100 >= pctMin - 1e-9), [corte.estancadas, pctMin]);
+  const marcadaEst = (f: FilaCorte) => f.ok && (marcaEst.get(f.cod) ?? true);
   const costos = React.useMemo(() => calcularCostos(m, itemsM3), [m, itemsM3, version]);
   const [quitadosCosto, setQuitadosCosto] = React.useState<Set<string>>(new Set());
   const costosOk = costos.cambios.filter(f => f.ok);
@@ -106,14 +108,11 @@ export const DialogoCorte: React.FC<{
   const dinero = (v: number | null) => (v == null ? '—' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const [quitadas, setQuitadas] = React.useState<Set<string>>(new Set());
   const clave = (f: FilaCorte) => `${f.accion}:${f.cod}`;
-  const estElegidas = corte.estancadas.filter(marcadaEst);
+  const estElegidas = estVisibles.filter(marcadaEst);
   const elegidas = [...[...corte.iniciar, ...corte.cerrar].filter(f => f.ok && !quitadas.has(clave(f))), ...estElegidas];
   // «No progress»: primero las que se marcan por defecto (% Ex ≥ mínimo), luego por semanas sin avance
-  const sugeridaEst = (f: FilaCorte) => f.ok && (f.pctEx ?? 0) * 100 >= pctMin - 1e-9;
-  const estOrden = React.useMemo(() => [...corte.estancadas].sort((x, y) =>
-    Number(sugeridaEst(y)) - Number(sugeridaEst(x)) || Number(y.ok) - Number(x.ok) || (y.semanasSin ?? 0) - (x.semanasSin ?? 0) || (y.pctEx ?? 0) - (x.pctEx ?? 0)),
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  [corte.estancadas, pctMin]);
+  const estOrden = React.useMemo(() => [...estVisibles].sort((x, y) =>
+    Number(y.ok) - Number(x.ok) || (y.semanasSin ?? 0) - (x.semanasSin ?? 0) || (y.pctEx ?? 0) - (x.pctEx ?? 0)), [estVisibles]);
   const lista = tab === 'iniciar' ? corte.iniciar : tab === 'cerrar' ? corte.cerrar : tab === 'estancadas' ? estOrden : [];
   // «No progress» agrupada por 06.CAP (estructura), bandas plegables como Arrivals (decisión del 2-dic-2026)
   const SIN_CAP = '(no CAP)';
@@ -139,7 +138,7 @@ export const DialogoCorte: React.FC<{
   const exportar = () => {
     const mmyy = fechaDatos ? `${fechaDatos.slice(5, 7)}${fechaDatos.slice(2, 4)}` : '';
     const nombre = `${/^p\d{4}$/i.test(proyecto) ? proyecto : `p${mmyy}`}_NotStarted_con_ejecucion.xlsx`;
-    const datos = libroCorte(corte.iniciar, corte.cerrar, semana0, corte.estancadas);
+    const datos = libroCorte(corte.iniciar, corte.cerrar, semana0, estVisibles);
     const url = URL.createObjectURL(new Blob([datos], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const a = document.createElement('a'); a.href = url; a.download = nombre; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
@@ -185,7 +184,7 @@ export const DialogoCorte: React.FC<{
           <span className="text-[#5A6A74]">· already started in T₃: {corte.yaIniciadas} · already completed: {corte.yaCerradas}</span>
         </div>
         <div className="px-4 pt-2 flex items-center gap-1">
-          {([['iniciar', `Start (NotStarted) · ${nOk(corte.iniciar)}/${corte.iniciar.length}`], ['cerrar', `Finish (DEF_100) · ${nOk(corte.cerrar)}/${corte.cerrar.length}`], ['estancadas', `No progress · ${estElegidas.length}/${corte.estancadas.length}`], ['costo', `Actual Cost · ${costosElegidos.length}/${costos.cambios.length}`]] as const).map(([k, etq]) => (
+          {([['iniciar', `Start (NotStarted) · ${nOk(corte.iniciar)}/${corte.iniciar.length}`], ['cerrar', `Finish (DEF_100) · ${nOk(corte.cerrar)}/${corte.cerrar.length}`], ['estancadas', `No progress · ${estElegidas.length}/${estVisibles.length}`], ['costo', `Actual Cost · ${costosElegidos.length}/${costos.cambios.length}`]] as const).map(([k, etq]) => (
             <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-t-lg border border-b-0 font-semibold cursor-pointer ${tab === k ? 'bg-white border-[#D5DEE2] text-[#312E81]' : 'bg-[#F5F8F9] border-transparent text-[#5A6A74]'}`}>{etq}</button>
           ))}
           <span className="ml-3 text-[#5A6A74]">
@@ -194,7 +193,7 @@ export const DialogoCorte: React.FC<{
               : tab === 'iniciar'
               ? 'Venta Ex > 0 and Not Started in T₃ → Actual Start = 1st week with execution + 1 day 08:00 (Physical % untouched); Remaining Duration = Original − working time from the Actual Start to the new Data Date (at least 1 day). If the 1st execution is not this year, also Actual Finish = last week + 4 days 16:00 with % = % Ex.'
               : tab === 'estancadas'
-              ? 'In Progress in T₃ whose last week with execution in the Master ended at least N weeks before the new Data Date → Actual Finish = last week with execution + 4 days 16:00 and Physical % = % Ex (as DEF_100). Checked by default when % Ex ≥ the minimum.'
+              ? 'In Progress in T₃ whose last week with execution in the Master ended at least N weeks before the new Data Date → Actual Finish = last week with execution + 4 days 16:00 and Physical % = % Ex (as DEF_100). Only those with % Ex ≥ the minimum are listed (and applied), all checked by default.'
               : '.D / .E with % Ex ≥ 99.5 % and .F with % Ex ≥ 95 %, In Progress in T₃ → Actual Finish = last week with execution + 4 days 16:00 and Physical % = % Ex.'}
           </span>
         </div>
@@ -202,9 +201,9 @@ export const DialogoCorte: React.FC<{
           <div className="mx-4 px-3 py-1.5 flex items-center gap-3 flex-wrap bg-[#FFF8E1] border border-b-0 border-[#D5DEE2] text-[11px]">
             <label className="flex items-center gap-1.5">No progress for at least
               <input id="p6-corte-semanas-sin" type="number" min={1} max={104} value={semanasSin} onChange={e => setSemanasSin(Number(e.target.value) || 1)} className="w-14 border border-[#D5DEE2] rounded px-1 py-0.5 text-right" /> weeks</label>
-            <label className="flex items-center gap-1.5">· check by default with % Ex ≥
-              <input id="p6-corte-pct-min" type="number" min={0} max={100} step={1} value={pctMin} onChange={e => { setPctMin(Number(e.target.value) || 0); setMarcaEst(new Map()); }} className="w-14 border border-[#D5DEE2] rounded px-1 py-0.5 text-right" /> %</label>
-            <span className="text-[#5A6A74]">The others are listed unchecked (paused or partial work): check them if they are really finished. Grouped by CAP.</span>
+            <label className="flex items-center gap-1.5">· show only % Ex ≥
+              <input id="p6-corte-pct-min" type="number" min={0} max={100} step={1} value={pctMin} onChange={e => setPctMin(Number(e.target.value) || 0)} className="w-14 border border-[#D5DEE2] rounded px-1 py-0.5 text-right" /> %</label>
+            <span className="text-[#5A6A74]">Showing {estVisibles.length} of {corte.estancadas.length} (lower the % to see paused or partial work). Grouped by CAP.</span>
             <span className="ml-auto flex gap-1">
               <button id="p6-corte-cap-abrir" onClick={() => setPlegadosCap(new Set())} className="px-2 py-0.5 border border-[#D5DEE2] rounded bg-white hover:bg-[#F5F8F9] cursor-pointer">Expand all</button>
               <button id="p6-corte-cap-plegar" onClick={() => setPlegadosCap(new Set(gruposEst.map(([k]) => k)))} className="px-2 py-0.5 border border-[#D5DEE2] rounded bg-white hover:bg-[#F5F8F9] cursor-pointer">Collapse all</button>
@@ -284,7 +283,7 @@ export const DialogoCorte: React.FC<{
                   );
                 })
                 : lista.map(filaTabla)}
-              {!lista.length && <tr><td colSpan={15} className="px-3 py-6 text-center text-[#5A6A74]">{tab === 'estancadas' ? `No In Progress activity without progress for ${semanasSin} weeks or more.` : `Nothing to ${tab === 'iniciar' ? 'start' : 'finish'}.`}</td></tr>}
+              {!lista.length && <tr><td colSpan={15} className="px-3 py-6 text-center text-[#5A6A74]">{tab === 'estancadas' ? `No In Progress activity without progress for ${semanasSin} weeks or more with % Ex ≥ ${pctMin} %.` : `Nothing to ${tab === 'iniciar' ? 'start' : 'finish'}.`}</td></tr>}
             </tbody>
           </table>
         </div>
