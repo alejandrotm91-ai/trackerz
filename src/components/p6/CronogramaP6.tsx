@@ -367,12 +367,20 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     if (lbFin == null || fin == null || !calBase) return null;
     return (lbFin >= fin ? calBase.entre(fin, lbFin) : -calBase.entre(lbFin, fin)) / 60;
   };
-  /** Variaciones con la comparación (horas laborables): inicio, fin y duración (= fin − inicio; negativa = ahora dura más). */
+  /**
+   * Variaciones con la comparación en DÍAS CALENDARIO, por fecha (decisión del 2-dic-2026, como la verificación del
+   * usuario: Inicio = inicio cmp − inicio, Duración = dur cmp − dur, Fin = Inicio + Duración = fin cmp − fin).
+   * Negativa = ahora va más tarde / dura más.
+   */
+  const difDias = (ref: number | null | undefined, act: number | null | undefined) =>
+    ref == null || act == null ? null : Math.floor(ref / 1440) - Math.floor(act / 1440);
+  const variacionesCmpFechas = (refIni: number | null | undefined, refFin: number | null | undefined, ini: number | null | undefined, fin: number | null | undefined) => {
+    const vi = difDias(refIni, ini), vf = difDias(refFin, fin);
+    return { ini: vi, fin: vf, dur: vi != null && vf != null ? vf - vi : null };
+  };
   const variacionesCmp = (v: { i: number; ini: number | null; fin: number | null }) => {
     const ref = cmpPorAct?.[v.i];
-    if (!ref) return null;
-    const ini = variacionFin(ref[0], v.ini), fin = variacionFin(ref[1], v.fin);
-    return { ini, fin, dur: ini != null && fin != null ? fin - ini : null };
+    return ref ? variacionesCmpFechas(ref[0], ref[1], v.ini, v.fin) : null;
   };
 
   // ── Vista de actividades ──
@@ -866,16 +874,16 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       case 'cmpFin': txt = fCorta(cmpPorAct?.[v.i]?.[1]); break;
       case 'varDurCmp': {
         const r = variacionesCmp(v);
-        txt = r?.dur == null ? '' : `${r.dur > 0 ? '+' : ''}${dias(r.dur, v.hd)}`;
+        txt = r?.dur == null ? '' : `${r.dur > 0 ? '+' : ''}${r.dur}`;
         clase = r?.dur != null && r.dur < 0 ? 'text-red-600' : r?.dur ? 'text-[#2B7F52]' : '';
-        title = r?.dur != null ? `Duration ${r.dur < 0 ? 'longer' : r.dur > 0 ? 'shorter' : 'equal'} than in the comparison · Finish Var. = Start Var. (${dias(r.ini ?? 0, v.hd)}) + Dur. Var. (${dias(r.dur, v.hd)})` : 'No comparison loaded (Compare button)';
+        title = r?.dur != null ? `Duration ${r.dur < 0 ? 'longer' : r.dur > 0 ? 'shorter' : 'equal'} than in the comparison (calendar days) · Finish Var. (${r.fin}) = Start Var. (${r.ini}) + Dur. Var. (${r.dur})` : 'No comparison loaded (Compare button)';
         break;
       }
       case 'varIniCmp': case 'varFinCmp': {
         const k = c.id === 'varIniCmp' ? 0 : 1;
         const ref = cmpPorAct?.[v.i]?.[k];
-        const vc = variacionFin(ref, k === 0 ? v.ini : v.fin);
-        txt = vc == null ? '' : `${vc > 0 ? '+' : ''}${dias(vc, v.hd)}`;
+        const vc = difDias(ref, k === 0 ? v.ini : v.fin);
+        txt = vc == null ? '' : `${vc > 0 ? '+' : ''}${vc}`;
         clase = vc != null && vc < 0 ? 'text-red-600' : vc ? 'text-[#2B7F52]' : '';
         title = cmpGuardada ? `Comparison «${cmpGuardada.nombre}»: ${fCorta(ref)} → now ${fCorta(k === 0 ? v.ini : v.fin)}${vc ? ` (${vc > 0 ? 'earlier' : 'later'})` : ''}` : 'No comparison loaded (Compare button)';
         break;
@@ -1055,14 +1063,13 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       h.height = 28;
       h.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } }; c.alignment = { vertical: 'middle', wrapText: true }; });
       const fecha = (x: number | null | undefined) => (x == null ? null : new Date(x * 60000));
-      const nd = (x: number | null | undefined, hd: number) => (x == null ? null : Math.round(x / hd) || 0);
-      const ESTADO: Record<string, string> = { TK_NotStart: 'Not Started', TK_Active: 'In Progress', TK_Complete: 'Completed' };
+            const ESTADO: Record<string, string> = { TK_NotStart: 'Not Started', TK_Active: 'In Progress', TK_Complete: 'Completed' };
       let n = 0;
       for (const v of vts) {
         if (!pasa(v)) continue;
         const ref = cmpPorAct?.[v.i];
         const r = variacionesCmp(v);
-        const fila = ws.addRow([v.cod, v.nombre, arbolWbs.nodos.get(v.wbs)?.codCompleto ?? v.wbs, ESTADO[v.estado] ?? v.estado, fecha(v.ini), fecha(ref?.[0]), nd(r?.ini, v.hd), fecha(v.fin), fecha(ref?.[1]), nd(r?.fin, v.hd), nd(r?.dur, v.hd)]);
+        const fila = ws.addRow([v.cod, v.nombre, arbolWbs.nodos.get(v.wbs)?.codCompleto ?? v.wbs, ESTADO[v.estado] ?? v.estado, fecha(v.ini), fecha(ref?.[0]), r?.ini ?? null, fecha(v.fin), fecha(ref?.[1]), r?.fin ?? null, r?.dur ?? null]);
         fila.font = { size: 9 };
         for (const k of [5, 6, 8, 9]) fila.getCell(k).numFmt = 'dd-mmm-yy';
         for (const k of [7, 10, 11]) {
@@ -1666,7 +1673,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           <div className="text-[10.5px] text-[#5A6A74]">{Object.keys(cmpGuardada.act).length.toLocaleString('en-US')} activities · saved on {new Date(cmpGuardada.creadaEn).toLocaleDateString('en-US')} by {cmpGuardada.creadaPor}</div>
                         </div>
                       ) : <div className="text-[#5A6A74]">No comparison saved yet.</div>}
-                      <div className="text-[10.5px] text-[#5A6A74]">«Cmp. Start Var.» / «Cmp. Finish Var.» = compared date − current date, in working days: negative (red) = the activity is now later, positive (green) = earlier. «Cmp. Dur. Var.» = Finish Var. − Start Var.: negative = it lasts longer now (the finish variance is the start variance plus the duration variance).</div>
+                      <div className="text-[10.5px] text-[#5A6A74]">«Cmp. Start Var.» / «Cmp. Finish Var.» = compared date − current date, in calendar days: negative (red) = the activity is now later, positive (green) = earlier. «Cmp. Dur. Var.» = Finish Var. − Start Var.: negative = it lasts longer now (the finish variance is the start variance plus the duration variance).</div>
                       <div className="flex items-center gap-2">
                         <button id="p6-comparar-analisis" disabled={!cmpGuardada} onClick={() => { analisisCmp(); setMenuCmp(false); }}
                           title="Show Start / Finish (current and compared) and the Start, Finish and Duration variances in the table (your Layouts keep the other column sets)"
@@ -1937,11 +1944,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                   case 'cmpFin': return fCorta(rs?.cmpFin);
                                   case 'varIniCmp': case 'varFinCmp': case 'varDurCmp': {
                                     // La banda compara su inicio más temprano / fin más tardío con los de la comparación
-                                    const vi = variacionFin(rs?.cmpIni, rs?.ini ?? n.ini), vf = variacionFin(rs?.cmpFin, rs?.fin ?? n.fin);
-                                    const vc = id === 'varIniCmp' ? vi : id === 'varFinCmp' ? vf : vi != null && vf != null ? vf - vi : null;
+                                    const rv = variacionesCmpFechas(rs?.cmpIni, rs?.cmpFin, rs?.ini ?? n.ini, rs?.fin ?? n.fin);
+                                    const vc = id === 'varIniCmp' ? rv.ini : id === 'varFinCmp' ? rv.fin : rv.dur;
                                     if (vc == null) return '';
                                     // Negativa en rojo (como la Total Float de la banda); positiva o cero, con el color del texto de la banda
-                                    return <span className={vc < 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{`${vc > 0 ? '+' : ''}${dias(vc, 8)}`}</span>;
+                                    return <span className={vc < 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{`${vc > 0 ? '+' : ''}${vc}`}</span>;
                                   }
                                   case 'varFin': {
                                     // En el proyecto de la vista constructiva: la variación más negativa de sus grupos
