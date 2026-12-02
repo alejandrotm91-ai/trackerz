@@ -115,3 +115,28 @@ export async function leerLineaBase(): Promise<LineaBase | null> {
     return null;
   }
 }
+
+// ── Comparación (decisión del 2-dic-2026) ──
+// Otra foto de Start / Finish, independiente de la línea base: las fechas de un XER cargado (p. ej. el corte
+// anterior o el que devuelve Primavera) o de la programación actual antes de trabajar el corte, para comparar con la
+// programación en curso (columnas «Cmp. Start / Cmp. Finish» y sus desviaciones). Documento suelto `p6_comparacion`.
+const DOC_CMP = 'p6_comparacion';
+
+export async function guardarComparacion(c: LineaBase): Promise<void> {
+  await apiFetch(`/api/docs/${DOC_CMP}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(c),
+  });
+}
+
+export async function leerComparacion(): Promise<LineaBase | null> {
+  try {
+    const res = await apiFetch(`/api/docs/${DOC_CMP}`, { cache: 'no-store' }, [404]);
+    if (!res.ok) return null;
+    return (await res.json()) as LineaBase;
+  } catch (e) {
+    console.warn('No se pudo leer la comparación:', e);
+    return null;
+  }
+}

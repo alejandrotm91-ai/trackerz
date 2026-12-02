@@ -10,7 +10,7 @@ import { leerXer, escribirXer, codificarXer, decodificarXer, celda } from '../..
 import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import type { Actividad, PlanillaItem } from '../../types';
 import { VistaCashflow } from './cashflowP6';
-import { guardarLineaBase, leerLineaBase, lineaBaseDeTexto, lineaBaseDeXer, lineaBasePlanificada, lineaBaseUdf, type LineaBase } from '../../utils/p6/lineaBase';
+import { guardarLineaBase, leerLineaBase, guardarComparacion, leerComparacion, lineaBaseDeTexto, lineaBaseDeXer, lineaBasePlanificada, lineaBaseUdf, type LineaBase } from '../../utils/p6/lineaBase';
 import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } from '../../utils/p6/modelo';
 import { holguraRelacion, type TipoRel } from '../../utils/p6/cpm';
 import { aMinutos, aTexto } from '../../utils/p6/calendario';
@@ -187,6 +187,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const posJunto = (el: HTMLElement) => { const r = el.getBoundingClientRect(); return { top: Math.max(8, Math.min(r.top, window.innerHeight - 320)), left: r.right + 6 }; };
   const [menuFiltro, setMenuFiltro] = React.useState(false);
   React.useEffect(() => { leerLineaBase().then(lb => setLbGuardada(lb)); }, []);
+  // Comparación: foto de Start / Finish de otro XER o del corte anterior (documento `p6_comparacion`)
+  const [cmpGuardada, setCmpGuardada] = React.useState<LineaBase | null>(null);
+  React.useEffect(() => { leerComparacion().then(c => setCmpGuardada(c)); }, []);
+  const cmpFileRef = React.useRef<HTMLInputElement>(null);
+  const [menuCmp, setMenuCmp] = React.useState(false);
   // Agrupación: WBS de P6 o vista de ejecución (clasificación del Master)
   const leerLS = <T,>(k: string, def: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : def; } catch { return def; } };
   const [agrupacion, setAgrupacion] = React.useState<'wbs' | 'ejecucion'>(() => leerLS('p6.agrupacion', 'wbs'));
@@ -352,6 +357,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     return m.task.filas.map(f => fuente[celda(m.task, f, 'task_code')] ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m, fuenteEf, lbUdf, lbGuardada, version, estadoCarga]);
+  const cmpPorAct = React.useMemo(() => {
+    if (!m || !cmpGuardada) return null;
+    return m.task.filas.map(f => cmpGuardada.act[celda(m.task, f, 'task_code')] ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m, cmpGuardada, version, estadoCarga]);
   /** Variación de fin (P6: fin de línea base − fin actual), en horas laborables; negativa = atraso. */
   const variacionFin = (lbFin: number | null | undefined, fin: number | null | undefined) => {
     if (lbFin == null || fin == null || !calBase) return null;
@@ -845,6 +855,17 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       case 'avance': txt = v.avance ? `${Math.round(v.avance * 10) / 10}%` : ''; break;
       case 'varFin': txt = varFin == null ? '' : dias(varFin, v.hd); clase = varFin != null && varFin < 0 ? 'text-red-600' : varFin ? 'text-[#2B7F52]' : ''; title = lbDatos ? `Baseline ${fCorta(lbDatos[0])} → ${fCorta(lbDatos[1])}` : 'No baseline'; break;
       case 'varIni': { const vi = variacionFin(lbDatos?.[0], v.ini); txt = vi == null ? '' : dias(vi, v.hd); clase = vi != null && vi < 0 ? 'text-red-600' : vi ? 'text-[#2B7F52]' : ''; break; }
+      case 'cmpIni': txt = fCorta(cmpPorAct?.[v.i]?.[0]); break;
+      case 'cmpFin': txt = fCorta(cmpPorAct?.[v.i]?.[1]); break;
+      case 'varIniCmp': case 'varFinCmp': {
+        const k = c.id === 'varIniCmp' ? 0 : 1;
+        const ref = cmpPorAct?.[v.i]?.[k];
+        const vc = variacionFin(ref, k === 0 ? v.ini : v.fin);
+        txt = vc == null ? '' : `${vc > 0 ? '+' : ''}${dias(vc, v.hd)}`;
+        clase = vc != null && vc < 0 ? 'text-red-600' : vc ? 'text-[#2B7F52]' : '';
+        title = cmpGuardada ? `Comparison «${cmpGuardada.nombre}»: ${fCorta(ref)} → now ${fCorta(k === 0 ? v.ini : v.fin)}${vc ? ` (${vc > 0 ? 'earlier' : 'later'})` : ''}` : 'No comparison loaded (Compare button)';
+        break;
+      }
       case 'qBud': case 'qAct': case 'qRem': case 'qAtC': {
         const u = unidadesRsrc.get(v.id);
         const val = !u ? null : c.id === 'qBud' ? u.b : c.id === 'qAct' ? u.a : c.id === 'qRem' ? u.r : u.a + u.r;
@@ -913,6 +934,10 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     try {
       const texto = decodificarXer(new Uint8Array(await file.arrayBuffer()));
       if (!texto.startsWith('ERMHDR')) throw new Error('The file does not look like a Trakciona T₃ XER.');
+      // Antes de reemplazarlo: guardar Start / Finish del cronograma abierto como comparación (el corte anterior)
+      if (m && editable && window.confirm(`Keep the Start / Finish dates of the schedule you are replacing (${nombreArchivo || proyecto}, Data Date ${fCorta(m.fechaDatos)}) as the comparison?\n\nThen the «Cmp. Start / Cmp. Finish» columns and their variances compare the new XER with it.`)) {
+        await guardarCmp(lineaBaseDeXer(m.xer, `${nombreArchivo || proyecto} · Data Date ${fCorta(m.fechaDatos)}`, username || 'admin', 'programacion'), 'Comparison saved with the previous schedule.', false);
+      }
       setNombreArchivo(file.name);
       abrirTexto(texto);
       setSinGuardar(true);
@@ -967,6 +992,38 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       await guardarLB(lb, `Baseline loaded from ${file.name}: ${comunes.toLocaleString('en-US')} of ${codigos.size.toLocaleString('en-US')} activities with the same ID.`);
     } catch (e) {
       mostrar(`Could not read the baseline XER: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  // ── Comparación: guardar las fechas Start / Finish de un XER (o de la programación actual) para comparar ──
+  const guardarCmp = async (c: LineaBase, msg: string, preguntar = true) => {
+    if (preguntar && cmpGuardada && !window.confirm(`A comparison already exists («${cmpGuardada.nombre}», ${new Date(cmpGuardada.creadaEn).toLocaleDateString('en-US')}). Replace it?`)) return;
+    setOcupado('Saving the comparison…');
+    try {
+      await guardarComparacion(c);
+      setCmpGuardada(c);
+      mostrar(msg);
+    } catch (e) {
+      mostrar(`Could not save the comparison: ${e instanceof Error ? e.message : String(e)}`);
+    } finally { setOcupado(''); }
+  };
+  const fijarComparacion = () => {
+    if (!m) return;
+    if (pendienteF9 && !window.confirm('There are unscheduled changes (F9). Save the current dates as the comparison anyway?')) return;
+    const nombre = `${nombreArchivo || proyecto} · Data Date ${fCorta(m.fechaDatos)}`;
+    void guardarCmp(lineaBaseDeXer(m.xer, nombre, username || 'admin', 'programacion'), `Comparison set with the current schedule: ${nombre}.`);
+  };
+  const cargarComparacion = async (file: File) => {
+    if (!m) return;
+    try {
+      const c = lineaBaseDeTexto(decodificarXer(new Uint8Array(await file.arrayBuffer())), file.name.replace(/\.xer$/i, ''), username || 'admin');
+      c.nombre = `${c.nombre}${c.fechaDatos ? ` · Data Date ${fCorta(aMinutos(c.fechaDatos))}` : ''}`;
+      const codigos = new Set(m.task.filas.map(f => celda(m.task, f, 'task_code')));
+      const comunes = Object.keys(c.act).filter(x => codigos.has(x)).length;
+      if (!comunes) { mostrar('That XER has no activities with the same IDs as this schedule.'); return; }
+      await guardarCmp(c, `Comparison loaded from ${file.name}: ${comunes.toLocaleString('en-US')} of ${codigos.size.toLocaleString('en-US')} activities with the same ID.`);
+    } catch (e) {
+      mostrar(`Could not read the comparison XER: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
@@ -1121,20 +1178,21 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const enRojo = React.useCallback((v: Vt) => (filtroEstado === 'longest' ? v.lp && v.estado !== 'TK_Complete' : v.tf != null && v.tf <= 0), [filtroEstado]);
   // Resumen de cada WBS para su barra (solo las actividades que pasan el filtro)
   const resumenWbs = React.useMemo(() => {
-    type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number };
+    type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number };
     const out = new Map<string, R>();
     if (!m) return out;
     const filtrandoR = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
     const mn = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.min(a, b));
     const mx = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.max(a, b));
     const ver = (n: Nodo): R => {
-      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8 };
+      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8 };
       const juntar = (o: R) => {
         r.ini = mn(r.ini, o.ini); r.fin = mx(r.fin, o.fin);
         r.realIni = mn(r.realIni, o.realIni); r.realFin = mx(r.realFin, o.realFin);
         r.restIni = mn(r.restIni, o.restIni); r.restFin = mx(r.restFin, o.restFin);
         r.roja ||= o.roja;
         r.lbIni = mn(r.lbIni, o.lbIni); r.lbFin = mx(r.lbFin, o.lbFin);
+        r.cmpIni = mn(r.cmpIni, o.cmpIni); r.cmpFin = mx(r.cmpFin, o.cmpFin);
         r.qb += o.qb; r.qa += o.qa; r.qr += o.qr; r.cb += o.cb; r.ca += o.ca; r.cr += o.cr; r.hayQ ||= o.hayQ;
         if (o.tf != null && (r.tf == null || o.tf < r.tf)) { r.tf = o.tf; r.hdTf = o.hdTf; }
       };
@@ -1151,6 +1209,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         if (v.tf != null && v.estado !== 'TK_Complete' && (r.tf == null || v.tf < r.tf)) { r.tf = v.tf; r.hdTf = v.hd; }
         const lb = lbPorAct?.[v.i];
         if (lb) { r.lbIni = mn(r.lbIni, lb[0]); r.lbFin = mx(r.lbFin, lb[1]); }
+        const cp = cmpPorAct?.[v.i];
+        if (cp) { r.cmpIni = mn(r.cmpIni, cp[0]); r.cmpFin = mx(r.cmpFin, cp[1]); }
         // Subtotales de unidades (asignaciones de recursos)
         const q = unidadesRsrc.get(v.id);
         if (q) { r.qb += q.b; r.qa += q.a; r.qr += q.r; r.cb += q.cb; r.ca += q.ca; r.cr += q.cr; r.hayQ = true; }
@@ -1171,7 +1231,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     };
     arbol.raices.forEach(ver);
     return out;
-  }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, unidadesRsrc]);
+  }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc]);
   const barrasLB = verLB ? lbPorAct : null;
 
   const lineasRelacion = React.useMemo(() => {
@@ -1526,6 +1586,47 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               )}
               <input ref={lbFileRef} type="file" accept=".xer" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) cargarLineaBase(f); e.target.value = ''; }} />
             </div>
+            {/* Compare: fechas Start / Finish de otro XER (o del corte anterior) para medir desviaciones */}
+            <div>
+              <button id="p6-comparar" onClick={e => { setVista('actividades'); if (menuCmp) setMenuCmp(false); else { setPosMenu(posJunto(e.currentTarget)); setMenuCmp(true); } }}
+                title={cmpGuardada ? `Compare with «${cmpGuardada.nombre}»` : 'Compare: save the Start / Finish dates of an XER to measure the variances of the current schedule'}
+                className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${menuCmp ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : cmpGuardada ? 'border-transparent text-[#312E81] hover:bg-white/70' : 'border-transparent text-[#4A4A4A] hover:bg-white/70'}`}>
+                <svg width="22" height="16" viewBox="0 0 22 16"><rect x="2" y="3" width="12" height="3.5" fill="#9AA6AD" /><rect x="6" y="9.5" width="13" height="3.5" fill="#312E81" /><path d="M14 4.8 H17 V11" fill="none" stroke="#CD0000" strokeWidth="1.2" /></svg>
+                <span className="text-[8.5px] leading-none">Compare</span>
+              </button>
+              {menuCmp && (
+                <>
+                  <div className="fixed inset-0 z-[60]" onClick={() => setMenuCmp(false)} />
+                  <div id="p6-comparar-menu" style={{ top: posMenu.top, left: posMenu.left, maxHeight: `calc(100vh - ${posMenu.top + 8}px)` }} className="fixed z-[61] w-[360px] overflow-y-auto bg-white border border-[#B5B5B5] rounded-lg shadow-xl text-[11.5px] text-[#14212A]">
+                    <div className="flex items-center justify-between px-3 py-1.5 bg-[#F0F0F0] border-b border-[#D5D5D5] rounded-t-lg">
+                      <b>Compare dates</b>
+                      <button onClick={() => setMenuCmp(false)} className="p-0.5 hover:bg-white rounded cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+                    </div>
+                    <div className="p-3 flex flex-col gap-2">
+                      {cmpGuardada ? (
+                        <div className="px-2 py-1.5 rounded border border-[#B9BEEA] bg-[#EEF0FB]">
+                          <div className="font-semibold text-[#312E81]">{cmpGuardada.nombre}</div>
+                          <div className="text-[10.5px] text-[#5A6A74]">{Object.keys(cmpGuardada.act).length.toLocaleString('en-US')} activities · saved on {new Date(cmpGuardada.creadaEn).toLocaleDateString('en-US')} by {cmpGuardada.creadaPor}</div>
+                        </div>
+                      ) : <div className="text-[#5A6A74]">No comparison saved yet.</div>}
+                      <div className="text-[10.5px] text-[#5A6A74]">Columns (Columns › Dates / Variance): «Cmp. Start», «Cmp. Finish» and «Cmp. Start Var.» / «Cmp. Finish Var.» = compared date − current date, in working days: negative (red) = the activity is now later, positive (green) = earlier.</div>
+                      <button disabled={!cmpGuardada} onClick={() => { setColumnasSel(cs => { const n = [...cs]; for (const id of ['cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp']) if (!n.includes(id)) n.push(id); return n; }); setMenuCmp(false); }}
+                        className="self-start px-2 py-1 border border-[#D5DEE2] rounded hover:bg-[#F5F8F9] cursor-pointer disabled:opacity-50">Show the comparison columns</button>
+                      {editable && (
+                        <div className="flex items-center gap-2 pt-2 mt-1 border-t border-[#ECECEC]">
+                          <button onClick={() => { setMenuCmp(false); fijarComparacion(); }} className="px-2 py-1 border border-[#D5DEE2] rounded hover:bg-[#F5F8F9] cursor-pointer" title="Save the Start / Finish of the current schedule (e.g. before working on the cut)">Set Current</button>
+                          <button onClick={() => { setMenuCmp(false); cmpFileRef.current?.click(); }} className="px-2 py-1 border border-[#D5DEE2] rounded hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-1" title="Save the Start / Finish of another XER (e.g. the previous cut or the one exported from Primavera)">
+                            <Upload className="w-3.5 h-3.5" /> From Another XER
+                          </button>
+                        </div>
+                      )}
+                      {editable && <div className="text-[10px] text-[#5A6A74]">Importing a new XER (Import) also offers to keep the dates of the schedule it replaces as the comparison.</div>}
+                    </div>
+                  </div>
+                </>
+              )}
+              <input ref={cmpFileRef} type="file" accept=".xer" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) cargarComparacion(f); e.target.value = ''; }} />
+            </div>
             <div className="w-7 h-px bg-[#C3C3C3] my-1" />
             {([[true, '+', 'Expand All (Ctrl +)'], [false, '−', 'Collapse All (Ctrl −)']] as const).map(([abrir, signo, tt]) => (
               <button key={signo} onClick={() => { setVista('actividades'); expandirTodo(abrir); }} title={tt}
@@ -1756,7 +1857,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           <div className="sticky left-0 z-[5] flex items-center border-r border-[#9AA6AD]" style={{ width: ANCHO_IZQ, background: fondo, color: texto }}>
                             {(() => {
                               // La etiqueta ocupa las columnas iniciales sin total; el resto muestra el total de la banda
-                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC'].includes(id);
+                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC'].includes(id);
                               let k = 0;
                               while (k < cols.length - 1 && !conTotal(cols[k].id)) k++;
                               if (k === 0) k = Math.min(2, cols.length);
@@ -1770,6 +1871,13 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                   case 'fin': case 'ef': return fCorta(rs?.fin ?? n.fin);
                                   case 'bls': return fCorta(rs?.lbIni);
                                   case 'blf': return fCorta(rs?.lbFin);
+                                  case 'cmpIni': return fCorta(rs?.cmpIni);
+                                  case 'cmpFin': return fCorta(rs?.cmpFin);
+                                  case 'varIniCmp': case 'varFinCmp': {
+                                    // La banda compara su inicio más temprano / fin más tardío con los de la comparación
+                                    const vc = id === 'varIniCmp' ? variacionFin(rs?.cmpIni, rs?.ini ?? n.ini) : variacionFin(rs?.cmpFin, rs?.fin ?? n.fin);
+                                    return vc == null ? '' : `${vc > 0 ? '+' : ''}${dias(vc, 8)}`;
+                                  }
                                   case 'varFin': {
                                     // En el proyecto de la vista constructiva: la variación más negativa de sus grupos
                                     const vf = n.id === RAIZ_CONSTRUCTIVA

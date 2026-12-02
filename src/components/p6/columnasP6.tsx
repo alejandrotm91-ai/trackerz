@@ -57,6 +57,12 @@ const COLUMNAS_BASE: ColumnaP6[] = [
   // Variance
   { id: 'varFin', titulo: 'BL Finish Var.', grupo: 'Variance', ancho: 60, der: true },
   { id: 'varIni', titulo: 'BL Start Var.', grupo: 'Variance', ancho: 60, der: true },
+  // Comparación con la foto de otro XER / corte (botón «Compare»): desviación = fecha comparada − fecha actual,
+  // en días laborables; negativa = la actividad va más tarde que en la comparación
+  { id: 'cmpIni', titulo: 'Cmp. Start', grupo: 'Dates', ancho: 78, der: true },
+  { id: 'cmpFin', titulo: 'Cmp. Finish', grupo: 'Dates', ancho: 78, der: true },
+  { id: 'varIniCmp', titulo: 'Cmp. Start Var.', grupo: 'Variance', ancho: 64, der: true },
+  { id: 'varFinCmp', titulo: 'Cmp. Finish Var.', grupo: 'Variance', ancho: 64, der: true },
   // Units
   { id: 'qBud', titulo: 'Budgeted Units', grupo: 'Units', ancho: 90, der: true },
   { id: 'qAct', titulo: 'Actual Units', grupo: 'Units', ancho: 90, der: true },
