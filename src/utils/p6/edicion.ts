@@ -32,6 +32,21 @@ export function ponerFechaDatos(m: ModeloP6, fecha: string, log: Cambio[]) {
   registrar(log, 'Project', 'Data Date', antes, fecha);
 }
 
+/**
+ * «Must Finish By» del proyecto (PROJECT.plan_end_date, como en P6; decisión del 2-dic-2026): la fecha contractual de fin.
+ * El CPM la usa como fin tardío de las actividades sin sucesoras, así la holgura total se mide contra ella y no contra el
+ * fin temprano del cronograma: si el cronograma termina después, las secuencias que no llegan a tiempo quedan con holgura
+ * negativa (la más negativa es la ruta más larga). null = sin fecha (la holgura se mide contra el fin temprano).
+ */
+export function ponerFinObligatorio(m: ModeloP6, fecha: string | null, log: Cambio[]) {
+  const proj = m.xer.tablas.get('PROJECT')!;
+  const f = proj.filas[0];
+  const antes = celda(proj, f, 'plan_end_date');
+  ponerCelda(proj, f, 'plan_end_date', fecha ?? '');
+  m.finProyecto = fecha ? aMinutos(fecha) : null;
+  registrar(log, 'Project', 'Must Finish By', antes, fecha ?? '');
+}
+
 export interface EdicionActividad {
   nombre?: string;
   /** Duración original en horas. */

@@ -324,7 +324,9 @@ export function rutaMasLarga(acts: ActividadCpm[], rels: Rel[], finTemprano: Min
   for (const r of conductoras) predsConduc[r.succ].push(r);
   const en = new Set<number>();
   const pila: number[] = [];
-  acts.forEach((a, i) => { if (a.estado !== 'Terminada' && a.EF === finTemprano) { en.add(i); pila.push(i); } });
+  // Las «As Late As Possible» no marcan el fin: su fecha sale de las tardías (sin sucesoras, la del fin del proyecto),
+  // no las conduce nada; si se tomaran como origen, la ruta más larga cambiaría según haya o no «Must Finish By».
+  acts.forEach((a, i) => { if (a.estado !== 'Terminada' && a.EF === finTemprano && a.restriccion?.tipo !== 'CS_ALAP') { en.add(i); pila.push(i); } });
   while (pila.length) {
     const i = pila.pop()!;
     for (const r of predsConduc[i]) {

@@ -15,7 +15,7 @@ import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } fro
 import { predecesorasConductoras } from '../../utils/p6/conductoras';
 import { holguraRelacion, type TipoRel } from '../../utils/p6/cpm';
 import { aMinutos, aTexto } from '../../utils/p6/calendario';
-import { programarYEscribir, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
+import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
 import { guardarXerEnNube, leerXerDeNube, type MetaXer } from '../../utils/p6/xerNube';
 import { calcularUso, compacto, faseDe, periodosDeEscala, sumarTramo, type FaseUso, type LineaBaseFilas, type MedidaUso, type SerieUso } from '../../utils/p6/uso';
 import { DialogoNivelacion } from './nivelacionP6';
@@ -844,7 +844,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     setPendienteF9(false);
     setSinGuardar(true);
     refrescar();
-    mostrar(`Scheduled in ${Math.round(performance.now() - t0)} ms · project finish ${fCorta(r.finTemprano)} · ${r.criticas.toLocaleString('en-US')} critical activities · ${r.rutaLarga.toLocaleString('en-US')} on the longest path${r.ciclos.length ? ` · ${r.ciclos.length} in logic loops` : ''}`);
+    const mfb = mm.finProyecto;
+    const atraso = mfb != null ? Math.floor(mfb / 1440) - Math.floor(r.finTemprano / 1440) : null;
+    mostrar(`Scheduled in ${Math.round(performance.now() - t0)} ms · project finish ${fCorta(r.finTemprano)}${mfb != null ? ` · Must Finish By ${fCorta(mfb)} (${atraso! >= 0 ? `${atraso} d ahead` : `${-atraso!} d late`})` : ''} · ${r.criticas.toLocaleString('en-US')} critical activities · ${r.rutaLarga.toLocaleString('en-US')} on the longest path${r.ciclos.length ? ` · ${r.ciclos.length} in logic loops` : ''}`);
   }, [editable]);
 
   React.useEffect(() => {
@@ -855,15 +857,14 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   }, [editable]);
   const [dlgF9, setDlgF9] = React.useState(false);
   /** Programa al corte elegido: si la fecha de datos cambia, se pone (cambio sin guardar) y luego F9. */
-  const programarAlCorte = (fecha: string) => {
+  const programarAlCorte = (fecha: string, mfb: string | null) => {
     const mm = modelo.current;
     if (!mm || !editable) return;
     setDlgF9(false);
-    if (fecha !== aTexto(mm.fechaDatos).slice(0, 16)) {
-      const log = [...cambios];
-      ponerFechaDatos(mm, fecha, log);
-      marcarCambio(log);
-    }
+    const log = [...cambios];
+    if (fecha !== aTexto(mm.fechaDatos).slice(0, 16)) ponerFechaDatos(mm, fecha, log);
+    if ((mfb ?? '') !== (mm.finProyecto != null ? aTexto(mm.finProyecto).slice(0, 16) : '')) ponerFinObligatorio(mm, mfb, log);
+    if (log.length !== cambios.length) marcarCambio(log);
     programar();
   };
 
@@ -1589,7 +1590,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           }} />
       )}
       {dlgF9 && m && editable && (
-        <DialogoProgramar actual={aTexto(m.fechaDatos).slice(0, 16)}
+        <DialogoProgramar actual={aTexto(m.fechaDatos).slice(0, 16)} mfb={m.finProyecto != null ? aTexto(m.finProyecto).slice(0, 16) : null}
+          finTemprano={(() => { const pj = m.xer.tablas.get('PROJECT')!; return celda(pj, pj.filas[0], 'scd_end_date').slice(0, 16) || null; })()}
           sugerida={(() => { try { return calcularCorte(m, actividadesMaster ?? [], clasifXer).fechaDatosSugerida; } catch { return null; } })()}
           pendientes={pendienteF9} onProgramar={programarAlCorte} onCerrar={() => setDlgF9(false)} />
       )}
@@ -1987,6 +1989,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   )}
                   {/* Línea de fecha de datos */}
                   <div className="absolute z-10 w-0.5 bg-[#CD0000]/70 pointer-events-none" style={{ left: ANCHO_IZQ + xDatos, top: ENC, height: filas.length * FILA }} title="Data Date" />
+                  {m.finProyecto != null && (
+                    <div id="p6-linea-mfb" className="absolute z-10 pointer-events-none border-l-2 border-dashed border-[#7C3AED]/80" style={{ left: ANCHO_IZQ + xDe(m.finProyecto), top: ENC, height: filas.length * FILA }} title={`Must Finish By ${fCorta(m.finProyecto)}`} />
+                  )}
                   {/* Filas */}
                   {filas.slice(desdeFila, hastaFila).map((fl, k) => {
                     const idx = desdeFila + k;
@@ -2196,6 +2201,18 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   title={editable ? 'Data Date · change it when scheduling: Schedule (F9)' : 'Data Date'}>
                   <span className="inline-block w-0.5 h-2.5 bg-[#CD0000]/70" />
                   Data Date <b className="font-semibold text-[#14212A]">{fCorta(m.fechaDatos)} {aTexto(m.fechaDatos).slice(11, 16)}</b>
+                  {m.finProyecto != null && (() => {
+                    const pj = m.xer.tablas.get('PROJECT')!;
+                    const fin = aMinutos(celda(pj, pj.filas[0], 'scd_end_date'));
+                    const d = fin != null ? Math.floor(m.finProyecto / 1440) - Math.floor(fin / 1440) : null;
+                    return (
+                      <span id="p6-pie-mfb" className="flex items-center gap-1.5 ml-2" title="Must Finish By (contractual finish): Total Float is measured against it. Change it in Schedule (F9).">
+                        <span className="inline-block h-2.5 border-l-2 border-dashed border-[#7C3AED]" />
+                        Must Finish By <b className="font-semibold text-[#14212A]">{fCorta(m.finProyecto)}</b>
+                        {fin != null && <>· Finish <b className="font-semibold text-[#14212A]">{fCorta(fin)}</b> <b className={d! < 0 ? 'text-[#B30000]' : 'text-[#2B7F52]'}>({d! < 0 ? `${-d!} d late` : `${d} d ahead`})</b></>}
+                      </span>
+                    );
+                  })()}
                 </div>
               )}
               {sel != null && sel < vts.length && (
@@ -2923,15 +2940,25 @@ const Fila: React.FC<{ etq: React.ReactNode; children: React.ReactNode }> = ({ e
  * a la que se programa; propone la actual y, si el Master tiene ejecución más reciente, la del corte (sábado 16:00 de la
  * última semana con ejecución). Enter programa, Esc cancela.
  */
-const DialogoProgramar: React.FC<{ actual: string; sugerida: string | null; pendientes: boolean; onProgramar: (fecha: string) => void; onCerrar: () => void }> = ({ actual, sugerida, pendientes, onProgramar, onCerrar }) => {
+const DialogoProgramar: React.FC<{
+  actual: string; sugerida: string | null; pendientes: boolean;
+  /** «Must Finish By» actual (PROJECT.plan_end_date) y fin temprano del último cálculo. */
+  mfb: string | null; finTemprano: string | null;
+  onProgramar: (fecha: string, mfb: string | null) => void; onCerrar: () => void;
+}> = ({ actual, sugerida, pendientes, mfb, finTemprano, onProgramar, onCerrar }) => {
   const [v, setV] = React.useState(actual.replace(' ', 'T'));
   const fecha = v.replace('T', ' ').slice(0, 16);
+  const [conMfb, setConMfb] = React.useState(!!mfb);
+  const [vMfb, setVMfb] = React.useState((mfb ?? finTemprano ?? actual).replace(' ', 'T'));
+  const mfbFinal = conMfb && vMfb.length >= 16 ? vMfb.replace('T', ' ').slice(0, 16) : null;
+  const dias = (a: string, b: string) => Math.round((Date.parse(`${a.slice(0, 10)}T00:00:00Z`) - Date.parse(`${b.slice(0, 10)}T00:00:00Z`)) / 86400000);
+  const listo = fecha.length === 16 && (!conMfb || !!mfbFinal);
   const atras = fecha < actual;
   const fmt = (x: string) => `${fCorta(aMinutos(x))} ${x.slice(11, 16)}`;
   return (
     <div className="fixed inset-0 z-[80] bg-black/30 flex items-center justify-center p-4" onClick={onCerrar}>
       <div id="p6-dialogo-f9" className="w-[420px] max-w-full bg-[#F0F0F0] border border-[#9A9A9A] shadow-2xl text-[11.5px] text-[#1A1A1A]" onClick={e => e.stopPropagation()}
-        onKeyDown={e => { if (e.key === 'Enter' && fecha.length === 16) { e.preventDefault(); onProgramar(fecha); } if (e.key === 'Escape') onCerrar(); }}>
+        onKeyDown={e => { if (e.key === 'Enter' && listo) { e.preventDefault(); onProgramar(fecha, mfbFinal); } if (e.key === 'Escape') onCerrar(); }}>
         <div className="flex items-center gap-2 px-3 py-1.5 bg-[#E1E1E1] border-b border-[#B5B5B5] font-semibold">
           <Play className="w-3.5 h-3.5" /> Schedule
           <button onClick={onCerrar} className="ml-auto p-0.5 hover:bg-white rounded cursor-pointer" title="Cancel (Esc)"><X className="w-3.5 h-3.5" /></button>
@@ -2952,10 +2979,23 @@ const DialogoProgramar: React.FC<{ actual: string; sugerida: string | null; pend
           </div>
           {atras && <div className="text-[#B45309]">Earlier than the current Data Date ({fmt(actual)}): actual dates after it will stay as they are.</div>}
           {pendientes && <div className="text-[#5A6A74]">There are unscheduled changes: they will be recalculated too.</div>}
+          <div className="mt-1 pt-2 border-t border-[#D0D0D0] flex flex-col gap-1.5">
+            <label className="flex items-center gap-2">
+              <span className="w-[110px] flex items-center gap-1.5">
+                <input id="p6-f9-mfb-con" type="checkbox" checked={conMfb} onChange={e => setConMfb(e.target.checked)} /> Must Finish By
+              </span>
+              <input id="p6-f9-mfb" type="datetime-local" disabled={!conMfb} value={vMfb} onChange={e => setVMfb(e.target.value)}
+                className="h-[24px] flex-1 border border-[#A9A9A9] bg-white px-1.5 outline-none focus:border-[#3C7DE0] disabled:bg-[#F3F3F3] disabled:text-[#9A9A9A]" />
+            </label>
+            <div className="pl-[118px] text-[10.5px] text-[#5A6A74] leading-snug">
+              Contractual finish date (P6 «Must Finish By», saved in the XER). Total Float is measured against it instead of the schedule's own finish: sequences that do not make it get negative float, and the Longest Path (the chain that drives the finish) gets Must Finish By − finish. Activities with their own constraints can be even more negative. Unchecked = float against the latest early finish.
+              {finTemprano && <> Current early finish: <b>{fmt(finTemprano)}</b>{mfbFinal && <span className={dias(mfbFinal, finTemprano) < 0 ? 'text-[#B30000] font-semibold' : 'text-[#2B7F52] font-semibold'}> ({dias(mfbFinal, finTemprano) < 0 ? `${-dias(mfbFinal, finTemprano)} d late` : `${dias(mfbFinal, finTemprano)} d ahead`})</span>}.</>}
+            </div>
+          </div>
         </div>
         <div className="flex justify-end gap-2 px-3 py-2 border-t border-[#C8C8C8]">
           <button onClick={onCerrar} className="px-3 py-1 border border-[#A9A9A9] bg-white hover:bg-[#F7F7F7] cursor-pointer">Cancel</button>
-          <button id="p6-f9-programar" disabled={fecha.length !== 16} onClick={() => onProgramar(fecha)}
+          <button id="p6-f9-programar" disabled={!listo} onClick={() => onProgramar(fecha, mfbFinal)}
             className="px-3 py-1 bg-[#312E81] text-white font-semibold hover:bg-[#3F3A9E] cursor-pointer disabled:opacity-50">Schedule</button>
         </div>
       </div>
