@@ -1051,6 +1051,7 @@ export function MasterTab({
         expandedKeys={expandedKeys}
         toggleNodeExpand={toggleNodeExpand}
         expandNodeKeys={ks => setExpandedKeys(prev => { const n = new Set(prev); ks.forEach(k => n.add(k)); return n; })}
+        setExpandedKeys={setExpandedKeys}
         expandAllNodes={expandAllNodes}
         collapseAllNodes={collapseAllNodes}
         searchTerm={searchTerm}

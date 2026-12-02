@@ -1543,6 +1543,12 @@ export function getVisibleHierarchyNodes(
     activityIdFilter?: HierarchyTextFilter;
     /** Filtros por columna (tipo Excel) sobre las partidas */
     predicadoHoja?: (n: MasterHierarchyNode) => boolean;
+    /**
+     * Con filtros, respetar lo plegado (expandedKeys) en vez de desplegar todas las ramas con coincidencias
+     * (hoja M₃, decisión del 2-dic-2026: la vista despliega sola los niveles con coincidencias salvo las p6
+     * y «Colapsar todo» / los niveles / las flechas funcionan también con filtros).
+     */
+    respetarPlegado?: boolean;
   }
 ): MasterHierarchyNode[] {
   const visibleList: MasterHierarchyNode[] = [];
@@ -1633,7 +1639,7 @@ export function getVisibleHierarchyNodes(
     visibleList.push(node);
 
     // If node is a parent: when filter is active, expand all branches that contain matches!
-    const isExpanded = isFilterActive || expandedKeys.has(nodeKey);
+    const isExpanded = (isFilterActive && !columnFilters?.respetarPlegado) || expandedKeys.has(nodeKey);
     if (!node.esHoja && isExpanded) {
       // Sort children: headers first, then leaves by WBS / description
       const children = node.directChildrenKeys

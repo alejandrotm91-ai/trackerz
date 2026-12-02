@@ -74,6 +74,8 @@ interface MasterXlsSheetViewProps {
   onHierarchyLevelChange: (lvl: string) => void;
   expandedKeys: Set<string>;
   toggleNodeExpand: (key: string) => void;
+  /** Reemplaza los niveles desplegados: al filtrar se despliegan los niveles con coincidencias salvo las p6. */
+  setExpandedKeys?: (s: Set<string>) => void;
   /** Despliega estos niveles (sin plegar los demás): lo usa el buscador Ctrl+F. */
   expandNodeKeys?: (keys: string[]) => void;
   expandAllNodes: () => void;
@@ -161,6 +163,7 @@ export function MasterXlsSheetView({
   expandNodeKeys,
   expandAllNodes,
   collapseAllNodes,
+  setExpandedKeys,
   searchTerm,
   setSearchTerm,
   filterSubc,
@@ -307,6 +310,30 @@ export function MasterXlsSheetView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtrosCol, hojasTodas, nodeMap, columnasFiltro, filterStatus, statusPorId]);
   const filtrosActivos = Object.entries(filtrosCol).filter(([k, f]) => columnaPorKey.has(k) && filtroActivo(f));
+  // Al aplicar o cambiar un filtro (decisión del 2-dic-2026): se despliegan los niveles con coincidencias, pero las
+  // actividades p6 quedan plegadas (sus rubros se ven al desplegarlas); «Colapsar todo», los niveles y las flechas
+  // funcionan también con filtros. Al quitar todos los filtros vuelve lo desplegado de antes.
+  const hayFiltroHoja = !!searchTerm.trim() || filterSubc !== 'all' || filterAvance !== 'all' || !!predicadoHoja;
+  const firmaFiltro = hayFiltroHoja ? JSON.stringify([searchTerm.trim(), filterSubc, filterAvance, filterStatus, filtrosActivos]) : '';
+  const desplegadoSinFiltro = useRef<Set<string> | null>(null);
+  const refsFiltro = useRef({ nodeMap, rootKeys, expandedKeys, predicadoHoja });
+  refsFiltro.current = { nodeMap, rootKeys, expandedKeys, predicadoHoja };
+  useEffect(() => {
+    if (!setExpandedKeys) return;
+    const { nodeMap: nm, rootKeys: rk, expandedKeys: ek, predicadoHoja: ph } = refsFiltro.current;
+    if (!firmaFiltro) {
+      if (desplegadoSinFiltro.current) { setExpandedKeys(desplegadoSinFiltro.current); desplegadoSinFiltro.current = null; }
+      return;
+    }
+    if (!nm || !rk) return;
+    if (!desplegadoSinFiltro.current) desplegadoSinFiltro.current = new Set(ek);
+    const todos = new Set<string>();
+    for (const n of nm.values()) if (!n.esHoja) todos.add(n.key);
+    const conCoincidencias = getVisibleHierarchyNodes(nm, rk, todos, filterSubc, filterAvance, searchTerm, { predicadoHoja: ph });
+    const esP6 = (n: MasterHierarchyNode) => /p6/i.test(String(n.activityId || n.itemRef?.activityId || ''));
+    setExpandedKeys(new Set(conCoincidencias.filter(n => !n.esHoja && !esP6(n)).map(n => n.key)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firmaFiltro, !!nodeMap]);
   const cabeceraFiltro = (key: string, contenido: React.ReactNode, alinear: 'izq' | 'der' | 'centro' = 'izq') => {
     const col = columnaPorKey.get(key)!;
     return (
@@ -330,7 +357,7 @@ export function MasterXlsSheetView({
         filterSubc,
         filterAvance,
         searchTerm,
-        { predicadoHoja }
+        { predicadoHoja, respetarPlegado: !!setExpandedKeys }
       );
     }
     
