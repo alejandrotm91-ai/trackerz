@@ -22,6 +22,7 @@ import { DialogoNivelacion } from './nivelacionP6';
 import { MenuVistas, type AjustesVista } from './vistasP6';
 import { DesplegableVistas, useNombresVistas } from './nombresVistas';
 import { DialogoCorte } from './corteP6';
+import { calcularCorte } from '../../utils/p6/corte';
 import { DialogoLlegadas } from './llegadasP6';
 import { DialogoSoloMaster } from './soloMasterP6';
 import { compararAtributosMaster, aplicarAtributosMaster } from '../../utils/p6/atributosMaster';
@@ -847,10 +848,24 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   }, [editable]);
 
   React.useEffect(() => {
-    const tecla = (e: KeyboardEvent) => { if (e.key === 'F9') { e.preventDefault(); programar(); } };
+    // F9 / botón Schedule: primero pregunta a qué corte (fecha de datos) se programa (decisión del 2-dic-2026)
+    const tecla = (e: KeyboardEvent) => { if (e.key === 'F9') { e.preventDefault(); if (editable && modelo.current) setDlgF9(true); } };
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
-  }, [programar]);
+  }, [editable]);
+  const [dlgF9, setDlgF9] = React.useState(false);
+  /** Programa al corte elegido: si la fecha de datos cambia, se pone (cambio sin guardar) y luego F9. */
+  const programarAlCorte = (fecha: string) => {
+    const mm = modelo.current;
+    if (!mm || !editable) return;
+    setDlgF9(false);
+    if (fecha !== aTexto(mm.fechaDatos).slice(0, 16)) {
+      const log = [...cambios];
+      ponerFechaDatos(mm, fecha, log);
+      marcarCambio(log);
+    }
+    programar();
+  };
 
   // Contenido de cada celda de una actividad según su columna
   const celdaAct = (c: ColumnaP6, v: Vt, nivel: number, critica: boolean, lbDatos: [number | null, number | null] | null, varFin: number | null): React.ReactNode => {
@@ -1430,22 +1445,6 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           </div>
         </div>
         {m && (
-          <div className="flex items-center gap-1.5 text-[11px] bg-white/10 rounded-lg px-2 py-1">
-            <Calendar className="w-3.5 h-3.5 text-indigo-200" />
-            <span className="text-indigo-200">Data Date</span>
-            <CampoFecha
-              disabled={!editable}
-              valor={aTexto(m.fechaDatos).slice(0, 10)}
-              onConfirmar={v => {
-                const log = [...cambios];
-                ponerFechaDatos(m, `${v} ${aTexto(m.fechaDatos).slice(11) || '16:00'}`, log);
-                marcarCambio(log);
-              }}
-              className="bg-transparent text-white text-[11px] outline-none [color-scheme:dark] disabled:opacity-80"
-            />
-          </div>
-        )}
-        {m && (
           <div className="flex items-center gap-1.5">
             {/* Filtros globales: fase (solo iconos) y ubicación; valen para la tabla, el Gantt y Activity Usage */}
             <div className="flex items-center gap-0.5 bg-white/10 rounded-lg p-0.5" title="Phase filter (name starts with compr / flete / inst / the rest); several = any of them">
@@ -1486,7 +1485,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         )}
         <div className="ml-auto flex items-center gap-1.5">
           {editable && m && (
-            <button onClick={programar} title="Schedule the project (F9)"
+            <button id="p6-programar" onClick={() => setDlgF9(true)} title="Schedule the project (F9): choose the Data Date of the cut first"
               className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${pendienteF9 ? 'bg-amber-400 text-[#1E1B4B] animate-pulse' : 'bg-white/15 hover:bg-white/25'}`}>
               <Play className="w-3.5 h-3.5" /> Schedule (F9)
             </button>
@@ -1588,6 +1587,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             setVerLlegadas(false);
             mostrar(`Arrivals: ${cambiosLl.length} durations changed in ${partidas} items and rescheduled. Review them and press Save to keep them.`);
           }} />
+      )}
+      {dlgF9 && m && editable && (
+        <DialogoProgramar actual={aTexto(m.fechaDatos).slice(0, 16)}
+          sugerida={(() => { try { return calcularCorte(m, actividadesMaster ?? [], clasifXer).fechaDatosSugerida; } catch { return null; } })()}
+          pendientes={pendienteF9} onProgramar={programarAlCorte} onCerrar={() => setDlgF9(false)} />
       )}
       {verCorte && m && (
         <DialogoCorte m={m} master={actividadesMaster ?? []} clasif={clasifXer} editable={editable} version={version}
@@ -2185,6 +2189,14 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   cfg={usoCfg} setCfg={setUsoCfg}
                   lineaBase={lbPorAct} nombreLB={fuenteEf === 'udf' ? 'T₃ baseline (blStartP6 / blFinishP6)' : fuenteEf === 'guardada' ? `saved baseline${lbGuardada ? ` «${lbGuardada.nombre}»` : ''}` : 'XER planned dates'}
                   onScrollX={x => { const el = scroller.current; if (el && Math.abs(el.scrollLeft - x) > 1) el.scrollLeft = x; }} />
+              )}
+              {/* Fecha de datos: solo el dato, discreto, al pie (se cambia al programar con Schedule (F9)) */}
+              {m && (
+                <div id="p6-fecha-datos" className="h-[15px] shrink-0 flex items-center gap-1.5 px-2 bg-[#F0F0F0] border-t border-[#D5DEE2] text-[10px] leading-none text-[#5A6A74] select-none"
+                  title={editable ? 'Data Date · change it when scheduling: Schedule (F9)' : 'Data Date'}>
+                  <span className="inline-block w-0.5 h-2.5 bg-[#CD0000]/70" />
+                  Data Date <b className="font-semibold text-[#14212A]">{fCorta(m.fechaDatos)} {aTexto(m.fechaDatos).slice(11, 16)}</b>
+                </div>
               )}
               {sel != null && sel < vts.length && (
                 <PanelActividad m={m} i={sel} editable={editable} cambios={cambios} version={version} onCambio={marcarCambio} onCerrar={() => setSel(null)} onProgramar={() => setTimeout(programar, 0)}
@@ -2906,6 +2918,51 @@ const Fila: React.FC<{ etq: React.ReactNode; children: React.ReactNode }> = ({ e
  * cambian el valor): se aplica al salir del campo o con Enter. Escape lo deshace. Mientras hay una
  * fecha sin aplicar, el campo se ve en amarillo.
  */
+/**
+ * Ventana de «Schedule (F9)» (decisión del 2-dic-2026): como el «Schedule» de P6, pregunta la fecha de datos (el corte)
+ * a la que se programa; propone la actual y, si el Master tiene ejecución más reciente, la del corte (sábado 16:00 de la
+ * última semana con ejecución). Enter programa, Esc cancela.
+ */
+const DialogoProgramar: React.FC<{ actual: string; sugerida: string | null; pendientes: boolean; onProgramar: (fecha: string) => void; onCerrar: () => void }> = ({ actual, sugerida, pendientes, onProgramar, onCerrar }) => {
+  const [v, setV] = React.useState(actual.replace(' ', 'T'));
+  const fecha = v.replace('T', ' ').slice(0, 16);
+  const atras = fecha < actual;
+  const fmt = (x: string) => `${fCorta(aMinutos(x))} ${x.slice(11, 16)}`;
+  return (
+    <div className="fixed inset-0 z-[80] bg-black/30 flex items-center justify-center p-4" onClick={onCerrar}>
+      <div id="p6-dialogo-f9" className="w-[420px] max-w-full bg-[#F0F0F0] border border-[#9A9A9A] shadow-2xl text-[11.5px] text-[#1A1A1A]" onClick={e => e.stopPropagation()}
+        onKeyDown={e => { if (e.key === 'Enter' && fecha.length === 16) { e.preventDefault(); onProgramar(fecha); } if (e.key === 'Escape') onCerrar(); }}>
+        <div className="flex items-center gap-2 px-3 py-1.5 bg-[#E1E1E1] border-b border-[#B5B5B5] font-semibold">
+          <Play className="w-3.5 h-3.5" /> Schedule
+          <button onClick={onCerrar} className="ml-auto p-0.5 hover:bg-white rounded cursor-pointer" title="Cancel (Esc)"><X className="w-3.5 h-3.5" /></button>
+        </div>
+        <div className="p-3 flex flex-col gap-2">
+          <div className="text-[#3A3A3A]">To which cut do you want to update the schedule?</div>
+          <label className="flex items-center gap-2">
+            <span className="w-[110px]">Current Data Date</span>
+            <input id="p6-f9-fecha" type="datetime-local" autoFocus value={v} onChange={e => setV(e.target.value)}
+              className="h-[24px] flex-1 border border-[#A9A9A9] bg-white px-1.5 outline-none focus:border-[#3C7DE0]" />
+          </label>
+          <div className="flex flex-wrap gap-1.5 pl-[118px]">
+            <button onClick={() => setV(actual.replace(' ', 'T'))} className="px-2 py-0.5 border border-[#B5B5B5] bg-white hover:bg-[#F7F7F7] cursor-pointer" title="Keep the current Data Date">Current · {fmt(actual)}</button>
+            {sugerida && sugerida !== actual && (
+              <button id="p6-f9-sugerida" onClick={() => setV(sugerida.replace(' ', 'T'))} className="px-2 py-0.5 border border-[#B5B5B5] bg-white hover:bg-[#F7F7F7] cursor-pointer"
+                title="Saturday 16:00 of the last week with execution in the Master (as in Cut)">Last cut (Master) · {fmt(sugerida)}</button>
+            )}
+          </div>
+          {atras && <div className="text-[#B45309]">Earlier than the current Data Date ({fmt(actual)}): actual dates after it will stay as they are.</div>}
+          {pendientes && <div className="text-[#5A6A74]">There are unscheduled changes: they will be recalculated too.</div>}
+        </div>
+        <div className="flex justify-end gap-2 px-3 py-2 border-t border-[#C8C8C8]">
+          <button onClick={onCerrar} className="px-3 py-1 border border-[#A9A9A9] bg-white hover:bg-[#F7F7F7] cursor-pointer">Cancel</button>
+          <button id="p6-f9-programar" disabled={fecha.length !== 16} onClick={() => onProgramar(fecha)}
+            className="px-3 py-1 bg-[#312E81] text-white font-semibold hover:bg-[#3F3A9E] cursor-pointer disabled:opacity-50">Schedule</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const CampoFecha: React.FC<{ valor: string; disabled?: boolean; className?: string; permitirVacio?: boolean; onConfirmar: (v: string) => void }> = ({ valor, disabled, className, permitirVacio, onConfirmar }) => {
   const [v, setV] = React.useState(valor);
   React.useEffect(() => { setV(valor); }, [valor]);
