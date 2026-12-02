@@ -367,6 +367,13 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     if (lbFin == null || fin == null || !calBase) return null;
     return (lbFin >= fin ? calBase.entre(fin, lbFin) : -calBase.entre(lbFin, fin)) / 60;
   };
+  /** Variaciones con la comparación (horas laborables): inicio, fin y duración (= fin − inicio; negativa = ahora dura más). */
+  const variacionesCmp = (v: { i: number; ini: number | null; fin: number | null }) => {
+    const ref = cmpPorAct?.[v.i];
+    if (!ref) return null;
+    const ini = variacionFin(ref[0], v.ini), fin = variacionFin(ref[1], v.fin);
+    return { ini, fin, dur: ini != null && fin != null ? fin - ini : null };
+  };
 
   // ── Vista de actividades ──
   const vts = React.useMemo<Vt[]>(() => {
@@ -857,6 +864,13 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       case 'varIni': { const vi = variacionFin(lbDatos?.[0], v.ini); txt = vi == null ? '' : dias(vi, v.hd); clase = vi != null && vi < 0 ? 'text-red-600' : vi ? 'text-[#2B7F52]' : ''; break; }
       case 'cmpIni': txt = fCorta(cmpPorAct?.[v.i]?.[0]); break;
       case 'cmpFin': txt = fCorta(cmpPorAct?.[v.i]?.[1]); break;
+      case 'varDurCmp': {
+        const r = variacionesCmp(v);
+        txt = r?.dur == null ? '' : `${r.dur > 0 ? '+' : ''}${dias(r.dur, v.hd)}`;
+        clase = r?.dur != null && r.dur < 0 ? 'text-red-600' : r?.dur ? 'text-[#2B7F52]' : '';
+        title = r?.dur != null ? `Duration ${r.dur < 0 ? 'longer' : r.dur > 0 ? 'shorter' : 'equal'} than in the comparison · Finish Var. = Start Var. (${dias(r.ini ?? 0, v.hd)}) + Dur. Var. (${dias(r.dur, v.hd)})` : 'No comparison loaded (Compare button)';
+        break;
+      }
       case 'varIniCmp': case 'varFinCmp': {
         const k = c.id === 'varIniCmp' ? 0 : 1;
         const ref = cmpPorAct?.[v.i]?.[k];
@@ -1021,6 +1035,53 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     } catch (e) {
       mostrar(`Could not read the comparison XER: ${e instanceof Error ? e.message : String(e)}`);
     }
+  };
+
+  /** «Analysis»: la tabla con Start / Finish actuales, los de la comparación y sus variaciones (inicio, duración, fin). */
+  const COLS_ANALISIS = ['id', 'nombre', 'ini', 'cmpIni', 'varIniCmp', 'fin', 'cmpFin', 'varFinCmp', 'varDurCmp'];
+  const analisisCmp = () => setColumnasSel(COLS_ANALISIS);
+  /** Export Excel de la comparación: actividades que pasan los filtros, con las columnas Cmp (se irá ajustando). */
+  const exportarCmp = async () => {
+    if (!m || !cmpGuardada) return;
+    setOcupado('Exporting the comparison…');
+    try {
+      const ExcelJS = (await import('exceljs')).default;
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('Compare', { views: [{ state: 'frozen', xSplit: 2, ySplit: 1 }] });
+      const cab = ['Activity ID', 'Activity Name', 'WBS', 'Status', 'Start', 'Cmp. Start', 'Cmp. Start Var. (d)', 'Finish', 'Cmp. Finish', 'Cmp. Finish Var. (d)', 'Cmp. Dur. Var. (d)'];
+      ws.columns = [16, 55, 22, 12, 12, 12, 12, 12, 12, 12, 12].map(w => ({ width: w }));
+      const h = ws.addRow(cab);
+      h.font = { bold: true, size: 9, color: { argb: 'FFFFFFFF' } };
+      h.height = 28;
+      h.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } }; c.alignment = { vertical: 'middle', wrapText: true }; });
+      const fecha = (x: number | null | undefined) => (x == null ? null : new Date(x * 60000));
+      const nd = (x: number | null | undefined, hd: number) => (x == null ? null : Math.round(x / hd) || 0);
+      const ESTADO: Record<string, string> = { TK_NotStart: 'Not Started', TK_Active: 'In Progress', TK_Complete: 'Completed' };
+      let n = 0;
+      for (const v of vts) {
+        if (!pasa(v)) continue;
+        const ref = cmpPorAct?.[v.i];
+        const r = variacionesCmp(v);
+        const fila = ws.addRow([v.cod, v.nombre, arbolWbs.nodos.get(v.wbs)?.codCompleto ?? v.wbs, ESTADO[v.estado] ?? v.estado, fecha(v.ini), fecha(ref?.[0]), nd(r?.ini, v.hd), fecha(v.fin), fecha(ref?.[1]), nd(r?.fin, v.hd), nd(r?.dur, v.hd)]);
+        fila.font = { size: 9 };
+        for (const k of [5, 6, 8, 9]) fila.getCell(k).numFmt = 'dd-mmm-yy';
+        for (const k of [7, 10, 11]) {
+          const c = fila.getCell(k);
+          c.numFmt = '+0;-0;0';
+          if (typeof c.value === 'number' && c.value !== 0) c.font = { size: 9, color: { argb: c.value < 0 ? 'FFDC2626' : 'FF2B7F52' } };
+        }
+        n++;
+      }
+      ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cab.length } };
+      const buf = await wb.xlsx.writeBuffer();
+      const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = `T3_compare_${new Date().toISOString().slice(0, 10)}.xlsx`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      mostrar(`Comparison exported: ${n.toLocaleString('en-US')} activities (current filters).`);
+    } catch (e) {
+      mostrar(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
+    } finally { setOcupado(''); }
   };
 
   // Budgeted Units desde la cantidad del Master (enlazando por Activity ID; sin los «p6»)
@@ -1605,9 +1666,15 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           <div className="text-[10.5px] text-[#5A6A74]">{Object.keys(cmpGuardada.act).length.toLocaleString('en-US')} activities · saved on {new Date(cmpGuardada.creadaEn).toLocaleDateString('en-US')} by {cmpGuardada.creadaPor}</div>
                         </div>
                       ) : <div className="text-[#5A6A74]">No comparison saved yet.</div>}
-                      <div className="text-[10.5px] text-[#5A6A74]">Columns (Columns › Dates / Variance): «Cmp. Start», «Cmp. Finish» and «Cmp. Start Var.» / «Cmp. Finish Var.» = compared date − current date, in working days: negative (red) = the activity is now later, positive (green) = earlier.</div>
-                      <button disabled={!cmpGuardada} onClick={() => { setColumnasSel(cs => { const n = [...cs]; for (const id of ['cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp']) if (!n.includes(id)) n.push(id); return n; }); setMenuCmp(false); }}
-                        className="self-start px-2 py-1 border border-[#D5DEE2] rounded hover:bg-[#F5F8F9] cursor-pointer disabled:opacity-50">Show the comparison columns</button>
+                      <div className="text-[10.5px] text-[#5A6A74]">«Cmp. Start Var.» / «Cmp. Finish Var.» = compared date − current date, in working days: negative (red) = the activity is now later, positive (green) = earlier. «Cmp. Dur. Var.» = Finish Var. − Start Var.: negative = it lasts longer now (the finish variance is the start variance plus the duration variance).</div>
+                      <div className="flex items-center gap-2">
+                        <button id="p6-comparar-analisis" disabled={!cmpGuardada} onClick={() => { analisisCmp(); setMenuCmp(false); }}
+                          title="Show Start / Finish (current and compared) and the Start, Finish and Duration variances in the table (your Layouts keep the other column sets)"
+                          className="px-2 py-1 border border-[#D5DEE2] rounded hover:bg-[#F5F8F9] cursor-pointer disabled:opacity-50 font-semibold">Analysis</button>
+                        <button id="p6-comparar-exportar" disabled={!cmpGuardada} onClick={() => { setMenuCmp(false); void exportarCmp(); }}
+                          title="Excel with the activities that pass the current filters and the Cmp columns"
+                          className="px-2 py-1 border border-[#D5DEE2] rounded hover:bg-[#F5F8F9] cursor-pointer disabled:opacity-50 flex items-center gap-1"><Download className="w-3.5 h-3.5" /> Export</button>
+                      </div>
                       {editable && (
                         <div className="flex items-center gap-2 pt-2 mt-1 border-t border-[#ECECEC]">
                           <button onClick={() => { setMenuCmp(false); fijarComparacion(); }} className="px-2 py-1 border border-[#D5DEE2] rounded hover:bg-[#F5F8F9] cursor-pointer" title="Save the Start / Finish of the current schedule (e.g. before working on the cut)">Set Current</button>
@@ -1852,7 +1919,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           <div className="sticky left-0 z-[5] flex items-center border-r border-[#9AA6AD]" style={{ width: ANCHO_IZQ, background: fondo, color: texto }}>
                             {(() => {
                               // La etiqueta ocupa las columnas iniciales sin total; el resto muestra el total de la banda
-                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC'].includes(id);
+                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC'].includes(id);
                               let k = 0;
                               while (k < cols.length - 1 && !conTotal(cols[k].id)) k++;
                               if (k === 0) k = Math.min(2, cols.length);
@@ -1868,9 +1935,10 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                   case 'blf': return fCorta(rs?.lbFin);
                                   case 'cmpIni': return fCorta(rs?.cmpIni);
                                   case 'cmpFin': return fCorta(rs?.cmpFin);
-                                  case 'varIniCmp': case 'varFinCmp': {
+                                  case 'varIniCmp': case 'varFinCmp': case 'varDurCmp': {
                                     // La banda compara su inicio más temprano / fin más tardío con los de la comparación
-                                    const vc = id === 'varIniCmp' ? variacionFin(rs?.cmpIni, rs?.ini ?? n.ini) : variacionFin(rs?.cmpFin, rs?.fin ?? n.fin);
+                                    const vi = variacionFin(rs?.cmpIni, rs?.ini ?? n.ini), vf = variacionFin(rs?.cmpFin, rs?.fin ?? n.fin);
+                                    const vc = id === 'varIniCmp' ? vi : id === 'varFinCmp' ? vf : vi != null && vf != null ? vf - vi : null;
                                     return vc == null ? '' : `${vc > 0 ? '+' : ''}${dias(vc, 8)}`;
                                   }
                                   case 'varFin': {

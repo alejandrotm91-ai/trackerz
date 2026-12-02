@@ -62,6 +62,8 @@ const COLUMNAS_BASE: ColumnaP6[] = [
   { id: 'cmpIni', titulo: 'Cmp. Start', grupo: 'Dates', ancho: 78, der: true },
   { id: 'cmpFin', titulo: 'Cmp. Finish', grupo: 'Dates', ancho: 78, der: true },
   { id: 'varIniCmp', titulo: 'Cmp. Start Var.', grupo: 'Variance', ancho: 64, der: true },
+  // Variación de duración = Cmp. Finish Var. − Cmp. Start Var. (la variación al fin es la del inicio más la de la duración)
+  { id: 'varDurCmp', titulo: 'Cmp. Dur. Var.', grupo: 'Variance', ancho: 64, der: true },
   { id: 'varFinCmp', titulo: 'Cmp. Finish Var.', grupo: 'Variance', ancho: 64, der: true },
   // Units
   { id: 'qBud', titulo: 'Budgeted Units', grupo: 'Units', ancho: 90, der: true },
