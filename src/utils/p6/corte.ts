@@ -43,6 +43,8 @@ export interface FilaCorte {
   wbs: string;
   subc: string;
   scap: string;
+  /** 06.CAP (estructura): agrupa la pestaña «No progress». */
+  cap: string;
   paquete: string;
   /** Fila del Excel del Master (1 = primera fila). */
   filaExcel: number | null;
@@ -161,7 +163,7 @@ export function calcularCorte(m: ModeloP6, master: Actividad[], clasif: Map<stri
     const fila = Number(String(a.id ?? '').replace(/^row_/, ''));
     const base = {
       i, cod, nombre: a.descripcion ?? '', wbs: (a as unknown as { wbsRaw?: string }).wbsRaw ?? a.wbs ?? '',
-      subc: valorCampo(a, 'subcontratista', udf), scap,
+      subc: valorCampo(a, 'subcontratista', udf), scap, cap: valorCampo(a, 'cap', udf),
       filaExcel: Number.isFinite(fila) ? fila + 1 : null,
       estadoMaster: a.p6Status ?? '', estadoXer, ventaEx: a.ventaEjecutada || 0, pctEx: pct,
       startP6: fechaCorta(a.start), finishP6: fechaCorta(a.finish), primera, ultima,

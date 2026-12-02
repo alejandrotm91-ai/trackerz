@@ -7,7 +7,7 @@
  */
 import React from 'react';
 import * as XLSX from 'xlsx';
-import { Download, Scissors, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Scissors, X } from 'lucide-react';
 import type { Actividad } from '../../types';
 import type { ModeloP6 } from '../../utils/p6/modelo';
 import type { Clasificacion } from '../../utils/p6/vistaEjecucion';
@@ -65,8 +65,8 @@ function libroCorte(iniciar: FilaCorte[], cerrar: FilaCorte[], semana0: string |
     cerrar.map(f => [f.filaExcel, f.wbs, f.cod, f.paquete, f.nombre, f.subc, f.estadoMaster, { n: f.pctEx, z: '0.0%' }, { n: f.ventaEx, z: '#,##0.00' }, d(f.startP6), d(f.finishP6), d(f.ultima), d(f.finReal, FECHA_HORA)]),
   ), 'DEF_100');
   if (estancadas.length) XLSX.utils.book_append_sheet(wb, hoja(
-    ['Fila', 'WBS', 'Activity ID', 'Activity Name', 'SubC', 'Status P6', '% Ex (AP)', 'Venta Ex', 'Start P6', 'Finish P6', 'Última semana ejec.', 'Semanas sin avance', 'Fecha Fin +4d', 'Cerrar', 'Nota'],
-    estancadas.map(f => [f.filaExcel, f.wbs, f.cod, f.nombre, f.subc, f.estadoMaster, { n: f.pctEx, z: '0.0%' }, { n: f.ventaEx, z: '#,##0.00' }, d(f.startP6), d(f.finishP6), d(f.ultima), f.semanasSin ?? null, d(f.finReal, FECHA_HORA), f.ok ? 'Sí' : 'No', f.motivo]),
+    ['CAP', 'Fila', 'WBS', 'Activity ID', 'Activity Name', 'SubC', 'Status P6', '% Ex (AP)', 'Venta Ex', 'Start P6', 'Finish P6', 'Última semana ejec.', 'Semanas sin avance', 'Fecha Fin +4d', 'Cerrar', 'Nota'],
+    [...estancadas].sort((x, y) => (x.cap || '~').localeCompare(y.cap || '~', 'es', { numeric: true })).map(f => [f.cap, f.filaExcel, f.wbs, f.cod, f.nombre, f.subc, f.estadoMaster, { n: f.pctEx, z: '0.0%' }, { n: f.ventaEx, z: '#,##0.00' }, d(f.startP6), d(f.finishP6), d(f.ultima), f.semanasSin ?? null, d(f.finReal, FECHA_HORA), f.ok ? 'Sí' : 'No', f.motivo]),
   ), 'Sin avance');
   // SheetJS no inmoviliza paneles: se añade el panel congelado (fila 1) al XML de cada hoja
   const zip = XLSX.CFB.read(new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })), { type: 'array' });
@@ -115,6 +115,14 @@ export const DialogoCorte: React.FC<{
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [corte.estancadas, pctMin]);
   const lista = tab === 'iniciar' ? corte.iniciar : tab === 'cerrar' ? corte.cerrar : tab === 'estancadas' ? estOrden : [];
+  // «No progress» agrupada por 06.CAP (estructura), bandas plegables como Arrivals (decisión del 2-dic-2026)
+  const SIN_CAP = '(no CAP)';
+  const gruposEst = React.useMemo(() => {
+    const g = new Map<string, FilaCorte[]>();
+    for (const f of estOrden) { const k = f.cap.trim() || SIN_CAP; const l = g.get(k); if (l) l.push(f); else g.set(k, [f]); }
+    return [...g].sort(([a], [b]) => (a === SIN_CAP ? 1 : b === SIN_CAP ? -1 : a.localeCompare(b, 'es', { numeric: true })));
+  }, [estOrden]);
+  const [plegadosCap, setPlegadosCap] = React.useState<Set<string>>(new Set());
   const marcada = (f: FilaCorte) => (f.accion === 'estancada' ? marcadaEst(f) : f.ok && !quitadas.has(clave(f)));
   const alternar = (f: FilaCorte, v?: boolean) => {
     if (f.accion === 'estancada') setMarcaEst(mp => new Map(mp).set(f.cod, v ?? !marcadaEst(f)));
@@ -136,6 +144,26 @@ export const DialogoCorte: React.FC<{
     const a = document.createElement('a'); a.href = url; a.download = nombre; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
+  const filaTabla = (f: FilaCorte) => (
+                <tr key={clave(f)} className={f.ok ? '' : 'text-[#9AA6AD] bg-[#FAFBFB]'}>
+                  <td className={td}><input type="checkbox" disabled={!f.ok} checked={marcada(f)} onChange={() => alternar(f)} /></td>
+                  <td className={`${td} font-mono`}>{f.i !== undefined ? <button onClick={() => onIr(f.i!)} className="text-[#312E81] hover:underline cursor-pointer" title="Go to the activity">{f.cod}</button> : f.cod}</td>
+                  <td className={`${td} max-w-[300px] truncate`} title={f.nombre}>{f.nombre}</td>
+                  {tab === 'cerrar' && <td className={td}>{f.paquete}</td>}
+                  <td className={td}>{f.subc || '—'}</td>
+                  <td className={td}>{f.estadoMaster || '—'}</td>
+                  <td className={td}>{ESTADO[f.estadoXer] ?? '—'}</td>
+                  <td className={`${td} text-right`}>{f.ventaEx.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
+                  <td className={`${td} text-right ${f.pctEx != null && f.pctEx > 1.005 ? 'text-[#C9701E] font-semibold' : ''}`} title={f.pctEx != null && f.pctEx > 1.005 ? 'Over 100 %: check the quantity in the Master' : undefined}>{f.pctEx == null ? '—' : `${(f.pctEx * 100).toFixed(1)} %`}</td>
+                  <td className={td}>{fP6(f.primera)}</td><td className={td}>{fP6(f.ultima)}</td>
+                  {tab === 'estancadas' && <td className={`${td} text-right font-semibold`}>{f.semanasSin}</td>}
+                  <td className={`${td} font-semibold`}>{fP6(tab === 'iniciar' ? f.inicioReal : f.finReal)}</td>
+                  {tab === 'iniciar' && <td className={`${td} text-right`}>{f.originalH != null && f.restanteH != null ? `${+(f.originalH / f.horasDia).toFixed(1)} → ${+(f.restanteH / f.horasDia).toFixed(1)}` : ''}</td>}
+                  {tab === 'iniciar' && <td className={td}>{f.finReal ? fP6(f.finReal) : ''}</td>}
+                  {(tab === 'cerrar' || tab === 'estancadas') && <td className={`${td} text-right`}>{f.avance == null ? '' : `${f.avance.toFixed(1)} %`}</td>}
+                  <td className={`${td} ${f.ok ? '' : 'text-[#C9701E]'}`}>{f.motivo}</td>
+                </tr>
+  );
   const th = 'px-2 py-1 text-left font-semibold text-[#5A6A74] bg-[#F5F8F9] sticky top-0 border-b border-[#D5DEE2] whitespace-nowrap';
   const td = 'px-2 py-1 border-b border-[#EEF2F3] whitespace-nowrap';
   return (
@@ -176,7 +204,11 @@ export const DialogoCorte: React.FC<{
               <input id="p6-corte-semanas-sin" type="number" min={1} max={104} value={semanasSin} onChange={e => setSemanasSin(Number(e.target.value) || 1)} className="w-14 border border-[#D5DEE2] rounded px-1 py-0.5 text-right" /> weeks</label>
             <label className="flex items-center gap-1.5">· check by default with % Ex ≥
               <input id="p6-corte-pct-min" type="number" min={0} max={100} step={1} value={pctMin} onChange={e => { setPctMin(Number(e.target.value) || 0); setMarcaEst(new Map()); }} className="w-14 border border-[#D5DEE2] rounded px-1 py-0.5 text-right" /> %</label>
-            <span className="text-[#5A6A74]">The others are listed unchecked (paused or partial work): check them if they are really finished.</span>
+            <span className="text-[#5A6A74]">The others are listed unchecked (paused or partial work): check them if they are really finished. Grouped by CAP.</span>
+            <span className="ml-auto flex gap-1">
+              <button id="p6-corte-cap-abrir" onClick={() => setPlegadosCap(new Set())} className="px-2 py-0.5 border border-[#D5DEE2] rounded bg-white hover:bg-[#F5F8F9] cursor-pointer">Expand all</button>
+              <button id="p6-corte-cap-plegar" onClick={() => setPlegadosCap(new Set(gruposEst.map(([k]) => k)))} className="px-2 py-0.5 border border-[#D5DEE2] rounded bg-white hover:bg-[#F5F8F9] cursor-pointer">Collapse all</button>
+            </span>
           </div>
         )}
         {tab === 'costo' ? (
@@ -230,26 +262,28 @@ export const DialogoCorte: React.FC<{
               <th className={th}>Note</th>
             </tr></thead>
             <tbody>
-              {lista.map(f => (
-                <tr key={clave(f)} className={f.ok ? '' : 'text-[#9AA6AD] bg-[#FAFBFB]'}>
-                  <td className={td}><input type="checkbox" disabled={!f.ok} checked={marcada(f)} onChange={() => alternar(f)} /></td>
-                  <td className={`${td} font-mono`}>{f.i !== undefined ? <button onClick={() => onIr(f.i!)} className="text-[#312E81] hover:underline cursor-pointer" title="Go to the activity">{f.cod}</button> : f.cod}</td>
-                  <td className={`${td} max-w-[300px] truncate`} title={f.nombre}>{f.nombre}</td>
-                  {tab === 'cerrar' && <td className={td}>{f.paquete}</td>}
-                  <td className={td}>{f.subc || '—'}</td>
-                  <td className={td}>{f.estadoMaster || '—'}</td>
-                  <td className={td}>{ESTADO[f.estadoXer] ?? '—'}</td>
-                  <td className={`${td} text-right`}>{f.ventaEx.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
-                  <td className={`${td} text-right ${f.pctEx != null && f.pctEx > 1.005 ? 'text-[#C9701E] font-semibold' : ''}`} title={f.pctEx != null && f.pctEx > 1.005 ? 'Over 100 %: check the quantity in the Master' : undefined}>{f.pctEx == null ? '—' : `${(f.pctEx * 100).toFixed(1)} %`}</td>
-                  <td className={td}>{fP6(f.primera)}</td><td className={td}>{fP6(f.ultima)}</td>
-                  {tab === 'estancadas' && <td className={`${td} text-right font-semibold`}>{f.semanasSin}</td>}
-                  <td className={`${td} font-semibold`}>{fP6(tab === 'iniciar' ? f.inicioReal : f.finReal)}</td>
-                  {tab === 'iniciar' && <td className={`${td} text-right`}>{f.originalH != null && f.restanteH != null ? `${+(f.originalH / f.horasDia).toFixed(1)} → ${+(f.restanteH / f.horasDia).toFixed(1)}` : ''}</td>}
-                  {tab === 'iniciar' && <td className={td}>{f.finReal ? fP6(f.finReal) : ''}</td>}
-                  {(tab === 'cerrar' || tab === 'estancadas') && <td className={`${td} text-right`}>{f.avance == null ? '' : `${f.avance.toFixed(1)} %`}</td>}
-                  <td className={`${td} ${f.ok ? '' : 'text-[#C9701E]'}`}>{f.motivo}</td>
-                </tr>
-              ))}
+              {tab === 'estancadas'
+                ? gruposEst.map(([cap, fs]) => {
+                  const abierto = !plegadosCap.has(cap);
+                  const ok = fs.filter(f => f.ok), sel = ok.filter(marcada);
+                  return (
+                    <React.Fragment key={cap}>
+                      <tr className="bg-[#E8EAF6] cursor-pointer select-none" data-cap={cap}
+                        onClick={() => setPlegadosCap(p => { const n = new Set(p); if (n.has(cap)) n.delete(cap); else n.add(cap); return n; })}>
+                        <td className={td} onClick={e => e.stopPropagation()}>
+                          <input type="checkbox" disabled={!ok.length} checked={ok.length > 0 && sel.length === ok.length} title="Select the whole CAP"
+                            onChange={e => setMarcaEst(mp => { const n = new Map(mp); ok.forEach(f => n.set(f.cod, e.target.checked)); return n; })} />
+                        </td>
+                        <td colSpan={14} className="px-2 py-1 border-b border-[#D5DEE2] font-bold text-[#312E81]">
+                          {abierto ? <ChevronDown className="inline w-3.5 h-3.5 mr-1" /> : <ChevronRight className="inline w-3.5 h-3.5 mr-1" />}
+                          CAP: {cap} <span className="font-normal text-[#5A6A74]">· {fs.length} activit{fs.length === 1 ? 'y' : 'ies'} · {sel.length} selected · Venta Ex {fs.reduce((a, f) => a + f.ventaEx, 0).toLocaleString('en-US', { maximumFractionDigits: 0 })} · up to {Math.max(...fs.map(f => f.semanasSin ?? 0))} weeks w/o progress</span>
+                        </td>
+                      </tr>
+                      {abierto && fs.map(filaTabla)}
+                    </React.Fragment>
+                  );
+                })
+                : lista.map(filaTabla)}
               {!lista.length && <tr><td colSpan={15} className="px-3 py-6 text-center text-[#5A6A74]">{tab === 'estancadas' ? `No In Progress activity without progress for ${semanasSin} weeks or more.` : `Nothing to ${tab === 'iniciar' ? 'start' : 'finish'}.`}</td></tr>}
             </tbody>
           </table>
