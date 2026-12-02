@@ -1939,7 +1939,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                     // La banda compara su inicio más temprano / fin más tardío con los de la comparación
                                     const vi = variacionFin(rs?.cmpIni, rs?.ini ?? n.ini), vf = variacionFin(rs?.cmpFin, rs?.fin ?? n.fin);
                                     const vc = id === 'varIniCmp' ? vi : id === 'varFinCmp' ? vf : vi != null && vf != null ? vf - vi : null;
-                                    return vc == null ? '' : `${vc > 0 ? '+' : ''}${dias(vc, 8)}`;
+                                    if (vc == null) return '';
+                                    // Negativa en rojo (como la Total Float de la banda); positiva o cero, con el color del texto de la banda
+                                    return <span className={vc < 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{`${vc > 0 ? '+' : ''}${dias(vc, 8)}`}</span>;
                                   }
                                   case 'varFin': {
                                     // En el proyecto de la vista constructiva: la variación más negativa de sus grupos
