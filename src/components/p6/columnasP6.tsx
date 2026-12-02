@@ -65,6 +65,8 @@ const COLUMNAS_BASE: ColumnaP6[] = [
   // Variación de duración = Cmp. Finish Var. − Cmp. Start Var. (la variación al fin es la del inicio más la de la duración)
   { id: 'varDurCmp', titulo: 'Cmp. Dur. Var.', grupo: 'Variance', ancho: 64, der: true },
   { id: 'varFinCmp', titulo: 'Cmp. Finish Var.', grupo: 'Variance', ancho: 64, der: true },
+  // Incremental = Cmp. Finish Var. − la heredada de su predecesora conductora (Driving): lo que añade la actividad
+  { id: 'varIncCmp', titulo: 'Cmp. Incr. Var.', grupo: 'Variance', ancho: 64, der: true },
   // Units
   { id: 'qBud', titulo: 'Budgeted Units', grupo: 'Units', ancho: 90, der: true },
   { id: 'qAct', titulo: 'Actual Units', grupo: 'Units', ancho: 90, der: true },

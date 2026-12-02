@@ -12,6 +12,7 @@ import type { Actividad, PlanillaItem } from '../../types';
 import { VistaCashflow } from './cashflowP6';
 import { guardarLineaBase, leerLineaBase, guardarComparacion, leerComparacion, lineaBaseDeTexto, lineaBaseDeXer, lineaBasePlanificada, lineaBaseUdf, type LineaBase } from '../../utils/p6/lineaBase';
 import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } from '../../utils/p6/modelo';
+import { predecesorasConductoras } from '../../utils/p6/conductoras';
 import { holguraRelacion, type TipoRel } from '../../utils/p6/cpm';
 import { aMinutos, aTexto } from '../../utils/p6/calendario';
 import { programarYEscribir, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
@@ -411,6 +412,37 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       };
     });
   }, [m, version]);
+
+  /**
+   * Variación incremental con la comparación (decisión del 2-dic-2026): lo que añade cada actividad a la desviación
+   * que hereda de su predecesora conductora (Driving, holgura de la relación ≤ 0 con las fechas actuales).
+   * Incr. = Cmp. Finish Var. propia − Cmp. Finish Var. de la conductora (sea FS, SS, FF o SF, como la verificación del
+   * usuario en Excel: L2 = K2, L3 = K3 − K2…); con varias conductoras, la que trae la mayor desviación (la más negativa).
+   * Sin conductora (inicio de la cadena, terminadas): la propia Finish Var. Así, a lo largo de una cadena conductora
+   * (p. ej. el Longest Path) los incrementales suman la Finish Var. de la última. (Con la Start Var. en las SS la suma no
+   * cuadra y una SS desde una actividad en curso —inicio real fijo— cargaba todo el atraso a la sucesora.)
+   */
+  const calcIncrementalesCmp = () => {
+    if (!m || !cmpPorAct) return null;
+    const cond = predecesorasConductoras(m);
+    const vars = vts.map(v => variacionesCmp(v));
+    return vts.map((v, k) => {
+      const propia = vars[k]?.fin;
+      if (propia == null) return null;
+      let mejor: { pred: number; tipo: string; heredada: number } | null = null;
+      for (const c of cond[k]) {
+        const vp = vars[c.pred];
+        const h = vp?.fin;
+        if (h == null) continue;
+        if (!mejor || h < mejor.heredada) mejor = { pred: c.pred, tipo: c.tipo, heredada: h };
+      }
+      return { valor: propia - (mejor?.heredada ?? 0), propia, conductora: mejor ? { cod: vts[mejor.pred].cod, tipo: mejor.tipo, heredada: mejor.heredada } : null, nConductoras: cond[k].length };
+    });
+  };
+  const verIncCmp = columnasSel.includes('varIncCmp');
+  const incCmp = React.useMemo(() => (verIncCmp ? calcIncrementalesCmp() : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [verIncCmp, m, vts, cmpPorAct]);
 
   const arbolWbs = React.useMemo(() => {
     const nodos = new Map<string, Nodo>();
@@ -879,6 +911,15 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         title = r?.dur != null ? `Duration ${r.dur < 0 ? 'longer' : r.dur > 0 ? 'shorter' : 'equal'} than in the comparison (calendar days) · Finish Var. (${r.fin}) = Start Var. (${r.ini}) + Dur. Var. (${r.dur})` : 'No comparison loaded (Compare button)';
         break;
       }
+      case 'varIncCmp': {
+        const r = incCmp?.[v.i];
+        txt = r == null ? '' : `${r.valor > 0 ? '+' : ''}${r.valor}`;
+        clase = r != null && r.valor < 0 ? 'text-red-600' : r?.valor ? 'text-[#2B7F52]' : '';
+        title = !cmpGuardada ? 'No comparison loaded (Compare button)' : r == null ? '' : r.conductora
+          ? `Incremental = own Finish Var. (${r.propia}) − Finish Var. of the driving predecessor ${r.conductora.cod} (${r.conductora.tipo}: ${r.conductora.heredada})${r.nConductoras > 1 ? ` · ${r.nConductoras} driving predecessors: the one with the largest delay` : ''}`
+          : `No driving predecessor${v.estado === 'TK_Complete' ? ' (completed)' : ''}: Incremental = own Finish Var. (${r.propia})`;
+        break;
+      }
       case 'varIniCmp': case 'varFinCmp': {
         const k = c.id === 'varIniCmp' ? 0 : 1;
         const ref = cmpPorAct?.[v.i]?.[k];
@@ -1046,7 +1087,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   };
 
   /** «Analysis»: la tabla con Start / Finish actuales, los de la comparación y sus variaciones (inicio, duración, fin). */
-  const COLS_ANALISIS = ['id', 'nombre', 'ini', 'fin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varDurCmp', 'varFinCmp'];
+  const COLS_ANALISIS = ['id', 'nombre', 'ini', 'fin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varDurCmp', 'varFinCmp', 'varIncCmp'];
   const analisisCmp = () => setColumnasSel(COLS_ANALISIS);
   /** Export Excel de la comparación: actividades que pasan los filtros, con las columnas Cmp (se irá ajustando). */
   const exportarCmp = async () => {
@@ -1056,8 +1097,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       const ExcelJS = (await import('exceljs')).default;
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet('Compare', { views: [{ state: 'frozen', xSplit: 2, ySplit: 1 }] });
-      const cab = ['Activity ID', 'Activity Name', 'WBS', 'Status', 'Start', 'Cmp. Start', 'Cmp. Start Var. (d)', 'Finish', 'Cmp. Finish', 'Cmp. Finish Var. (d)', 'Cmp. Dur. Var. (d)'];
-      ws.columns = [16, 55, 22, 12, 12, 12, 12, 12, 12, 12, 12].map(w => ({ width: w }));
+      const cab = ['Activity ID', 'Activity Name', 'WBS', 'Status', 'Start', 'Cmp. Start', 'Cmp. Start Var. (d)', 'Finish', 'Cmp. Finish', 'Cmp. Finish Var. (d)', 'Cmp. Dur. Var. (d)', 'Cmp. Incr. Var. (d)', 'Driving predecessor', 'Driving rel.'];
+      ws.columns = [16, 55, 22, 12, 12, 12, 12, 12, 12, 12, 12, 12, 16, 8].map(w => ({ width: w }));
+      const inc = incCmp ?? calcIncrementalesCmp();
       const h = ws.addRow(cab);
       h.font = { bold: true, size: 9, color: { argb: 'FFFFFFFF' } };
       h.height = 28;
@@ -1069,10 +1111,10 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         if (!pasa(v)) continue;
         const ref = cmpPorAct?.[v.i];
         const r = variacionesCmp(v);
-        const fila = ws.addRow([v.cod, v.nombre, arbolWbs.nodos.get(v.wbs)?.codCompleto ?? v.wbs, ESTADO[v.estado] ?? v.estado, fecha(v.ini), fecha(ref?.[0]), r?.ini ?? null, fecha(v.fin), fecha(ref?.[1]), r?.fin ?? null, r?.dur ?? null]);
+        const fila = ws.addRow([v.cod, v.nombre, arbolWbs.nodos.get(v.wbs)?.codCompleto ?? v.wbs, ESTADO[v.estado] ?? v.estado, fecha(v.ini), fecha(ref?.[0]), r?.ini ?? null, fecha(v.fin), fecha(ref?.[1]), r?.fin ?? null, r?.dur ?? null, inc?.[v.i]?.valor ?? null, inc?.[v.i]?.conductora?.cod ?? '', inc?.[v.i]?.conductora?.tipo ?? '']);
         fila.font = { size: 9 };
         for (const k of [5, 6, 8, 9]) fila.getCell(k).numFmt = 'dd-mmm-yy';
-        for (const k of [7, 10, 11]) {
+        for (const k of [7, 10, 11, 12]) {
           const c = fila.getCell(k);
           c.numFmt = '+0;-0;0';
           if (typeof c.value === 'number' && c.value !== 0) c.font = { size: 9, color: { argb: c.value < 0 ? 'FFDC2626' : 'FF2B7F52' } };
@@ -1673,7 +1715,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           <div className="text-[10.5px] text-[#5A6A74]">{Object.keys(cmpGuardada.act).length.toLocaleString('en-US')} activities · saved on {new Date(cmpGuardada.creadaEn).toLocaleDateString('en-US')} by {cmpGuardada.creadaPor}</div>
                         </div>
                       ) : <div className="text-[#5A6A74]">No comparison saved yet.</div>}
-                      <div className="text-[10.5px] text-[#5A6A74]">«Cmp. Start Var.» / «Cmp. Finish Var.» = compared date − current date, in calendar days: negative (red) = the activity is now later, positive (green) = earlier. «Cmp. Dur. Var.» = Finish Var. − Start Var.: negative = it lasts longer now (the finish variance is the start variance plus the duration variance).</div>
+                      <div className="text-[10.5px] text-[#5A6A74]">«Cmp. Start Var.» / «Cmp. Finish Var.» = compared date − current date, in calendar days: negative (red) = the activity is now later, positive (green) = earlier. «Cmp. Dur. Var.» = Finish Var. − Start Var.: negative = it lasts longer now (the finish variance is the start variance plus the duration variance). «Cmp. Incr. Var.» = Finish Var. − Finish Var. of its driving predecessor (with several, the one with the largest delay): what each activity adds; along a driving chain (e.g. the Longest Path) the incrementals add up to the Finish Var. of the last one.</div>
                       <div className="flex items-center gap-2">
                         <button id="p6-comparar-analisis" disabled={!cmpGuardada} onClick={() => { analisisCmp(); setMenuCmp(false); }}
                           title="Show Start / Finish (current and compared) and the Start, Finish and Duration variances in the table (your Layouts keep the other column sets)"
