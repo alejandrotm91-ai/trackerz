@@ -1038,7 +1038,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   };
 
   /** «Analysis»: la tabla con Start / Finish actuales, los de la comparación y sus variaciones (inicio, duración, fin). */
-  const COLS_ANALISIS = ['id', 'nombre', 'ini', 'cmpIni', 'varIniCmp', 'fin', 'cmpFin', 'varFinCmp', 'varDurCmp'];
+  const COLS_ANALISIS = ['id', 'nombre', 'ini', 'fin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varDurCmp', 'varFinCmp'];
   const analisisCmp = () => setColumnasSel(COLS_ANALISIS);
   /** Export Excel de la comparación: actividades que pasan los filtros, con las columnas Cmp (se irá ajustando). */
   const exportarCmp = async () => {
