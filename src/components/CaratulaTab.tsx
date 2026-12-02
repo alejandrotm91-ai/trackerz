@@ -499,14 +499,14 @@ export const CaratulaTab: React.FC<CaratulaTabProps> = ({
 
     // Filtrar ubicaciones con datos reales (o mantener las 3 estándar si tienen presupuesto/avance)
     const list = Object.values(map)
-      .filter(item => item.itemsCount > 0 || item.ventaContrato > 0 || item.ventaEjec > 0)
-      // Árbol «Avance_Ejecutado»: ramas de mayor a menor venta ejecutada (decisión del 2-dic-2026)
-      .sort((a, b) => b.ventaEjec - a.ventaEjec || b.ventaContrato - a.ventaContrato);
+      .filter(item => item.itemsCount > 0 || item.ventaContrato > 0 || item.ventaEjec > 0);
 
     list.forEach(item => {
       // Cálculo del %: Numerador (V.Ejec Col AV) / Denominador (V.Contrato Col I) * 100
       item.porcentaje = item.ventaContrato > 0 ? (item.ventaEjec / item.ventaContrato) * 100 : 0;
     });
+    // Árbol «Avance_Ejecutado»: ramas de mayor a menor % de avance (decisión del 2-dic-2026)
+    list.sort((a, b) => b.porcentaje - a.porcentaje || b.ventaEjec - a.ventaEjec);
 
     return list;
   }, [itemsHoja]);
