@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "./env";
 import { authRoutes, requireAuth, requireAdmin, type AppEnv } from "./auth";
-import { cloudRoutes, docRoutes, prefRoutes } from "./cloud";
+import { cloudRoutes, docRoutes, prefRoutes, notaRoutes } from "./cloud";
 import { gestionaRoutes } from "./gestiona";
 import { getDb } from "../db/index.ts";
 import { saveMasterPlanToDb, getMasterPlanFromDb, getMasterPlanMeta } from "../db/masterCdo.ts";
@@ -15,6 +15,7 @@ app.route("/api/auth", authRoutes);
 app.route("/api/cloud", cloudRoutes);
 app.route("/api/docs", docRoutes);
 app.route("/api/prefs", prefRoutes);
+app.route("/api/notas-campo", notaRoutes);
 app.route("/api/gestiona", gestionaRoutes);
 
 // Adapta los handlers de IA (estilo Express) a Hono.

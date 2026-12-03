@@ -39,12 +39,16 @@ import {
   ChevronUp,
   TrendingUp,
   FilterX,
+  StickyNote,
+  RefreshCw,
 } from 'lucide-react';
 import { MasterCdoItem, MasterCdoWeek, MasterCdoTotals } from '../types/masterCdo';
 import { SelectorSemana, semanasDeSeleccion } from './SelectorSemana';
 import { HojaR } from './HojaR';
 import { BotonFiltroColumna, ColumnaFiltrable, FiltroCol, construirPredicado, filtroActivo, resumenFiltro } from './FiltroColumnaM3';
 import { Actividad } from '../types';
+import { NotaCampoPopup, type PartidaNota } from './NotaCampoM3';
+import { borrarNota, claveNota, crearNota, leerNotas, marcarAtendida, usuarioActual, type NotaCampo, type NotaNueva } from '../utils/notasCampo';
 import {
   MasterHierarchyMode,
   MasterHierarchyNode,
@@ -289,6 +293,69 @@ export function MasterXlsSheetView({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hojasTodas, statusPorId]);
+  // ── Notas de campo (decisión del 3-dic-2026): clic en la descripción de una partida → ventanita para anotar status y
+  // cantidad; quedan en el servidor para todos y el analista las exporta (botón «Notas de campo»).
+  const [notas, setNotas] = useState<NotaCampo[]>([]);
+  const [usuario, setUsuario] = useState<{ username: string; role: string } | null>(null);
+  const [notaAbierta, setNotaAbierta] = useState<{ partida: PartidaNota; x: number; y: number } | null>(null);
+  const [soloNotas, setSoloNotas] = useState(false);
+  const [menuNotas, setMenuNotas] = useState(false);
+  const recargarNotas = useCallback(() => { leerNotas().then(setNotas).catch(() => { /* sin conexión: se reintenta al guardar */ }); }, []);
+  useEffect(() => { if (!isOpen) return; recargarNotas(); usuarioActual().then(setUsuario); }, [isOpen, recargarNotas]);
+  const notasPorClave = useMemo(() => {
+    const m = new Map<string, NotaCampo[]>();
+    for (const n of notas) { const l = m.get(n.clave); if (l) l.push(n); else m.set(n.clave, [n]); }
+    for (const l of m.values()) l.sort((a, b) => b.creadaEn.localeCompare(a.creadaEn));
+    return m;
+  }, [notas]);
+  const pendientes = notas.filter(n => !n.atendida).length;
+  const abrirNota = (node: MasterHierarchyNode, e: React.MouseEvent) => {
+    setNotaAbierta({
+      x: e.clientX, y: e.clientY,
+      partida: {
+        clave: claveNota(node), activityId: String(node.activityId || node.itemRef?.activityId || ''), idOrig: String(node.idOrig || node.itemRef?.idOrig || ''),
+        wbs: String(node.wbs || node.itemRef?.wbs || ''), descripcion: String(node.descripcion || ''), unidad: String(node.unidad || ''),
+        cantPresup: Number.isFinite(node.cantidadPresupuesto) ? node.cantidadPresupuesto : null, cantAcum: Number.isFinite(node.cantAcum) ? node.cantAcum : null,
+        statusP6: statusDe(node) === SIN_STATUS ? '' : statusDe(node),
+      },
+    });
+  };
+  const guardarNota = async (n: NotaNueva) => { const nueva = await crearNota(n); setNotas(l => [nueva, ...l]); };
+  const quitarNota = async (id: string) => { await borrarNota(id); setNotas(l => l.filter(x => x.id !== id)); };
+  const atenderNota = async (id: string, v: boolean) => { const x = await marcarAtendida(id, v); setNotas(l => l.map(y => (y.id === id ? x : y))); };
+  const exportarNotas = async (soloPendientes: boolean) => {
+    setMenuNotas(false);
+    const lista = notas.filter(n => !soloPendientes || !n.atendida).sort((a, b) => a.creadaEn.localeCompare(b.creadaEn));
+    if (!lista.length) { window.alert(soloPendientes ? 'No hay notas de campo pendientes.' : 'No hay notas de campo.'); return; }
+    // Datos actuales de M₃ de cada partida (cantidad acumulada, % Av., SubC, status)
+    const porClave = new Map<string, MasterHierarchyNode>();
+    for (const n of nodeMap ? nodeMap.values() : nodes) if (n.esHoja || n.activityId) { const k = claveNota(n); if (!porClave.has(k)) porClave.set(k, n); }
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Notas de campo', { views: [{ state: 'frozen', ySplit: 1 }] });
+    const cab = ['Fecha', 'Autor', 'Activity ID', 'id.Orig', 'WBS', 'Descripción', 'UND', 'Status (campo)', 'Cantidad (campo)', 'Comentario', 'Cant. Presup. M₃', 'Cant. Acum. M₃', '% Av. M₃', 'Status p6', 'Subcontratista', 'Atendida', 'Atendida por', 'Atendida el'];
+    ws.addRow(cab);
+    ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    ws.getRow(1).eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } }; c.alignment = { vertical: 'middle', wrapText: true }; });
+    for (const n of lista) {
+      const nd = porClave.get(n.clave);
+      const r = ws.addRow([new Date(n.creadaEn), n.autor, n.activityId, n.idOrig, n.wbs, n.descripcion, n.unidad, n.estado, n.cantidad, n.comentario,
+        nd?.cantidadPresupuesto ?? null, nd?.cantAcum ?? null, nd ? (nd.pctAvance ?? 0) / 100 : null, nd ? (statusDe(nd) === SIN_STATUS ? '' : statusDe(nd)) : '',
+        nd?.subcontratista || '', n.atendida ? 'Sí' : 'No', n.atendidaPor, n.atendidaEn ? new Date(n.atendidaEn) : null]);
+      r.getCell(1).numFmt = 'dd-mmm-yy hh:mm'; r.getCell(18).numFmt = 'dd-mmm-yy hh:mm';
+      for (const k of [9, 11, 12]) r.getCell(k).numFmt = '#,##0.00';
+      r.getCell(13).numFmt = '0.0%';
+      r.getCell(8).font = { bold: true, color: { argb: n.estado === 'Completed' ? 'FF047857' : 'FFB45309' } };
+    }
+    [16, 10, 14, 12, 20, 50, 7, 13, 12, 40, 13, 13, 9, 12, 16, 9, 12, 16].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cab.length } };
+    const buf = await wb.xlsx.writeBuffer();
+    const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `M3_notas_campo_${soloPendientes ? 'pendientes_' : ''}${new Date().toISOString().slice(0, 10)}.xlsx`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
   const predicadoHoja = useMemo(() => {
     const esSemana = (k: string) => k.startsWith('wq_') || k.startsWith('wv_');
     const pFijas = construirPredicado(filtrosCol, columnasFiltro.filter(c => !esSemana(c.key)), hojasTodas);
@@ -299,8 +366,16 @@ export function MasterXlsSheetView({
       const padre = n.parentKey ? nodeMap?.get(n.parentKey) : undefined;
       return !!(padre && !padre.esHoja && padre.activityId && statusDe(padre) === filterStatus);
     };
-    if (!pFijas && !pSemana && !pStatus) return undefined;
+    // Solo partidas con notas de campo pendientes (la propia o la de su actividad p6)
+    const pNotas = !soloNotas ? undefined : (n: MasterHierarchyNode) => {
+      const pend = (x: MasterHierarchyNode) => (notasPorClave.get(claveNota(x)) ?? []).some(y => !y.atendida);
+      if (pend(n)) return true;
+      const padre = n.parentKey ? nodeMap?.get(n.parentKey) : undefined;
+      return !!(padre && !padre.esHoja && padre.activityId && pend(padre));
+    };
+    if (!pFijas && !pSemana && !pStatus && !pNotas) return undefined;
     return (n: MasterHierarchyNode) => {
+      if (pNotas && !pNotas(n)) return false;
       if (pStatus && !pStatus(n)) return false;
       if (pSemana && !pSemana(n)) return false;
       if (!pFijas || pFijas(n)) return true;
@@ -308,7 +383,7 @@ export function MasterXlsSheetView({
       return !!(padre && !padre.esHoja && padre.activityId && pFijas(padre));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtrosCol, hojasTodas, nodeMap, columnasFiltro, filterStatus, statusPorId]);
+  }, [filtrosCol, hojasTodas, nodeMap, columnasFiltro, filterStatus, statusPorId, soloNotas, notasPorClave]);
   const filtrosActivos = Object.entries(filtrosCol).filter(([k, f]) => columnaPorKey.has(k) && filtroActivo(f));
   // Al aplicar o cambiar un filtro (decisión del 2-dic-2026): se despliegan los niveles con coincidencias, pero las
   // actividades p6 quedan plegadas (sus rubros se ven al desplegarlas); «Colapsar todo», los niveles y las flechas
@@ -1376,7 +1451,7 @@ export function MasterXlsSheetView({
               />
             </div>
             {(() => {
-              const hay = !!searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus !== 'all' || filtrosActivos.length > 0;
+              const hay = !!searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus !== 'all' || filtrosActivos.length > 0 || soloNotas;
               return (
                 <>
                 <button id="m3-buscar" type="button" onClick={abrirBuscador} title="Buscar en la hoja (Ctrl+F): WBS, id.Orig, Activity ID o descripción, también en lo plegado"
@@ -1384,11 +1459,29 @@ export function MasterXlsSheetView({
                   <Search className="w-3.5 h-3.5" />Buscar
                 </button>
                 <button id="m3-quitar-filtros" type="button" disabled={!hay}
-                  onClick={() => { setSearchTerm(''); setFilterSubc('all'); setFilterAvance('all'); setFilterStatus('all'); setFiltrosCol({}); }}
+                  onClick={() => { setSearchTerm(''); setFilterSubc('all'); setFilterAvance('all'); setFilterStatus('all'); setFiltrosCol({}); setSoloNotas(false); }}
                   title="Quitar todos los filtros: búsqueda, SubC, status, avance y filtros de columna"
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border text-xs font-bold ${hay ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100 cursor-pointer' : 'bg-white border-slate-200 text-slate-300 cursor-default'}`}>
                   <FilterX className="w-3.5 h-3.5" /> Quitar filtros
                 </button>
+                <div className="relative shrink-0">
+                  <button id="m3-notas" type="button" onClick={() => setMenuNotas(v => !v)}
+                    title="Notas de campo: clic en la descripción de una partida para anotar su status y cantidad. Aquí: ver solo las partidas con notas y exportarlas."
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${soloNotas ? 'bg-amber-400 border-amber-500 text-[#1E1B4B]' : pendientes ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100' : 'bg-white border-[#D5DEE2] text-[#14212A] hover:bg-[#F5F8F9]'}`}>
+                    <StickyNote className="w-3.5 h-3.5" /> Notas de campo{pendientes ? ` (${pendientes})` : ''}
+                  </button>
+                  {menuNotas && (
+                    <div id="m3-notas-menu" className="absolute z-[70] left-0 top-full mt-1 w-[260px] bg-white border border-[#D5DEE2] rounded-xl shadow-xl p-1.5 text-[11.5px]" onMouseLeave={() => setMenuNotas(false)}>
+                      <div className="px-2 py-1 text-[10.5px] text-[#5A6A74]">{notas.length} notas · {pendientes} pendientes. Para anotar: clic en la descripción de la partida.</div>
+                      <label className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-[#F5F8F9] cursor-pointer">
+                        <input id="m3-notas-solo" type="checkbox" checked={soloNotas} onChange={e => setSoloNotas(e.target.checked)} /> Ver solo partidas con notas pendientes
+                      </label>
+                      <button id="m3-notas-exportar-pend" onClick={() => exportarNotas(true)} className="w-full text-left px-2 py-1.5 rounded hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-2"><Download className="w-3.5 h-3.5" /> Exportar pendientes ({pendientes})</button>
+                      <button id="m3-notas-exportar" onClick={() => exportarNotas(false)} className="w-full text-left px-2 py-1.5 rounded hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-2"><Download className="w-3.5 h-3.5" /> Exportar todas ({notas.length})</button>
+                      <button onClick={() => { recargarNotas(); setMenuNotas(false); }} className="w-full text-left px-2 py-1.5 rounded hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-2"><RefreshCw className="w-3.5 h-3.5" /> Actualizar</button>
+                    </div>
+                  )}
+                </div>
                 </>
               );
             })()}
@@ -1638,6 +1731,11 @@ export function MasterXlsSheetView({
         </div>
 
         {/* 4. SPREADSHEET TABLE GRID (Excel High-Density Matrix) */}
+        {notaAbierta && (
+          <NotaCampoPopup key={notaAbierta.partida.clave} partida={notaAbierta.partida} x={notaAbierta.x} y={notaAbierta.y}
+            notas={notasPorClave.get(notaAbierta.partida.clave) ?? []} usuario={usuario}
+            onGuardar={guardarNota} onBorrar={quitarNota} onAtendida={atenderNota} onCerrar={() => setNotaAbierta(null)} />
+        )}
         {buscador && hoja === 'cdo' && (
           <div id="m3-buscador" className="fixed z-[60] right-6 top-[150px] bg-white border border-[#D5DEE2] shadow-lg rounded-xl px-2.5 py-2 flex items-center gap-1.5 text-[11px] font-sans">
             <Search className="w-3.5 h-3.5 text-slate-400" />
@@ -2259,7 +2357,7 @@ export function MasterXlsSheetView({
 
                       {/* Col E: Descripción */}
                       <td
-                        onClick={(e) => { e.stopPropagation(); setActiveCell({ nodeKey: node.key, field: 'descripcion' }); }}
+                        onClick={(e) => { e.stopPropagation(); setActiveCell({ nodeKey: node.key, field: 'descripcion' }); if (isLeaf || item) abrirNota(node, e); }}
                         className={`${rowPaddingCls} px-2.5 sticky left-[345px] z-20 ${
                           activeCell?.nodeKey === node.key && activeCell?.field === 'descripcion'
                             ? 'bg-emerald-50 ring-2 ring-[#107c41] ring-inset'
@@ -2275,6 +2373,17 @@ export function MasterXlsSheetView({
                           <span className={`truncate text-xs ${isP6 ? 'font-semibold text-orange-950' : styles.textCls}`} title={node.descripcion}>
                             {node.descripcion}
                           </span>
+                          {(isLeaf || item) && (() => {
+                            const ns = notasPorClave.get(claveNota(node));
+                            if (!ns?.length) return null;
+                            const pend = ns.filter(x => !x.atendida).length;
+                            return (
+                              <span data-nota-campo={pend ? 'pendiente' : 'atendida'} title={`${ns.length} nota(s) de campo${pend ? `, ${pend} pendiente(s)` : ', todas atendidas'} · última: ${ns[0].estado}${ns[0].cantidad != null ? ` ${ns[0].cantidad} ${ns[0].unidad}` : ''} (${ns[0].autor})`}
+                                className={`ml-auto shrink-0 inline-flex items-center gap-0.5 px-1 rounded text-[9px] font-bold ${pend ? 'bg-amber-200 text-amber-900' : 'bg-slate-100 text-slate-400'}`}>
+                                <StickyNote className="w-2.5 h-2.5" />{pend || ns.length}
+                              </span>
+                            );
+                          })()}
                           {!isLeaf && (
                             <span className="ml-auto text-[9px] px-1 rounded bg-white/80 border border-slate-200 text-slate-500 font-bold shrink-0">
                               {node.totalLeavesCount}

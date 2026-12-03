@@ -117,3 +117,65 @@ prefRoutes.put("/:key", requireAuth, async (c) => {
   ).bind(clavePref(c.get("user").username, key), value, new Date().toISOString()).run();
   return c.json({ ok: true });
 });
+
+// Notas de campo de M₃ (decisión del 3-dic-2026): el anotador de campo deja, sobre una partida, el status que ve en obra
+// (In Progress / Completed), una cantidad y un comentario, para que el analista dé el avance que falte. Cualquiera con
+// sesión crea notas (también el usuario "visitor"); el autor o el admin la borran; solo el admin la marca como atendida.
+// Cada nota es una fila de kv_docs con clave nota_campo_<marca>_<aleatorio> (así varias personas escriben a la vez sin pisarse).
+export const notaRoutes = new Hono<AppEnv>();
+const PREF_NOTA = "nota_campo_";
+const ESTADOS_NOTA = new Set(["In Progress", "Completed"]);
+const texto = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
+
+notaRoutes.get("/", requireAuth, async (c) => {
+  const r = await c.env.DB.prepare("SELECT value FROM kv_docs WHERE key LIKE ? ORDER BY key DESC LIMIT 5000").bind(`${PREF_NOTA}%`).all<{ value: string }>();
+  const notas = (r.results || []).map((x) => { try { return JSON.parse(x.value); } catch { return null; } }).filter(Boolean);
+  return c.json(notas);
+});
+
+notaRoutes.post("/", requireAuth, async (c) => {
+  const b = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  if (!b) return c.json({ error: "Nota vacía." }, 400);
+  const estado = texto(b.estado, 20);
+  if (!ESTADOS_NOTA.has(estado)) return c.json({ error: "Status inválido (In Progress o Completed)." }, 400);
+  const clave = texto(b.clave, 200);
+  if (!clave) return c.json({ error: "Falta la partida." }, 400);
+  const cant = b.cantidad == null || b.cantidad === "" ? null : Number(b.cantidad);
+  if (cant != null && !Number.isFinite(cant)) return c.json({ error: "Cantidad inválida." }, 400);
+  const ahora = new Date().toISOString();
+  const id = `${PREF_NOTA}${ahora.replace(/\D/g, "").slice(0, 17)}_${crypto.randomUUID().slice(0, 8)}`;
+  const nota = {
+    id, clave, estado, cantidad: cant,
+    activityId: texto(b.activityId, 80), idOrig: texto(b.idOrig, 80), wbs: texto(b.wbs, 200),
+    descripcion: texto(b.descripcion, 400), unidad: texto(b.unidad, 20), comentario: texto(b.comentario, 1000),
+    autor: c.get("user").username, creadaEn: ahora, atendida: false, atendidaPor: "", atendidaEn: "",
+  };
+  await c.env.DB.prepare("INSERT INTO kv_docs (key, value, updated_at) VALUES (?, ?, ?)").bind(id, JSON.stringify(nota), ahora).run();
+  return c.json(nota);
+});
+
+notaRoutes.patch("/:id", requireAdmin, async (c) => {
+  const id = c.req.param("id");
+  if (!id.startsWith(PREF_NOTA) || !ID_RE.test(id)) return c.json({ error: "Nota inválida." }, 400);
+  const row = await c.env.DB.prepare("SELECT value FROM kv_docs WHERE key = ?").bind(id).first<{ value: string }>();
+  if (!row) return c.json({ error: "No encontrada." }, 404);
+  const b = await c.req.json().catch(() => ({})) as { atendida?: boolean };
+  const nota = JSON.parse(row.value);
+  const ahora = new Date().toISOString();
+  nota.atendida = !!b.atendida;
+  nota.atendidaPor = nota.atendida ? c.get("user").username : "";
+  nota.atendidaEn = nota.atendida ? ahora : "";
+  await c.env.DB.prepare("UPDATE kv_docs SET value = ?, updated_at = ? WHERE key = ?").bind(JSON.stringify(nota), ahora, id).run();
+  return c.json(nota);
+});
+
+notaRoutes.delete("/:id", requireAuth, async (c) => {
+  const id = c.req.param("id");
+  if (!id.startsWith(PREF_NOTA) || !ID_RE.test(id)) return c.json({ error: "Nota inválida." }, 400);
+  const row = await c.env.DB.prepare("SELECT value FROM kv_docs WHERE key = ?").bind(id).first<{ value: string }>();
+  if (!row) return c.json({ ok: true });
+  const u = c.get("user");
+  if (u.role !== "admin" && JSON.parse(row.value).autor !== u.username) return c.json({ error: "Solo el autor o el admin pueden borrarla." }, 403);
+  await c.env.DB.prepare("DELETE FROM kv_docs WHERE key = ?").bind(id).run();
+  return c.json({ ok: true });
+});
