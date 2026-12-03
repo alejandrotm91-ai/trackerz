@@ -1166,8 +1166,8 @@ export function PersonalTab() {
           html += `
             <tr style="background-color: ${bg};">
               <td style="padding: 4px 8px; font-weight: bold;">${r.empresa}</td>
-              <td style="padding: 4px 8px; text-align: right; font-weight: bold; color: #047857;">${r.directoTotal}</td>
-              <td style="padding: 4px 8px; text-align: right; font-weight: bold; color: #b45309;">${r.indirectoTotal}</td>
+              <td style="padding: 4px 8px; text-align: right; font-weight: bold; color: #312E81;">${r.directoTotal}</td>
+              <td style="padding: 4px 8px; text-align: right; font-weight: bold; color: #5B63B7;">${r.indirectoTotal}</td>
               <td style="padding: 4px 8px; text-align: right;">${r.hombresTotal}</td>
               <td style="padding: 4px 8px; text-align: right;">${r.mujeresTotal}</td>
               <td style="padding: 4px 8px; text-align: right;">${r.diurnoTotal}</td>
@@ -1234,8 +1234,8 @@ export function PersonalTab() {
 
         filteredRegistros.forEach((r, idx) => {
           const isDirecto = r.tipo === 'Directo';
-          const tipoColor = isDirecto ? '#047857' : '#b45309';
-          const tipoBg = isDirecto ? '#ecfdf5' : '#fffbeb';
+          const tipoColor = isDirecto ? '#312E81' : '#5B63B7';
+          const tipoBg = isDirecto ? '#EEF0FB' : '#F5F8F9';
           const rowBg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
 
           tsv += `${r.fecha}\t${r.ubicacion}\t${r.rawId || ''}\t${r.empresa}\t${r.frente}\t${r.tipo}\t${r.actividad}\t${r.hd}\t${r.md}\t${r.hn}\t${r.mn}\t${r.h}\t${r.m}\t${r.total}\n`;
@@ -1326,19 +1326,19 @@ export function PersonalTab() {
       <div className="ht-card bg-white rounded-xl px-4 py-3 sm:px-5 sm:py-3.5 text-[#14212A] shadow-xs border border-[#D5DEE2] relative overflow-hidden">
         <div className="ht-card-title relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <div className="hidden p-1.5 rounded-lg bg-[#FBE9E9] text-[#CD0000] items-center justify-center shrink-0">
+            <div className="hidden p-1.5 rounded-lg bg-[#EEF0FB] text-[#312E81] items-center justify-center shrink-0">
               <HardHat className="w-4 h-4" />
             </div>
             <h1 className="flex items-center gap-2 flex-wrap">
               <span className="ht-title">Análisis de Personal de Obra</span>
               {isLoadingCloud ? (
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#FBE9E9] border border-[#CD0000]/30 text-[#CD0000] flex items-center gap-1 font-sans normal-case">
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#EEF0FB] border border-[#312E81]/30 text-[#312E81] flex items-center gap-1 font-sans normal-case">
                   <RefreshCw className="w-3 h-3 animate-spin" />
                   <span>Cargando datos...</span>
                 </span>
               ) : registros.length > 0 ? (
                 <>
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[#2B7F52] font-sans normal-case">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#EEF0FB] border border-[#C9CDEB] text-[#312E81] font-sans normal-case">
                     {registros.length} Registros
                   </span>
                   {currentFileName && (
@@ -1347,18 +1347,18 @@ export function PersonalTab() {
                     </span>
                   )}
                   {isCloudLoaded ? (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[#2C67A6] flex items-center gap-1 font-sans normal-case" title="Sincronizado en la nube (Cloudflare)">
-                      <Cloud className="w-3 h-3 text-[#2C67A6]" />
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EEF0FB] border border-[#C9CDEB] text-[#5B63B7] flex items-center gap-1 font-sans normal-case" title="Sincronizado en la nube (Cloudflare)">
+                      <Cloud className="w-3 h-3 text-[#5B63B7]" />
                       <span>Nube</span>
                     </span>
                   ) : (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[#A86B12] flex items-center gap-1 font-sans normal-case" title="Datos de muestra locales">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-50 border border-[#C9CDEB] text-[#5B63B7] flex items-center gap-1 font-sans normal-case" title="Datos de muestra locales">
                       <span>Muestra</span>
                     </span>
                   )}
                 </>
               ) : (
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[#A86B12] font-sans normal-case">
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-50 border border-[#C9CDEB] text-[#5B63B7] font-sans normal-case">
                   Carga requerida
                 </span>
               )}
@@ -1369,7 +1369,7 @@ export function PersonalTab() {
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               onClick={() => setIsUploadModalOpen(true)}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 bg-[#CD0000] hover:bg-[#A80000] text-white shadow-xs transition-all active:scale-95 cursor-pointer border border-[#CD0000]"
+              className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 bg-[#312E81] hover:bg-[#1E1B4B] text-white shadow-xs transition-all active:scale-95 cursor-pointer border border-[#312E81]"
               id="btn-abrir-carga-excel-personal"
               title="Cargar archivo Excel o CSV con matriz de personal de obra"
             >
@@ -1381,10 +1381,10 @@ export function PersonalTab() {
               <button
                 onClick={handleSyncToCloud}
                 disabled={isSyncingWithCloud}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-white hover:bg-[#F5F8F9] text-[#2C67A6] border border-[#D5DEE2] transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xs"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-white hover:bg-[#F5F8F9] text-[#5B63B7] border border-[#D5DEE2] transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xs"
                 title="Guardar archivo actual en la nube para todos los usuarios"
               >
-                <CloudUpload className="w-3.5 h-3.5 text-[#2C67A6]" />
+                <CloudUpload className="w-3.5 h-3.5 text-[#5B63B7]" />
                 <span>Guardar en Nube</span>
               </button>
             )}
@@ -1395,7 +1395,7 @@ export function PersonalTab() {
                   setRegistros([]);
                   setCurrentFileName('');
                 }}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-white hover:bg-rose-50 hover:text-[#B83227] text-[#5A6A74] border border-[#D5DEE2] transition-all cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-white hover:bg-rose-50 hover:text-[#5B63B7] text-[#5A6A74] border border-[#D5DEE2] transition-all cursor-pointer"
                 title="Cerrar archivo de personal cargado"
               >
                 <X className="w-3.5 h-3.5" />
@@ -1408,7 +1408,7 @@ export function PersonalTab() {
               disabled={registros.length === 0}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer border disabled:opacity-40 disabled:cursor-not-allowed ${
                 copied
-                  ? 'bg-emerald-600 border-emerald-500 text-white shadow-xs'
+                  ? 'bg-[#312E81] border-[#5B63B7] text-white shadow-xs'
                   : 'bg-white hover:bg-[#F5F8F9] text-[#14212A] border-[#D5DEE2]'
               }`}
               id="btn-copiar-reporte-personal"
@@ -1432,7 +1432,7 @@ export function PersonalTab() {
               className="px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-white hover:bg-[#F5F8F9] text-[#14212A] border border-[#D5DEE2] transition-all cursor-pointer"
               title="Descargar plantilla base de Excel (.xlsx) con hojas Merinos y Progreso"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#2B7F52]" />
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#312E81]" />
               <span>Plantilla</span>
             </button>
           </div>
@@ -1442,7 +1442,7 @@ export function PersonalTab() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-bold text-[#5A6A74] flex items-center gap-1.5 uppercase tracking-wide font-['Barlow_Condensed']">
-              <MapPin className="w-3.5 h-3.5 text-[#CD0000]" />
+              <MapPin className="w-3.5 h-3.5 text-[#312E81]" />
               <span>Ubicación / Sede:</span>
             </span>
 
@@ -1451,7 +1451,7 @@ export function PersonalTab() {
                 onClick={() => setUbicacionFilter('all')}
                 className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
                   ubicacionFilter === 'all'
-                    ? 'bg-[#CD0000] text-white shadow-xs'
+                    ? 'bg-[#312E81] text-white shadow-xs'
                     : 'text-[#5A6A74] hover:text-[#14212A]'
                 }`}
               >
@@ -1464,7 +1464,7 @@ export function PersonalTab() {
                   onClick={() => setUbicacionFilter(ub)}
                   className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
                     ubicacionFilter === ub
-                      ? 'bg-[#CD0000] text-white shadow-xs'
+                      ? 'bg-[#312E81] text-white shadow-xs'
                       : 'text-[#5A6A74] hover:text-[#14212A]'
                   }`}
                 >
@@ -1478,7 +1478,7 @@ export function PersonalTab() {
 
       {registros.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-3xl p-8 sm:p-12 text-center max-w-3xl mx-auto my-6 shadow-xs">
-          <div className="w-16 h-16 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center mx-auto mb-4">
+          <div className="w-16 h-16 rounded-2xl bg-[#EEF0FB] border border-[#C9CDEB] text-[#312E81] flex items-center justify-center mx-auto mb-4">
             <FileSpreadsheet className="w-8 h-8" />
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-slate-900 mb-2">
@@ -1492,12 +1492,12 @@ export function PersonalTab() {
             <div
               className={`p-3.5 rounded-2xl text-xs font-semibold mb-6 max-w-md mx-auto flex items-start gap-2.5 ${
                 uploadFeedback.type === 'success'
-                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  ? 'bg-[#EEF0FB] text-[#312E81] border border-[#C9CDEB]'
                   : 'bg-rose-50 text-rose-800 border border-rose-200'
               }`}
             >
               {uploadFeedback.type === 'success' ? (
-                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <Check className="w-4 h-4 text-[#312E81] shrink-0 mt-0.5" />
               ) : (
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               )}
@@ -1515,11 +1515,11 @@ export function PersonalTab() {
             onDrop={handleDrop}
             className={`border-2 border-dashed transition-all rounded-2xl p-8 text-center cursor-pointer group mb-6 max-w-md mx-auto ${
               isDragging
-                ? 'border-indigo-600 bg-indigo-100/80 scale-[1.02]'
-                : 'border-indigo-300 hover:border-indigo-500 bg-indigo-50/40 hover:bg-indigo-50/70'
+                ? 'border-[#312E81] bg-[#E3E5F6]/80 scale-[1.02]'
+                : 'border-[#A5B4FC] hover:border-[#5B63B7] bg-[#EEF0FB]/40 hover:bg-[#EEF0FB]/70'
             }`}
           >
-            <Upload className={`w-8 h-8 text-indigo-500 mx-auto mb-2 transition-transform ${isDragging ? 'scale-125' : 'group-hover:scale-110'}`} />
+            <Upload className={`w-8 h-8 text-[#5B63B7] mx-auto mb-2 transition-transform ${isDragging ? 'scale-125' : 'group-hover:scale-110'}`} />
             <div className="text-sm font-bold text-slate-800">
               {isDragging ? '¡Suelta el archivo aquí!' : 'Haz clic o arrastra tu archivo Excel / CSV aquí'}
             </div>
@@ -1532,7 +1532,7 @@ export function PersonalTab() {
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={isSyncingWithCloud}
-              className="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-sm transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+              className="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-[#312E81] hover:bg-[#5B63B7] disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-sm transition-all flex items-center gap-2 cursor-pointer active:scale-95"
             >
               <Upload className="w-4 h-4" />
               <span>Seleccionar Archivo Excel</span>
@@ -1554,7 +1554,7 @@ export function PersonalTab() {
           <div className="flex items-center gap-2">
             <span className="ht-title">Filtros de Análisis</span>
             {hasActiveFilters && (
-              <span className="text-[10px] bg-indigo-100 text-indigo-800 font-bold px-2 py-0.5 rounded-full">
+              <span className="text-[10px] bg-[#E3E5F6] text-[#221F5A] font-bold px-2 py-0.5 rounded-full">
                 Filtros Activos
               </span>
             )}
@@ -1564,7 +1564,7 @@ export function PersonalTab() {
             {hasActiveFilters && (
               <button
                 onClick={handleResetFilters}
-                className="text-xs font-bold text-slate-500 hover:text-indigo-600 transition-colors flex items-center gap-1 cursor-pointer"
+                className="text-xs font-bold text-slate-500 hover:text-[#312E81] transition-colors flex items-center gap-1 cursor-pointer"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>Limpiar Filtros</span>
@@ -1631,11 +1631,11 @@ export function PersonalTab() {
                 setTipoFilter(e.target.value as any);
                 setPage(1);
               }}
-              className="w-full text-xs bg-white border border-slate-300 rounded-xl px-2.5 py-2 font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none cursor-pointer"
+              className="w-full text-xs bg-white border border-slate-300 rounded-xl px-2.5 py-2 font-bold text-slate-800 focus:ring-2 focus:ring-[#5B63B7] focus:outline-none cursor-pointer"
             >
               <option value="all">Todos los Tipos</option>
-              <option value="Directo">🟢 Directo (Campo/Obra)</option>
-              <option value="Indirecto">🟡 Indirecto (Campamento/Bodega/Puertas)</option>
+              <option value="Directo">Directo (Campo/Obra)</option>
+              <option value="Indirecto">Indirecto (Campamento/Bodega/Puertas)</option>
             </select>
           </div>
 
@@ -1648,7 +1648,7 @@ export function PersonalTab() {
                 setEmpresaFilter(e.target.value);
                 setPage(1);
               }}
-              className="w-full text-xs bg-white border border-slate-300 rounded-xl px-2.5 py-2 font-medium text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none cursor-pointer"
+              className="w-full text-xs bg-white border border-slate-300 rounded-xl px-2.5 py-2 font-medium text-slate-800 focus:ring-2 focus:ring-[#5B63B7] focus:outline-none cursor-pointer"
             >
               <option value="all">Todas las Empresas ({availableEmpresas.length})</option>
               {availableEmpresas.map(emp => (
@@ -1669,7 +1669,7 @@ export function PersonalTab() {
                   setSearchQuery(e.target.value);
                   setPage(1);
                 }}
-                className="w-full text-xs bg-white border border-slate-300 rounded-xl pl-8 pr-3 py-2 font-medium text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                className="w-full text-xs bg-white border border-slate-300 rounded-xl pl-8 pr-3 py-2 font-medium text-slate-800 focus:ring-2 focus:ring-[#5B63B7] focus:outline-none"
               />
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
             </div>
@@ -1679,15 +1679,15 @@ export function PersonalTab() {
 
       {/* Active Card & Period Filters Chip Bar */}
       {(tipoFilter !== 'all' || turnoFilter !== 'all' || generoFilter !== 'all' || empresaFilter !== 'all' || frenteFilter !== 'all' || (!isAllMesesSelected && selectedMeses.size > 0 && selectedMeses.size < availableMeses.length) || (!isAllSemanasSelected && selectedSemanas.size > 0 && selectedSemanas.size < availableSemanas.length) || (!isAllFechasSelected && selectedFechas.size > 0 && selectedFechas.size < availableFechas.length)) && (
-        <div className="bg-indigo-50/80 border border-indigo-200/90 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs animate-fade-in shadow-xs">
+        <div className="bg-[#EEF0FB]/80 border border-[#C9CDEB]/90 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs animate-fade-in shadow-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-extrabold text-indigo-900 flex items-center gap-1.5">
-              <Filter className="w-3.5 h-3.5 text-indigo-600" />
+            <span className="font-extrabold text-[#312E81] flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-[#312E81]" />
               <span>Filtros activos:</span>
             </span>
 
             {!isAllMesesSelected && selectedMeses.size > 0 && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-indigo-600 text-white shadow-xs">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-[#312E81] text-white shadow-xs">
                 <Calendar className="w-3 h-3" />
                 <span>
                   Meses ({selectedMeses.size}): {
@@ -1707,7 +1707,7 @@ export function PersonalTab() {
             )}
 
             {!isAllSemanasSelected && selectedSemanas.size > 0 && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-indigo-700 text-white shadow-xs">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-[#272466] text-white shadow-xs">
                 <span>
                   Semanas ({selectedSemanas.size}): {
                     selectedSemanas.size === 1
@@ -1746,9 +1746,9 @@ export function PersonalTab() {
 
             {tipoFilter !== 'all' && (
               <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold ${
-                tipoFilter === 'Directo' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-amber-100 text-amber-900 border border-amber-300'
+                tipoFilter === 'Directo' ? 'bg-[#E3E5F6] text-[#312E81] border border-[#A5B4FC]' : 'bg-slate-100 text-[#272466] border border-[#A5B4FC]'
               }`}>
-                <span>{tipoFilter === 'Directo' ? '🟢 Personal Directo' : '🟡 Personal Indirecto'}</span>
+                <span>{tipoFilter === 'Directo' ? 'Personal Directo' : 'Personal Indirecto'}</span>
                 <button
                   onClick={() => { setTipoFilter('all'); setPage(1); }}
                   className="hover:bg-black/10 rounded-full w-4 h-4 inline-flex items-center justify-center font-black cursor-pointer ml-1"
@@ -1761,7 +1761,7 @@ export function PersonalTab() {
 
             {generoFilter !== 'all' && (
               <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold ${
-                generoFilter === 'hombres' ? 'bg-indigo-100 text-indigo-800 border border-indigo-300' : 'bg-rose-100 text-rose-800 border border-rose-300'
+                generoFilter === 'hombres' ? 'bg-[#E3E5F6] text-[#221F5A] border border-[#A5B4FC]' : 'bg-[#EEF0FB] text-[#5B63B7] border border-[#C9CDEB]'
               }`}>
                 <span>{generoFilter === 'hombres' ? '👤 Solo Hombres' : '👩 Solo Mujeres'}</span>
                 <button
@@ -1776,7 +1776,7 @@ export function PersonalTab() {
 
             {turnoFilter !== 'all' && (
               <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold ${
-                turnoFilter === 'diurno' ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-indigo-100 text-indigo-800 border border-indigo-300'
+                turnoFilter === 'diurno' ? 'bg-slate-100 text-[#272466] border border-[#A5B4FC]' : 'bg-[#E3E5F6] text-[#221F5A] border border-[#A5B4FC]'
               }`}>
                 <span>{turnoFilter === 'diurno' ? '☀️ Turno Diurno' : '🌙 Turno Noche'}</span>
                 <button
@@ -1790,7 +1790,7 @@ export function PersonalTab() {
             )}
 
             {empresaFilter !== 'all' && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-indigo-100 text-indigo-900 border border-indigo-300">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-[#E3E5F6] text-[#312E81] border border-[#A5B4FC]">
                 <Building2 className="w-3 h-3" />
                 <span>Empresa: {empresaFilter}</span>
                 <button
@@ -1819,7 +1819,7 @@ export function PersonalTab() {
 
           <button
             onClick={handleResetFilters}
-            className="text-indigo-700 hover:text-indigo-950 font-bold underline cursor-pointer text-xs shrink-0"
+            className="text-[#272466] hover:text-[#1E1B4B] font-bold underline cursor-pointer text-xs shrink-0"
           >
             Quitar todos los filtros
           </button>
@@ -1855,29 +1855,29 @@ export function PersonalTab() {
           }}
           className={`bg-white border rounded-xl p-4 shadow-xs hover:shadow-sm transition-all select-none cursor-pointer relative overflow-hidden group ${
             tipoFilter === 'all' && turnoFilter === 'all' && generoFilter === 'all' && empresaFilter === 'all' && frenteFilter === 'all'
-              ? 'border-[#D5DEE2] hover:border-[#CD0000]'
-              : 'border-[#CD0000] bg-[#FBE9E9]/20 ring-2 ring-[#CD0000]/30'
+              ? 'border-[#D5DEE2] hover:border-[#312E81]'
+              : 'border-[#312E81] bg-[#EEF0FB]/20 ring-2 ring-[#312E81]/30'
           }`}
           title="Haz clic para ver el total general y limpiar filtros de tarjetas"
         >
           <div className="flex items-center justify-between text-[#5A6A74] mb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6A74]">Total Prom. / Día</span>
-            <Users className="w-4 h-4 text-[#CD0000] group-hover:scale-110 transition-transform" />
+            <Users className="w-4 h-4 text-[#312E81] group-hover:scale-110 transition-transform" />
           </div>
           <div className="text-2xl sm:text-3xl font-['Barlow_Condensed'] font-semibold text-[#14212A] tracking-tight">
             {stats.promDiario.toFixed(1)}
           </div>
           <div className="text-[11px] text-[#5A6A74] mt-1 flex items-center justify-between font-medium">
-            <span className="truncate font-semibold text-[#CD0000]">{stats.mesCorrienteLabel}</span>
+            <span className="truncate font-semibold text-[#312E81]">{stats.mesCorrienteLabel}</span>
             <span className="text-[#5A6A74] font-mono text-[10px]">{stats.numDiasMes}d</span>
           </div>
           {tipoFilter !== 'all' || turnoFilter !== 'all' || generoFilter !== 'all' || empresaFilter !== 'all' ? (
-            <div className="mt-1.5 pt-1 border-t border-[#D5DEE2] flex items-center justify-between text-[11px] font-bold text-[#CD0000]">
+            <div className="mt-1.5 pt-1 border-t border-[#D5DEE2] flex items-center justify-between text-[11px] font-bold text-[#312E81]">
               <span>Filtros activos</span>
               <span className="underline">Limpiar ✕</span>
             </div>
           ) : (
-            <div className="mt-1.5 pt-1 border-t border-[#D5DEE2] text-[10px] font-medium text-[#5A6A74] group-hover:text-[#CD0000] flex items-center justify-between">
+            <div className="mt-1.5 pt-1 border-t border-[#D5DEE2] text-[10px] font-medium text-[#5A6A74] group-hover:text-[#312E81] flex items-center justify-between">
               <span>Acum: {stats.totalPersonal.toLocaleString('en-US')}</span>
               <span>•</span>
             </div>
@@ -1901,30 +1901,30 @@ export function PersonalTab() {
           }}
           className={`rounded-xl p-4 shadow-xs hover:shadow-sm transition-all select-none cursor-pointer relative overflow-hidden group ${
             tipoFilter === 'Directo'
-              ? 'bg-emerald-50 border-2 border-[#2B7F52] ring-2 ring-emerald-300 shadow-xs scale-[1.01]'
-              : 'bg-white border border-[#D5DEE2] hover:border-[#2B7F52] hover:bg-emerald-50/30'
+              ? 'bg-[#EEF0FB] border-2 border-[#312E81] ring-2 ring-[#A5B4FC] shadow-xs scale-[1.01]'
+              : 'bg-white border border-[#D5DEE2] hover:border-[#312E81] hover:bg-[#EEF0FB]/30'
           }`}
           title={tipoFilter === 'Directo' ? 'Filtro ACTIVO. Haz clic para quitar filtro y ver todo' : 'Haz clic para filtrar gráficos y tablas solo por Personal Directo'}
         >
-          <div className="flex items-center justify-between text-[#2B7F52] mb-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#2B7F52]">Directo (Prom.)</span>
-            <HardHat className="w-4 h-4 text-[#2B7F52] group-hover:scale-110 transition-transform" />
+          <div className="flex items-center justify-between text-[#312E81] mb-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#312E81]">Directo (Prom.)</span>
+            <HardHat className="w-4 h-4 text-[#312E81] group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl sm:text-3xl font-['Barlow_Condensed'] font-semibold text-[#2B7F52] tracking-tight">
+          <div className="text-2xl sm:text-3xl font-['Barlow_Condensed'] font-semibold text-[#312E81] tracking-tight">
             {stats.promDirecto.toFixed(1)}
           </div>
-          <div className="text-[11px] text-[#2B7F52] mt-1 flex items-center justify-between font-semibold">
+          <div className="text-[11px] text-[#312E81] mt-1 flex items-center justify-between font-semibold">
             <span>Participación:</span>
-            <span className="bg-emerald-100 text-[#2B7F52] px-1.5 py-0.2 rounded font-bold">{stats.pctDirecto.toFixed(1)}%</span>
+            <span className="bg-[#E3E5F6] text-[#312E81] px-1.5 py-0.2 rounded font-bold">{stats.pctDirecto.toFixed(1)}%</span>
           </div>
-          <div className="mt-1.5 pt-1 border-t border-emerald-200/60 text-[10px] font-bold flex items-center justify-between">
+          <div className="mt-1.5 pt-1 border-t border-[#C9CDEB]/60 text-[10px] font-bold flex items-center justify-between">
             {tipoFilter === 'Directo' ? (
-              <span className="text-[#2B7F52] flex items-center gap-1 font-bold">
+              <span className="text-[#312E81] flex items-center gap-1 font-bold">
                 <span>✓ Filtrando Directo</span>
                 <span className="font-normal underline">(✕)</span>
               </span>
             ) : (
-              <span className="text-[#2B7F52] group-hover:underline text-[9px]">
+              <span className="text-[#312E81] group-hover:underline text-[9px]">
                 Acum: {stats.directoTotal.toLocaleString('en-US')} ➔
               </span>
             )}
@@ -1948,30 +1948,30 @@ export function PersonalTab() {
           }}
           className={`rounded-xl p-4 shadow-xs hover:shadow-sm transition-all select-none cursor-pointer relative overflow-hidden group ${
             tipoFilter === 'Indirecto'
-              ? 'bg-amber-50 border-2 border-[#A86B12] ring-2 ring-amber-300 shadow-xs scale-[1.01]'
-              : 'bg-white border border-[#D5DEE2] hover:border-[#A86B12] hover:bg-amber-50/30'
+              ? 'bg-slate-50 border-2 border-[#5B63B7] ring-2 ring-[#C9CDEB] shadow-xs scale-[1.01]'
+              : 'bg-white border border-[#D5DEE2] hover:border-[#5B63B7] hover:bg-slate-50/30'
           }`}
           title={tipoFilter === 'Indirecto' ? 'Filtro ACTIVO. Haz clic para quitar filtro y ver todo' : 'Haz clic para filtrar gráficos y tablas solo por Personal Indirecto (Empresas Acciona o Frentes: Campamento, Bodega, Puertas)'}
         >
-          <div className="flex items-center justify-between text-[#A86B12] mb-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#A86B12]">Indirecto (Prom.)</span>
-            <ShieldAlert className="w-4 h-4 text-[#A86B12] group-hover:scale-110 transition-transform" />
+          <div className="flex items-center justify-between text-[#5B63B7] mb-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#5B63B7]">Indirecto (Prom.)</span>
+            <ShieldAlert className="w-4 h-4 text-[#5B63B7] group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-2xl sm:text-3xl font-['Barlow_Condensed'] font-semibold text-[#A86B12] tracking-tight">
+          <div className="text-2xl sm:text-3xl font-['Barlow_Condensed'] font-semibold text-[#5B63B7] tracking-tight">
             {stats.promIndirecto.toFixed(1)}
           </div>
-          <div className="text-[11px] text-[#A86B12] mt-1 flex items-center justify-between font-semibold">
+          <div className="text-[11px] text-[#5B63B7] mt-1 flex items-center justify-between font-semibold">
             <span className="truncate" title="Camp., Bodega, Pts">Participación:</span>
-            <span className="bg-amber-100 text-[#A86B12] px-1.5 py-0.2 rounded font-bold shrink-0">{stats.pctIndirecto.toFixed(1)}%</span>
+            <span className="bg-slate-100 text-[#5B63B7] px-1.5 py-0.2 rounded font-bold shrink-0">{stats.pctIndirecto.toFixed(1)}%</span>
           </div>
-          <div className="mt-1.5 pt-1 border-t border-amber-200/60 text-[10px] font-bold flex items-center justify-between">
+          <div className="mt-1.5 pt-1 border-t border-[#C9CDEB]/60 text-[10px] font-bold flex items-center justify-between">
             {tipoFilter === 'Indirecto' ? (
-              <span className="text-[#A86B12] flex items-center gap-1 font-bold">
+              <span className="text-[#5B63B7] flex items-center gap-1 font-bold">
                 <span>✓ Filtrando Indirecto</span>
                 <span className="font-normal underline">(✕)</span>
               </span>
             ) : (
-              <span className="text-[#A86B12] group-hover:underline text-[9px]">
+              <span className="text-[#5B63B7] group-hover:underline text-[9px]">
                 Acum: {stats.indirectoTotal.toLocaleString('en-US')} ➔
               </span>
             )}
@@ -1983,14 +1983,14 @@ export function PersonalTab() {
           id="kpi-card-genero"
           className={`border rounded-xl p-4 shadow-xs hover:shadow-sm transition-all select-none relative overflow-hidden group ${
             generoFilter !== 'all'
-              ? 'bg-[#F5F8F9] border-[#CD0000] ring-2 ring-[#CD0000]/30 shadow-xs'
+              ? 'bg-[#F5F8F9] border-[#312E81] ring-2 ring-[#312E81]/30 shadow-xs'
               : 'bg-white border-[#D5DEE2] hover:border-slate-300'
           }`}
           title="Haz clic en Hombres o Mujeres para filtrar gráficos y tablas por género"
         >
           <div className="flex items-center justify-between text-[#5A6A74] mb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6A74]">Género (Prom. Día)</span>
-            <UserCheck className="w-4 h-4 text-[#CD0000] group-hover:scale-110 transition-transform" />
+            <UserCheck className="w-4 h-4 text-[#312E81] group-hover:scale-110 transition-transform" />
           </div>
           
           <div className="flex items-center gap-1.5 font-mono my-0.5">
@@ -2003,13 +2003,13 @@ export function PersonalTab() {
               }}
               className={`flex-1 py-1 px-1.5 rounded-lg text-center transition-all cursor-pointer border ${
                 generoFilter === 'hombres'
-                  ? 'bg-[#CD0000] text-white font-black border-[#CD0000] shadow-xs'
-                  : 'bg-white hover:bg-[#F5F8F9] text-[#14212A] border-[#D5DEE2] hover:border-[#CD0000]'
+                  ? 'bg-[#312E81] text-white font-black border-[#312E81] shadow-xs'
+                  : 'bg-white hover:bg-[#F5F8F9] text-[#14212A] border-[#D5DEE2] hover:border-[#312E81]'
               }`}
               title="Filtrar solo registros de Hombres"
             >
               <div className="text-xl font-['Barlow_Condensed'] font-semibold leading-tight">{stats.promHombres.toFixed(1)}</div>
-              <div className={`text-[9px] font-bold uppercase ${generoFilter === 'hombres' ? 'text-white' : 'text-[#CD0000]'}`}>
+              <div className={`text-[9px] font-bold uppercase ${generoFilter === 'hombres' ? 'text-white' : 'text-[#312E81]'}`}>
                 Hombres
               </div>
             </button>
@@ -2023,24 +2023,24 @@ export function PersonalTab() {
               }}
               className={`flex-1 py-1 px-1.5 rounded-lg text-center transition-all cursor-pointer border ${
                 generoFilter === 'mujeres'
-                  ? 'bg-[#B83227] text-white font-black border-[#B83227] shadow-xs'
-                  : 'bg-white hover:bg-rose-50 text-[#14212A] border-[#D5DEE2] hover:border-[#B83227]'
+                  ? 'bg-[#5B63B7] text-white font-black border-[#5B63B7] shadow-xs'
+                  : 'bg-white hover:bg-rose-50 text-[#14212A] border-[#D5DEE2] hover:border-[#5B63B7]'
               }`}
               title="Filtrar solo registros de Mujeres"
             >
-              <div className="text-xl font-['Barlow_Condensed'] font-semibold leading-tight text-[#B83227]">{stats.promMujeres.toFixed(1)}</div>
-              <div className={`text-[9px] font-bold uppercase ${generoFilter === 'mujeres' ? 'text-white' : 'text-[#B83227]'}`}>
+              <div className="text-xl font-['Barlow_Condensed'] font-semibold leading-tight text-[#5B63B7]">{stats.promMujeres.toFixed(1)}</div>
+              <div className={`text-[9px] font-bold uppercase ${generoFilter === 'mujeres' ? 'text-white' : 'text-[#5B63B7]'}`}>
                 Mujeres
               </div>
             </button>
           </div>
 
           <div className="text-[10px] text-[#5A6A74] mt-1 flex items-center justify-between font-semibold">
-            <span className="text-[#CD0000]">{stats.pctHombres.toFixed(0)}% H</span>
-            <span className="text-[#B83227]">{stats.pctMujeres.toFixed(0)}% M</span>
+            <span className="text-[#312E81]">{stats.pctHombres.toFixed(0)}% H</span>
+            <span className="text-[#5B63B7]">{stats.pctMujeres.toFixed(0)}% M</span>
           </div>
           {generoFilter !== 'all' && (
-            <div className="mt-1 pt-1 border-t border-[#D5DEE2] flex items-center justify-between text-[10px] font-bold text-[#CD0000]">
+            <div className="mt-1 pt-1 border-t border-[#D5DEE2] flex items-center justify-between text-[10px] font-bold text-[#312E81]">
               <span>✓ Solo {generoFilter === 'hombres' ? 'Hombres' : 'Mujeres'}</span>
               <button
                 onClick={(e) => {
@@ -2061,7 +2061,7 @@ export function PersonalTab() {
           id="kpi-card-turnos"
           className={`border rounded-xl p-4 shadow-xs hover:shadow-sm transition-all select-none relative overflow-hidden group ${
             turnoFilter !== 'all'
-              ? 'bg-[#F5F8F9] border-[#CD0000] ring-2 ring-[#CD0000]/30 shadow-xs'
+              ? 'bg-[#F5F8F9] border-[#312E81] ring-2 ring-[#312E81]/30 shadow-xs'
               : 'bg-white border-[#D5DEE2] hover:border-slate-300'
           }`}
           title="Haz clic en Diurno o Noche para filtrar gráficos y tablas por turno"
@@ -2069,8 +2069,8 @@ export function PersonalTab() {
           <div className="flex items-center justify-between text-[#5A6A74] mb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6A74]">Turnos (Prom. Día)</span>
             <div className="flex items-center gap-1">
-              <Sun className="w-3.5 h-3.5 text-[#A86B12]" />
-              <Moon className="w-3.5 h-3.5 text-[#CD0000]" />
+              <Sun className="w-3.5 h-3.5 text-[#5B63B7]" />
+              <Moon className="w-3.5 h-3.5 text-[#312E81]" />
             </div>
           </div>
           
@@ -2084,13 +2084,13 @@ export function PersonalTab() {
               }}
               className={`flex-1 py-1 px-1.5 rounded-lg text-center transition-all cursor-pointer border ${
                 turnoFilter === 'diurno'
-                  ? 'bg-[#A86B12] text-white font-black border-[#A86B12] shadow-xs'
-                  : 'bg-white hover:bg-amber-50 text-[#14212A] border-[#D5DEE2] hover:border-[#A86B12]'
+                  ? 'bg-[#5B63B7] text-white font-black border-[#5B63B7] shadow-xs'
+                  : 'bg-white hover:bg-slate-50 text-[#14212A] border-[#D5DEE2] hover:border-[#5B63B7]'
               }`}
               title="Filtrar solo registros de Turno Diurno"
             >
               <div className="text-xl font-['Barlow_Condensed'] font-semibold leading-tight text-[#14212A]">{stats.promDiurno.toFixed(1)}</div>
-              <div className={`text-[9px] font-bold uppercase ${turnoFilter === 'diurno' ? 'text-white' : 'text-[#A86B12]'}`}>
+              <div className={`text-[9px] font-bold uppercase ${turnoFilter === 'diurno' ? 'text-white' : 'text-[#5B63B7]'}`}>
                 Día
               </div>
             </button>
@@ -2104,24 +2104,24 @@ export function PersonalTab() {
               }}
               className={`flex-1 py-1 px-1.5 rounded-lg text-center transition-all cursor-pointer border ${
                 turnoFilter === 'noche'
-                  ? 'bg-[#CD0000] text-white font-black border-[#CD0000] shadow-xs'
-                  : 'bg-white hover:bg-[#F5F8F9] text-[#14212A] border-[#D5DEE2] hover:border-[#CD0000]'
+                  ? 'bg-[#312E81] text-white font-black border-[#312E81] shadow-xs'
+                  : 'bg-white hover:bg-[#F5F8F9] text-[#14212A] border-[#D5DEE2] hover:border-[#312E81]'
               }`}
               title="Filtrar solo registros de Turno Noche"
             >
-              <div className="text-xl font-['Barlow_Condensed'] font-semibold leading-tight text-[#CD0000]">{stats.promNoche.toFixed(1)}</div>
-              <div className={`text-[9px] font-bold uppercase ${turnoFilter === 'noche' ? 'text-white' : 'text-[#CD0000]'}`}>
+              <div className="text-xl font-['Barlow_Condensed'] font-semibold leading-tight text-[#312E81]">{stats.promNoche.toFixed(1)}</div>
+              <div className={`text-[9px] font-bold uppercase ${turnoFilter === 'noche' ? 'text-white' : 'text-[#312E81]'}`}>
                 Noche
               </div>
             </button>
           </div>
 
           <div className="text-[10px] text-[#5A6A74] mt-1 flex items-center justify-between font-semibold">
-            <span className="text-[#A86B12]">{stats.pctDiurno.toFixed(0)}% Día</span>
-            <span className="text-[#CD0000]">{stats.pctNoche.toFixed(0)}% Noche</span>
+            <span className="text-[#5B63B7]">{stats.pctDiurno.toFixed(0)}% Día</span>
+            <span className="text-[#312E81]">{stats.pctNoche.toFixed(0)}% Noche</span>
           </div>
           {turnoFilter !== 'all' && (
-            <div className="mt-1 pt-1 border-t border-[#D5DEE2] flex items-center justify-between text-[10px] font-bold text-[#CD0000]">
+            <div className="mt-1 pt-1 border-t border-[#D5DEE2] flex items-center justify-between text-[10px] font-bold text-[#312E81]">
               <span>✓ Solo {turnoFilter === 'diurno' ? 'Diurno' : 'Noche'}</span>
               <button
                 onClick={(e) => {
@@ -2162,8 +2162,8 @@ export function PersonalTab() {
           }}
           className={`rounded-xl p-4 shadow-xs hover:shadow-sm transition-all select-none cursor-pointer relative overflow-hidden group ${
             empresaFilter !== 'all'
-              ? 'bg-[#FBE9E9]/40 border-2 border-[#CD0000] ring-2 ring-[#CD0000]/30 shadow-xs scale-[1.01]'
-              : 'bg-white border border-[#D5DEE2] hover:border-[#CD0000] hover:bg-[#F5F8F9]'
+              ? 'bg-[#EEF0FB]/40 border-2 border-[#312E81] ring-2 ring-[#312E81]/30 shadow-xs scale-[1.01]'
+              : 'bg-white border border-[#D5DEE2] hover:border-[#312E81] hover:bg-[#F5F8F9]'
           }`}
           title={
             empresaFilter !== 'all'
@@ -2173,9 +2173,9 @@ export function PersonalTab() {
               : 'Empresas contratistas activas'
           }
         >
-          <div className="flex items-center justify-between text-[#CD0000] mb-1">
+          <div className="flex items-center justify-between text-[#312E81] mb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6A74]">Contratistas</span>
-            <Building2 className="w-4 h-4 text-[#CD0000] group-hover:scale-110 transition-transform" />
+            <Building2 className="w-4 h-4 text-[#312E81] group-hover:scale-110 transition-transform" />
           </div>
           <div className="text-2xl sm:text-3xl font-['Barlow_Condensed'] font-semibold text-[#14212A] tracking-tight">
             {stats.totalEmpresas}
@@ -2185,12 +2185,12 @@ export function PersonalTab() {
           </div>
           <div className="mt-1.5 pt-1 border-t border-[#D5DEE2] text-[10px] font-bold flex items-center justify-between">
             {empresaFilter !== 'all' ? (
-              <span className="text-[#CD0000] flex items-center gap-1 font-bold truncate">
+              <span className="text-[#312E81] flex items-center gap-1 font-bold truncate">
                 <span>✓ {empresaFilter.substring(0, 10)}</span>
-                <span className="text-[#CD0000] font-normal underline shrink-0">(✕)</span>
+                <span className="text-[#312E81] font-normal underline shrink-0">(✕)</span>
               </span>
             ) : stats.topEmpresa ? (
-              <span className="text-[#CD0000] group-hover:underline truncate text-[9px]">
+              <span className="text-[#312E81] group-hover:underline truncate text-[9px]">
                 Prom: {stats.topEmpresa.promedioDiarioMesCorriente.toFixed(1)}/día ➔
               </span>
             ) : (
@@ -2203,7 +2203,7 @@ export function PersonalTab() {
       {/* Sub-view Navigation Bar / Selector */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-[#F5F8F9] px-4 py-1.5 rounded-xl border border-[#D5DEE2] shadow-xs" id="personal-subview-bar">
         <div className="flex items-center gap-2.5">
-          <div className="hidden p-2 rounded-lg bg-[#FBE9E9] text-[#CD0000] shrink-0">
+          <div className="hidden p-2 rounded-lg bg-[#EEF0FB] text-[#312E81] shrink-0">
             <Layers className="w-4 h-4" />
           </div>
           <div>
@@ -2219,7 +2219,7 @@ export function PersonalTab() {
             onClick={() => setActiveSubView('graficos')}
             className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
               activeSubView === 'graficos'
-                ? 'bg-[#CD0000] text-white shadow-xs'
+                ? 'bg-[#312E81] text-white shadow-xs'
                 : 'text-[#5A6A74] hover:text-[#14212A]'
             }`}
           >
@@ -2231,7 +2231,7 @@ export function PersonalTab() {
             onClick={() => setActiveSubView('resumen')}
             className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
               activeSubView === 'resumen'
-                ? 'bg-[#CD0000] text-white shadow-xs'
+                ? 'bg-[#312E81] text-white shadow-xs'
                 : 'text-[#5A6A74] hover:text-[#14212A]'
             }`}
           >
@@ -2243,7 +2243,7 @@ export function PersonalTab() {
             onClick={() => setActiveSubView('detalle')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
               activeSubView === 'detalle'
-                ? 'bg-indigo-600 text-white shadow-sm'
+                ? 'bg-[#312E81] text-white shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -2261,17 +2261,17 @@ export function PersonalTab() {
           <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-indigo-600" />
+                <Building2 className="w-4 h-4 text-[#312E81]" />
                 <span>Dotación Agrupada por Empresa Contratista</span>
               </h2>
               <p className="text-xs text-slate-500">
-                Mostrando {resumenPorEmpresa.length} empresas contratistas. Los promedios corresponden a <strong className="text-indigo-900">{stats.mesCorrienteLabel}</strong> ({stats.numDiasMes} días activos).
+                Mostrando {resumenPorEmpresa.length} empresas contratistas. Los promedios corresponden a <strong className="text-[#312E81]">{stats.mesCorrienteLabel}</strong> ({stats.numDiasMes} días activos).
               </p>
             </div>
 
             <div className="flex items-center gap-3">
-              <span className="text-xs bg-indigo-50 border border-indigo-200 text-indigo-900 font-bold px-3 py-1 rounded-xl">
-                Prom. Diario Mes: <strong className="text-indigo-950 font-mono text-sm">{stats.promDiario.toFixed(1)}</strong>/día
+              <span className="text-xs bg-[#EEF0FB] border border-[#C9CDEB] text-[#312E81] font-bold px-3 py-1 rounded-xl">
+                Prom. Diario Mes: <strong className="text-[#1E1B4B] font-mono text-sm">{stats.promDiario.toFixed(1)}</strong>/día
               </span>
               <span className="text-xs text-slate-500 font-medium">
                 Total Acumulado: <strong className="text-slate-900 font-mono">{stats.totalPersonal.toLocaleString('en-US')}</strong>
@@ -2285,13 +2285,13 @@ export function PersonalTab() {
                 <tr className="bg-slate-900 text-white font-extrabold text-[11px] uppercase tracking-wider">
                   <th className="py-3 px-4">#</th>
                   <th className="py-3 px-4">Empresa</th>
-                  <th className="py-3 px-3 text-right bg-emerald-950 text-emerald-200" title="Promedio diario directo en el mes corriente">Prom. Directo</th>
-                  <th className="py-3 px-3 text-right bg-amber-950 text-amber-200" title="Promedio diario indirecto en el mes corriente">Prom. Indirecto</th>
+                  <th className="py-3 px-3 text-right bg-[#1E1B4B] text-[#C9CDEB]" title="Promedio diario directo en el mes corriente">Prom. Directo</th>
+                  <th className="py-3 px-3 text-right bg-slate-800 text-[#A5B4FC]" title="Promedio diario indirecto en el mes corriente">Prom. Indirecto</th>
                   <th className="py-3 px-3 text-right" title="Promedio diario de hombres en el mes corriente">Prom. H</th>
                   <th className="py-3 px-3 text-right" title="Promedio diario de mujeres en el mes corriente">Prom. M</th>
                   <th className="py-3 px-3 text-right" title="Promedio diario turno diurno en el mes corriente">Prom. Día</th>
                   <th className="py-3 px-3 text-right" title="Promedio diario turno nocturno en el mes corriente">Prom. Noche</th>
-                  <th className="py-3 px-4 text-right bg-indigo-950 text-indigo-100 font-black" title="Promedio Diario del Mes Corriente">Prom. Diario Mes</th>
+                  <th className="py-3 px-4 text-right bg-[#1E1B4B] text-[#E3E5F6] font-black" title="Promedio Diario del Mes Corriente">Prom. Diario Mes</th>
                   <th className="py-3 px-3 text-right text-slate-300" title="Total Acumulado de todos los meses">Total Acum.</th>
                   <th className="py-3 px-4 text-right">% Dotación</th>
                   <th className="py-3 px-4">Frentes Principales</th>
@@ -2308,7 +2308,7 @@ export function PersonalTab() {
                   resumenPorEmpresa.map((r, idx) => (
                     <tr
                       key={r.empresa}
-                      className="hover:bg-indigo-50/40 transition-colors group cursor-default"
+                      className="hover:bg-[#EEF0FB]/40 transition-colors group cursor-default"
                     >
                       <td className="py-3 px-4 text-slate-400 font-mono text-[10px]">{idx + 1}</td>
                       <td className="py-3 px-4 font-bold text-slate-900">
@@ -2321,25 +2321,25 @@ export function PersonalTab() {
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-3 text-right font-extrabold text-emerald-700 font-mono bg-emerald-50/30">
+                      <td className="py-3 px-3 text-right font-extrabold text-[#312E81] font-mono bg-[#EEF0FB]/30">
                         {r.directoPromedioMesCorriente > 0 ? r.directoPromedioMesCorriente.toFixed(1) : '-'}
                       </td>
-                      <td className="py-3 px-3 text-right font-extrabold text-amber-700 font-mono bg-amber-50/30">
+                      <td className="py-3 px-3 text-right font-extrabold text-[#5B63B7] font-mono bg-slate-50/30">
                         {r.indirectoPromedioMesCorriente > 0 ? r.indirectoPromedioMesCorriente.toFixed(1) : '-'}
                       </td>
                       <td className="py-3 px-3 text-right font-medium text-slate-700 font-mono">
                         {r.hombresPromedioMesCorriente > 0 ? r.hombresPromedioMesCorriente.toFixed(1) : '-'}
                       </td>
-                      <td className="py-3 px-3 text-right font-medium text-rose-700 font-mono">
+                      <td className="py-3 px-3 text-right font-medium text-[#5B63B7] font-mono">
                         {r.mujeresPromedioMesCorriente > 0 ? r.mujeresPromedioMesCorriente.toFixed(1) : '-'}
                       </td>
                       <td className="py-3 px-3 text-right text-slate-600 font-mono">
                         {r.diurnoPromedioMesCorriente > 0 ? r.diurnoPromedioMesCorriente.toFixed(1) : '-'}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono text-indigo-700 font-semibold">
+                      <td className="py-3 px-3 text-right font-mono text-[#272466] font-semibold">
                         {r.nochePromedioMesCorriente > 0 ? r.nochePromedioMesCorriente.toFixed(1) : '-'}
                       </td>
-                      <td className="py-3 px-4 text-right font-black text-indigo-950 font-mono bg-indigo-50/60 text-sm">
+                      <td className="py-3 px-4 text-right font-black text-[#1E1B4B] font-mono bg-[#EEF0FB]/60 text-sm">
                         {r.promedioDiarioMesCorriente.toFixed(1)}
                       </td>
                       <td className="py-3 px-3 text-right font-semibold text-slate-600 font-mono text-xs">
@@ -2349,7 +2349,7 @@ export function PersonalTab() {
                         <div className="flex items-center justify-end gap-2">
                           <div className="w-16 bg-slate-100 h-2 rounded-full overflow-hidden shrink-0">
                             <div
-                              className="bg-indigo-600 h-full rounded-full"
+                              className="bg-[#312E81] h-full rounded-full"
                               style={{ width: `${Math.min(100, r.porcentaje * 2.5)}%` }}
                             />
                           </div>
@@ -2370,13 +2370,13 @@ export function PersonalTab() {
                 <tfoot>
                   <tr className="bg-slate-900 text-white font-extrabold text-xs">
                     <td colSpan={2} className="py-3 px-4">TOTAL GENERAL ({stats.mesCorrienteLabel})</td>
-                    <td className="py-3 px-3 text-right text-emerald-300 font-mono font-black">{stats.promDirecto.toFixed(1)}</td>
-                    <td className="py-3 px-3 text-right text-amber-300 font-mono font-black">{stats.promIndirecto.toFixed(1)}</td>
+                    <td className="py-3 px-3 text-right text-[#A5B4FC] font-mono font-black">{stats.promDirecto.toFixed(1)}</td>
+                    <td className="py-3 px-3 text-right text-[#8A8FC9] font-mono font-black">{stats.promIndirecto.toFixed(1)}</td>
                     <td className="py-3 px-3 text-right font-mono">{stats.promHombres.toFixed(1)}</td>
                     <td className="py-3 px-3 text-right font-mono">{stats.promMujeres.toFixed(1)}</td>
                     <td className="py-3 px-3 text-right font-mono">{stats.promDiurno.toFixed(1)}</td>
                     <td className="py-3 px-3 text-right font-mono">{stats.promNoche.toFixed(1)}</td>
-                    <td className="py-3 px-4 text-right font-black font-mono text-base text-white bg-indigo-900">{stats.promDiario.toFixed(1)}</td>
+                    <td className="py-3 px-4 text-right font-black font-mono text-base text-white bg-[#312E81]">{stats.promDiario.toFixed(1)}</td>
                     <td className="py-3 px-3 text-right font-mono text-slate-300">{stats.totalPersonal.toLocaleString('en-US')}</td>
                     <td className="py-3 px-4 text-right font-mono">100.0%</td>
                     <td className="py-3 px-4 text-[11px] text-slate-300">{filteredRegistros.length} registros</td>
@@ -2395,7 +2395,7 @@ export function PersonalTab() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4" id="donut-cards-summary-grid">
             {/* Donut 1: Directo vs Indirecto */}
             <div
-              className="ht-card bg-white border border-slate-200 rounded-2xl p-5 shadow-sm text-center hover:border-emerald-300 transition-all cursor-pointer group"
+              className="ht-card bg-white border border-slate-200 rounded-2xl p-5 shadow-sm text-center hover:border-[#A5B4FC] transition-all cursor-pointer group"
               onClick={() => {
                 setTipoFilter(prev => prev === 'all' ? 'Directo' : prev === 'Directo' ? 'Indirecto' : 'all');
                 setPage(1);
@@ -2403,7 +2403,7 @@ export function PersonalTab() {
               title="Haz clic para alternar filtro entre Directo, Indirecto o Todos"
             >
               <div className="ht-card-title flex items-center justify-between mb-2">
-                <h4 className="ht-title text-xs font-black text-slate-900 uppercase tracking-wider group-hover:text-emerald-700 transition-colors">
+                <h4 className="ht-title text-xs font-black text-slate-900 uppercase tracking-wider group-hover:text-[#312E81] transition-colors">
                   Clasificación Operativa
                 </h4>
                 <span className="ht-sub">
@@ -2422,7 +2422,7 @@ export function PersonalTab() {
                         cy="50"
                         r="38"
                         fill="none"
-                        stroke="#10b981"
+                        stroke="#312E81"
                         strokeWidth="18"
                         strokeDasharray={`${stats.pctDirecto * 2.387} 238.7`}
                       />
@@ -2432,7 +2432,7 @@ export function PersonalTab() {
                         cy="50"
                         r="38"
                         fill="none"
-                        stroke="#f59e0b"
+                        stroke="#A5B4FC"
                         strokeWidth="18"
                         strokeDasharray={`${stats.pctIndirecto * 2.387} 238.7`}
                         strokeDashoffset={`-${stats.pctDirecto * 2.387}`}
@@ -2449,21 +2449,21 @@ export function PersonalTab() {
               <div className="flex justify-around text-xs mt-3 pt-3 border-t border-slate-100">
                 <div className="text-left">
                   <span className="flex items-center gap-1.5 text-slate-600 font-semibold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#312E81]" />
                     <span>Directo</span>
                   </span>
-                  <span className="text-sm font-black text-emerald-700 font-mono block pl-4">
-                    {stats.promDirecto.toFixed(1)} <span className="text-xs font-medium text-emerald-600">({stats.pctDirecto.toFixed(1)}%)</span>
+                  <span className="text-sm font-black text-[#312E81] font-mono block pl-4">
+                    {stats.promDirecto.toFixed(1)} <span className="text-xs font-medium text-[#312E81]">({stats.pctDirecto.toFixed(1)}%)</span>
                   </span>
                 </div>
 
                 <div className="text-left">
                   <span className="flex items-center gap-1.5 text-slate-600 font-semibold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#A5B4FC]" />
                     <span>Indirecto</span>
                   </span>
-                  <span className="text-sm font-black text-amber-700 font-mono block pl-4">
-                    {stats.promIndirecto.toFixed(1)} <span className="text-xs font-medium text-amber-600">({stats.pctIndirecto.toFixed(1)}%)</span>
+                  <span className="text-sm font-black text-[#5B63B7] font-mono block pl-4">
+                    {stats.promIndirecto.toFixed(1)} <span className="text-xs font-medium text-[#5B63B7]">({stats.pctIndirecto.toFixed(1)}%)</span>
                   </span>
                 </div>
               </div>
@@ -2471,7 +2471,7 @@ export function PersonalTab() {
 
             {/* Donut 2: Género Hombres vs Mujeres */}
             <div
-              className="ht-card bg-white border border-slate-200 rounded-2xl p-5 shadow-sm text-center hover:border-indigo-300 transition-all cursor-pointer group"
+              className="ht-card bg-white border border-slate-200 rounded-2xl p-5 shadow-sm text-center hover:border-[#A5B4FC] transition-all cursor-pointer group"
               onClick={() => {
                 setGeneroFilter(prev => prev === 'all' ? 'hombres' : prev === 'hombres' ? 'mujeres' : 'all');
                 setPage(1);
@@ -2479,7 +2479,7 @@ export function PersonalTab() {
               title="Haz clic para alternar filtro entre Hombres, Mujeres o Todos"
             >
               <div className="ht-card-title flex items-center justify-between mb-2">
-                <h4 className="ht-title text-xs font-black text-slate-900 uppercase tracking-wider group-hover:text-indigo-700 transition-colors">
+                <h4 className="ht-title text-xs font-black text-slate-900 uppercase tracking-wider group-hover:text-[#272466] transition-colors">
                   Distribución por Género
                 </h4>
                 <span className="ht-sub">
@@ -2498,7 +2498,7 @@ export function PersonalTab() {
                         cy="50"
                         r="38"
                         fill="none"
-                        stroke="#D93030"
+                        stroke="#312E81"
                         strokeWidth="18"
                         strokeDasharray={`${stats.pctHombres * 2.387} 238.7`}
                       />
@@ -2508,7 +2508,7 @@ export function PersonalTab() {
                         cy="50"
                         r="38"
                         fill="none"
-                        stroke="#ec4899"
+                        stroke="#A5B4FC"
                         strokeWidth="18"
                         strokeDasharray={`${stats.pctMujeres * 2.387} 238.7`}
                         strokeDashoffset={`-${stats.pctHombres * 2.387}`}
@@ -2525,21 +2525,21 @@ export function PersonalTab() {
               <div className="flex justify-around text-xs mt-3 pt-3 border-t border-slate-100">
                 <div className="text-left">
                   <span className="flex items-center gap-1.5 text-slate-600 font-semibold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#5B63B7]" />
                     <span>Hombres</span>
                   </span>
-                  <span className="text-sm font-black text-indigo-700 font-mono block pl-4">
-                    {stats.promHombres.toFixed(1)} <span className="text-xs font-medium text-indigo-600">({stats.pctHombres.toFixed(1)}%)</span>
+                  <span className="text-sm font-black text-[#272466] font-mono block pl-4">
+                    {stats.promHombres.toFixed(1)} <span className="text-xs font-medium text-[#312E81]">({stats.pctHombres.toFixed(1)}%)</span>
                   </span>
                 </div>
 
                 <div className="text-left">
                   <span className="flex items-center gap-1.5 text-slate-600 font-semibold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-pink-500" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#A5B4FC]" />
                     <span>Mujeres</span>
                   </span>
-                  <span className="text-sm font-black text-pink-700 font-mono block pl-4">
-                    {stats.promMujeres.toFixed(1)} <span className="text-xs font-medium text-pink-600">({stats.pctMujeres.toFixed(1)}%)</span>
+                  <span className="text-sm font-black text-[#272466] font-mono block pl-4">
+                    {stats.promMujeres.toFixed(1)} <span className="text-xs font-medium text-[#312E81]">({stats.pctMujeres.toFixed(1)}%)</span>
                   </span>
                 </div>
               </div>
@@ -2547,7 +2547,7 @@ export function PersonalTab() {
 
             {/* Donut 3: Turnos Diurno vs Noche */}
             <div
-              className="ht-card bg-white border border-slate-200 rounded-2xl p-5 shadow-sm text-center hover:border-amber-300 transition-all cursor-pointer group"
+              className="ht-card bg-white border border-slate-200 rounded-2xl p-5 shadow-sm text-center hover:border-[#A5B4FC] transition-all cursor-pointer group"
               onClick={() => {
                 setTurnoFilter(prev => prev === 'all' ? 'diurno' : prev === 'diurno' ? 'noche' : 'all');
                 setPage(1);
@@ -2555,7 +2555,7 @@ export function PersonalTab() {
               title="Haz clic para alternar filtro entre Diurno, Noche o Todos"
             >
               <div className="ht-card-title flex items-center justify-between mb-2">
-                <h4 className="ht-title text-xs font-black text-slate-900 uppercase tracking-wider group-hover:text-amber-700 transition-colors">
+                <h4 className="ht-title text-xs font-black text-slate-900 uppercase tracking-wider group-hover:text-[#5B63B7] transition-colors">
                   Turnos Operativos
                 </h4>
                 <span className="ht-sub">
@@ -2574,7 +2574,7 @@ export function PersonalTab() {
                         cy="50"
                         r="38"
                         fill="none"
-                        stroke="#f59e0b"
+                        stroke="#312E81"
                         strokeWidth="18"
                         strokeDasharray={`${stats.pctDiurno * 2.387} 238.7`}
                       />
@@ -2584,7 +2584,7 @@ export function PersonalTab() {
                         cy="50"
                         r="38"
                         fill="none"
-                        stroke="#3b82f6"
+                        stroke="#A5B4FC"
                         strokeWidth="18"
                         strokeDasharray={`${stats.pctNoche * 2.387} 238.7`}
                         strokeDashoffset={`-${stats.pctDiurno * 2.387}`}
@@ -2601,21 +2601,21 @@ export function PersonalTab() {
               <div className="flex justify-around text-xs mt-3 pt-3 border-t border-slate-100">
                 <div className="text-left">
                   <span className="flex items-center gap-1.5 text-slate-600 font-semibold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#312E81]" />
                     <span>Diurno</span>
                   </span>
-                  <span className="text-sm font-black text-amber-700 font-mono block pl-4">
-                    {stats.promDiurno.toFixed(1)} <span className="text-xs font-medium text-amber-600">({stats.pctDiurno.toFixed(1)}%)</span>
+                  <span className="text-sm font-black text-[#312E81] font-mono block pl-4">
+                    {stats.promDiurno.toFixed(1)} <span className="text-xs font-medium text-[#312E81]">({stats.pctDiurno.toFixed(1)}%)</span>
                   </span>
                 </div>
 
                 <div className="text-left">
                   <span className="flex items-center gap-1.5 text-slate-600 font-semibold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#A5B4FC]" />
                     <span>Nocturno</span>
                   </span>
-                  <span className="text-sm font-black text-blue-700 font-mono block pl-4">
-                    {stats.promNoche.toFixed(1)} <span className="text-xs font-medium text-blue-600">({stats.pctNoche.toFixed(1)}%)</span>
+                  <span className="text-sm font-black text-[#5B63B7] font-mono block pl-4">
+                    {stats.promNoche.toFixed(1)} <span className="text-xs font-medium text-[#5B63B7]">({stats.pctNoche.toFixed(1)}%)</span>
                   </span>
                 </div>
               </div>
@@ -2635,17 +2635,17 @@ export function PersonalTab() {
               <div>
                 <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
                   <span className="ht-title">Top 10 Frentes con Mayor Concentración de Personal</span>
-                  <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 rounded-full ml-1 font-mono">
+                  <span className="text-[11px] font-bold text-[#312E81] bg-[#EEF0FB] border border-[#C9CDEB]/80 px-2 py-0.5 rounded-full ml-1 font-mono">
                     {frentesDistribucion.length}
                   </span>
                 </h3>
                 <p className="ht-sub mt-0.5">
-                  Promedio diario por frente de trabajo en <strong className="text-indigo-900">{stats.mesCorrienteLabel}</strong> ({stats.numDiasMes} {stats.numDiasMes === 1 ? 'día activo' : 'días activos'}).
+                  Promedio diario por frente de trabajo en <strong className="text-[#312E81]">{stats.mesCorrienteLabel}</strong> ({stats.numDiasMes} {stats.numDiasMes === 1 ? 'día activo' : 'días activos'}).
                 </p>
               </div>
               <div className="flex items-center gap-2.5">
-                <span className="text-xs bg-indigo-50 border border-indigo-200 text-indigo-900 font-bold px-3 py-1 rounded-xl">
-                  Prom. Obra: <strong className="text-indigo-950 font-mono text-sm">{stats.promDiario.toFixed(1)}</strong>/día
+                <span className="text-xs bg-[#EEF0FB] border border-[#C9CDEB] text-[#312E81] font-bold px-3 py-1 rounded-xl">
+                  Prom. Obra: <strong className="text-[#1E1B4B] font-mono text-sm">{stats.promDiario.toFixed(1)}</strong>/día
                 </span>
                 <button
                   type="button"
@@ -2681,10 +2681,10 @@ export function PersonalTab() {
                         title={`Haz clic para filtrar por el frente: ${f.frente} (Promedio: ${f.promedioDiarioMes.toFixed(1)} personas/día en ${stats.mesCorrienteLabel})`}
                         className={`p-3 rounded-xl border transition-all cursor-pointer select-none hover:shadow-md hover:scale-[1.02] ${
                           isSelected
-                            ? 'bg-indigo-100 border-2 border-indigo-500 ring-2 ring-indigo-300 shadow-md'
+                            ? 'bg-[#E3E5F6] border-2 border-[#5B63B7] ring-2 ring-[#A5B4FC] shadow-md'
                             : isIndirecto
-                            ? 'bg-amber-50/50 border-amber-200 text-amber-950 hover:bg-amber-100/60'
-                            : 'bg-emerald-50/50 border-emerald-200 text-emerald-950 hover:bg-emerald-100/60'
+                            ? 'bg-slate-50/50 border-[#C9CDEB] text-[#272466] hover:bg-slate-100/60'
+                            : 'bg-[#EEF0FB]/50 border-[#C9CDEB] text-[#312E81] hover:bg-[#E3E5F6]/60'
                         }`}
                       >
                         <div className="flex items-center justify-between mb-1">
@@ -2694,10 +2694,10 @@ export function PersonalTab() {
                           <span
                             className={`text-[9px] font-bold px-1.5 py-0.2 rounded font-mono ${
                               isSelected
-                                ? 'bg-indigo-600 text-white'
+                                ? 'bg-[#312E81] text-white'
                                 : isIndirecto
-                                ? 'bg-amber-200 text-amber-900'
-                                : 'bg-emerald-200 text-emerald-900'
+                                ? 'bg-slate-200 text-[#272466]'
+                                : 'bg-[#C9CDEB] text-[#312E81]'
                             }`}
                           >
                             {isIndirecto ? 'Indirecto' : 'Directo'}
@@ -2734,17 +2734,17 @@ export function PersonalTab() {
               <div>
                 <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
                   <span className="ht-title">Top 20 Actividades con Mayor Concentración de Personal</span>
-                  <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 rounded-full ml-1 font-mono">
+                  <span className="text-[11px] font-bold text-[#312E81] bg-[#EEF0FB] border border-[#C9CDEB]/80 px-2 py-0.5 rounded-full ml-1 font-mono">
                     {actividadesDistribucion.length}
                   </span>
                 </h3>
                 <p className="ht-sub mt-0.5">
-                  Promedio diario por actividad en <strong className="text-indigo-900">{stats.mesCorrienteLabel}</strong> ({stats.numDiasMes} {stats.numDiasMes === 1 ? 'día activo' : 'días activos'}).
+                  Promedio diario por actividad en <strong className="text-[#312E81]">{stats.mesCorrienteLabel}</strong> ({stats.numDiasMes} {stats.numDiasMes === 1 ? 'día activo' : 'días activos'}).
                 </p>
               </div>
               <div className="flex items-center gap-2.5">
-                <span className="text-xs bg-indigo-50 border border-indigo-200 text-indigo-900 font-bold px-3 py-1 rounded-xl">
-                  Prom. Obra: <strong className="text-indigo-950 font-mono text-sm">{stats.promDiario.toFixed(1)}</strong>/día
+                <span className="text-xs bg-[#EEF0FB] border border-[#C9CDEB] text-[#312E81] font-bold px-3 py-1 rounded-xl">
+                  Prom. Obra: <strong className="text-[#1E1B4B] font-mono text-sm">{stats.promDiario.toFixed(1)}</strong>/día
                 </span>
                 <button
                   type="button"
@@ -2780,10 +2780,10 @@ export function PersonalTab() {
                         title={`Haz clic para filtrar por la actividad: ${a.actividad} (Promedio: ${a.promedioDiarioMes.toFixed(1)} personas/día en ${stats.mesCorrienteLabel})`}
                         className={`p-2.5 rounded-xl border transition-all cursor-pointer select-none hover:shadow-md hover:scale-[1.01] ${
                           isSelected
-                            ? 'bg-indigo-100 border-2 border-indigo-500 ring-2 ring-indigo-300 shadow-md'
+                            ? 'bg-[#E3E5F6] border-2 border-[#5B63B7] ring-2 ring-[#A5B4FC] shadow-md'
                             : isIndirecto
-                            ? 'bg-amber-50/50 border-amber-200 text-amber-950 hover:bg-amber-100/60'
-                            : 'bg-emerald-50/50 border-emerald-200 text-emerald-950 hover:bg-emerald-100/60'
+                            ? 'bg-slate-50/50 border-[#C9CDEB] text-[#272466] hover:bg-slate-100/60'
+                            : 'bg-[#EEF0FB]/50 border-[#C9CDEB] text-[#312E81] hover:bg-[#E3E5F6]/60'
                         }`}
                       >
                         <div className="flex items-center justify-between mb-0.5">
@@ -2793,10 +2793,10 @@ export function PersonalTab() {
                           <span
                             className={`text-[8px] font-bold px-1.5 py-0.5 rounded font-mono ${
                               isSelected
-                                ? 'bg-indigo-600 text-white'
+                                ? 'bg-[#312E81] text-white'
                                 : isIndirecto
-                                ? 'bg-amber-200 text-amber-900'
-                                : 'bg-emerald-200 text-emerald-900'
+                                ? 'bg-slate-200 text-[#272466]'
+                                : 'bg-[#C9CDEB] text-[#312E81]'
                             }`}
                           >
                             {isIndirecto ? 'Indirecto' : 'Directo'}
@@ -2874,16 +2874,16 @@ export function PersonalTab() {
                   <span className="ht-title">Top 12 Contratistas por Cantidad de Personal (Directo vs Indirecto)</span>
                 </h3>
                 <p className="ht-sub">
-                  Promedio diario y dotación por empresa en <strong className="text-indigo-900">{stats.mesCorrienteLabel}</strong> clasificada por tipo.
+                  Promedio diario y dotación por empresa en <strong className="text-[#312E81]">{stats.mesCorrienteLabel}</strong> clasificada por tipo.
                 </p>
               </div>
               <div className="flex items-center gap-4 text-xs font-bold">
                 <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded bg-emerald-500" />
+                  <span className="w-3 h-3 rounded bg-[#312E81]" />
                   <span className="text-slate-700">Directo</span>
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded bg-amber-500" />
+                  <span className="w-3 h-3 rounded bg-[#A5B4FC]" />
                   <span className="text-slate-700">Indirecto</span>
                 </span>
               </div>
@@ -2929,13 +2929,13 @@ export function PersonalTab() {
                                 className="flex-1 max-w-[88px] flex flex-col items-center justify-end h-full"
                                 title={`${r.empresa}\nDirecto: ${r.directoPromedioMesCorriente.toFixed(1)}/día\nIndirecto: ${r.indirectoPromedioMesCorriente.toFixed(1)}/día\nPromedio: ${r.promedioDiarioMesCorriente.toFixed(1)}/día (${r.porcentaje.toFixed(1)} %)\nAcumulado: ${r.total}`}
                               >
-                                <span className="text-[11px] font-black text-indigo-950 font-mono leading-none mb-1">
+                                <span className="text-[11px] font-black text-[#1E1B4B] font-mono leading-none mb-1">
                                   {r.promedioDiarioMesCorriente.toFixed(1)}
                                 </span>
                                 <div className="w-full flex flex-col rounded-t-md overflow-hidden shadow-xs">
                                   {hInd > 0 && (
                                     <div
-                                      className="bg-amber-500 hover:bg-amber-600 transition-colors flex items-center justify-center text-[10px] text-white font-black leading-none select-none"
+                                      className="bg-[#A5B4FC] hover:bg-[#A5B4FC] transition-colors flex items-center justify-center text-[10px] text-[#1E1B4B] font-black leading-none select-none"
                                       style={{ height: Math.max(hInd, 2) }}
                                     >
                                       {hInd >= 14 ? r.indirectoPromedioMesCorriente.toFixed(1) : ''}
@@ -2943,7 +2943,7 @@ export function PersonalTab() {
                                   )}
                                   {hDir > 0 && (
                                     <div
-                                      className="bg-emerald-500 hover:bg-emerald-600 transition-colors flex items-center justify-center text-[10px] text-white font-black leading-none select-none"
+                                      className="bg-[#312E81] hover:bg-[#312E81] transition-colors flex items-center justify-center text-[10px] text-white font-black leading-none select-none"
                                       style={{ height: Math.max(hDir, 2) }}
                                     >
                                       {hDir >= 14 ? r.directoPromedioMesCorriente.toFixed(1) : ''}
@@ -2979,7 +2979,7 @@ export function PersonalTab() {
           <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                <Layers className="w-4 h-4 text-indigo-600" />
+                <Layers className="w-4 h-4 text-[#312E81]" />
                 <span>Matriz Detallada de Asistencia y Actividades</span>
               </h2>
               <p className="text-xs text-slate-500">
@@ -3056,9 +3056,9 @@ export function PersonalTab() {
                   <th className="py-3 px-2 text-right bg-slate-800 text-slate-300">Hn</th>
                   <th className="py-3 px-2 text-right bg-slate-800 text-slate-300">Mn</th>
                   <th className="py-3 px-2.5 text-right font-bold">H</th>
-                  <th className="py-3 px-2.5 text-right font-bold text-rose-300">M</th>
+                  <th className="py-3 px-2.5 text-right font-bold text-[#A5B4FC]">M</th>
                   <th
-                    className="py-3 px-3.5 text-right bg-indigo-950 text-white cursor-pointer hover:bg-indigo-900"
+                    className="py-3 px-3.5 text-right bg-[#1E1B4B] text-white cursor-pointer hover:bg-[#312E81]"
                     onClick={() => {
                       if (sortField === 'total') setSortAsc(!sortAsc);
                       else { setSortField('total'); setSortAsc(false); }
@@ -3066,7 +3066,7 @@ export function PersonalTab() {
                   >
                     <div className="flex items-center justify-end gap-1">
                       <span>Total</span>
-                      <ArrowUpDown className="w-3 h-3 text-indigo-300" />
+                      <ArrowUpDown className="w-3 h-3 text-[#A5B4FC]" />
                     </div>
                   </th>
                 </tr>
@@ -3084,7 +3084,7 @@ export function PersonalTab() {
                     return (
                       <tr
                         key={r.id || idx}
-                        className="hover:bg-indigo-50/30 transition-colors"
+                        className="hover:bg-[#EEF0FB]/30 transition-colors"
                       >
                         <td className="py-2.5 px-3 font-mono text-[11px] text-slate-700 whitespace-nowrap">
                           {r.fecha}
@@ -3107,8 +3107,8 @@ export function PersonalTab() {
                           <span
                             className={`text-[9px] font-bold px-2 py-0.5 rounded-full inline-block ${
                               isDirecto
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                : 'bg-amber-100 text-amber-900 border border-amber-200'
+                                ? 'bg-[#E3E5F6] text-[#312E81] border border-[#C9CDEB]'
+                                : 'bg-slate-100 text-[#272466] border border-[#C9CDEB]'
                             }`}
                           >
                             {r.tipo}
@@ -3132,10 +3132,10 @@ export function PersonalTab() {
                         <td className="py-2.5 px-2.5 text-right font-mono font-bold text-slate-800">
                           {r.h}
                         </td>
-                        <td className="py-2.5 px-2.5 text-right font-mono font-bold text-rose-700">
+                        <td className="py-2.5 px-2.5 text-right font-mono font-bold text-[#5B63B7]">
                           {r.m > 0 ? r.m : '-'}
                         </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono font-black text-indigo-950 bg-indigo-50/50">
+                        <td className="py-2.5 px-3.5 text-right font-mono font-black text-[#1E1B4B] bg-[#EEF0FB]/50">
                           {r.total}
                         </td>
                       </tr>
@@ -3191,7 +3191,7 @@ export function PersonalTab() {
             </button>
 
             <div className="flex items-center gap-3 mb-4">
-              <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl">
+              <div className="p-3 bg-[#EEF0FB] text-[#312E81] rounded-2xl">
                 <Upload className="w-6 h-6" />
               </div>
               <div>
@@ -3201,17 +3201,17 @@ export function PersonalTab() {
             </div>
 
             {syncProgress && (
-              <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-xs font-semibold mb-4 space-y-2">
-                <div className="flex items-center justify-between text-indigo-900">
+              <div className="p-3.5 rounded-2xl bg-[#EEF0FB] border border-[#C9CDEB] text-xs font-semibold mb-4 space-y-2">
+                <div className="flex items-center justify-between text-[#312E81]">
                   <div className="flex items-center gap-2">
-                    <CloudUpload className="w-4 h-4 text-indigo-600 animate-pulse shrink-0" />
+                    <CloudUpload className="w-4 h-4 text-[#312E81] animate-pulse shrink-0" />
                     <span>{syncProgress.message}</span>
                   </div>
-                  <span className="font-mono text-indigo-700">{syncProgress.pct}%</span>
+                  <span className="font-mono text-[#272466]">{syncProgress.pct}%</span>
                 </div>
-                <div className="w-full bg-indigo-200/70 rounded-full h-2 overflow-hidden">
+                <div className="w-full bg-[#C9CDEB]/70 rounded-full h-2 overflow-hidden">
                   <div
-                    className="bg-indigo-600 h-2 rounded-full transition-all duration-300 ease-out"
+                    className="bg-[#312E81] h-2 rounded-full transition-all duration-300 ease-out"
                     style={{ width: `${syncProgress.pct}%` }}
                   />
                 </div>
@@ -3222,12 +3222,12 @@ export function PersonalTab() {
               <div
                 className={`p-3.5 rounded-2xl text-xs font-semibold mb-4 flex items-start gap-2.5 ${
                   uploadFeedback.type === 'success'
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    ? 'bg-[#EEF0FB] text-[#312E81] border border-[#C9CDEB]'
                     : 'bg-rose-50 text-rose-800 border border-rose-200'
                 }`}
               >
                 {uploadFeedback.type === 'success' ? (
-                  <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <Check className="w-4 h-4 text-[#312E81] shrink-0 mt-0.5" />
                 ) : (
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 )}
@@ -3244,11 +3244,11 @@ export function PersonalTab() {
                 onDrop={handleDrop}
                 className={`border-2 border-dashed transition-all rounded-2xl p-8 text-center cursor-pointer group ${
                   isDragging
-                    ? 'border-indigo-600 bg-indigo-100/80 scale-[1.02]'
-                    : 'border-indigo-300 hover:border-indigo-500 bg-indigo-50/40 hover:bg-indigo-50/70'
+                    ? 'border-[#312E81] bg-[#E3E5F6]/80 scale-[1.02]'
+                    : 'border-[#A5B4FC] hover:border-[#5B63B7] bg-[#EEF0FB]/40 hover:bg-[#EEF0FB]/70'
                 }`}
               >
-                <FileSpreadsheet className={`w-10 h-10 text-indigo-500 mx-auto mb-2 transition-transform ${isDragging ? 'scale-125' : 'group-hover:scale-110'}`} />
+                <FileSpreadsheet className={`w-10 h-10 text-[#5B63B7] mx-auto mb-2 transition-transform ${isDragging ? 'scale-125' : 'group-hover:scale-110'}`} />
                 <div className="text-sm font-bold text-slate-800">
                   {isDragging ? '¡Suelta el archivo aquí!' : 'Haz clic o arrastra tu archivo Excel / CSV aquí'}
                 </div>
@@ -3260,7 +3260,7 @@ export function PersonalTab() {
               {/* Instructions Callout */}
               <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200 text-xs text-slate-600 space-y-1.5">
                 <div className="font-bold text-slate-800 flex items-center gap-1.5">
-                  <Info className="w-3.5 h-3.5 text-indigo-600" />
+                  <Info className="w-3.5 h-3.5 text-[#312E81]" />
                   <span>Estructura esperada de la matriz:</span>
                 </div>
                 <p className="text-[11px] text-slate-500 leading-relaxed font-mono">
@@ -3281,7 +3281,7 @@ export function PersonalTab() {
                 <button
                   type="button"
                   onClick={handleResetSampleData}
-                  className="text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors flex items-center gap-1 cursor-pointer"
+                  className="text-xs font-bold text-[#312E81] hover:text-[#221F5A] transition-colors flex items-center gap-1 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Restaurar datos de muestra (Guayaquil)</span>
