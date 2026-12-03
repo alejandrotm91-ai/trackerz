@@ -464,9 +464,35 @@ export function MasterXlsSheetView({
     setRenderLimit(100);
   }, [searchTerm, filterSubc, filterAvance, hierarchyMode, filteredNodes.length, expandedKeys, predicadoHoja]);
 
+  // Subtotales de los niveles con filtros (decisión del 3-dic-2026): cada capítulo, subcapítulo, paquete o actividad p6
+  // suma SOLO sus partidas que pasan los filtros (las mismas que la fila Σ), no todas las que cuelgan de él.
+  const subtotalesFiltrados = useMemo(() => {
+    if (!hayFiltroHoja || !nodeMap || !rootKeys) return null;
+    const hojas = getMatchingLeafNodes(nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, { predicadoHoja });
+    type Sub = { cantidadPresupuesto: number; venta: number; cantAcum: number; avanceEcon: number; totalLeavesCount: number; cantidadesSemanales: Record<string, number>; avanceEconSemanales: Record<string, number> };
+    const m = new Map<string, Sub>();
+    for (const h of hojas) {
+      for (let k = h.parentKey; k; k = nodeMap.get(k)?.parentKey ?? null) {
+        let x = m.get(k);
+        if (!x) { x = { cantidadPresupuesto: 0, venta: 0, cantAcum: 0, avanceEcon: 0, totalLeavesCount: 0, cantidadesSemanales: {}, avanceEconSemanales: {} }; m.set(k, x); }
+        x.cantidadPresupuesto += h.cantidadPresupuesto || 0; x.venta += h.venta || 0; x.cantAcum += h.cantAcum || 0; x.avanceEcon += h.avanceEcon || 0; x.totalLeavesCount++;
+        for (const [w, v] of Object.entries(h.cantidadesSemanales || {})) x.cantidadesSemanales[w] = (x.cantidadesSemanales[w] || 0) + (Number(v) || 0);
+        for (const [w, v] of Object.entries(h.avanceEconSemanales || {})) x.avanceEconSemanales[w] = (x.avanceEconSemanales[w] || 0) + (Number(v) || 0);
+      }
+    }
+    return m;
+  }, [hayFiltroHoja, nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja]);
+
   const paginatedNodes = useMemo(() => {
-    return filteredNodes.slice(0, renderLimit);
-  }, [filteredNodes, renderLimit]);
+    const vista = filteredNodes.slice(0, renderLimit);
+    if (!subtotalesFiltrados) return vista;
+    return vista.map(n => {
+      if (n.esHoja) return n;
+      const x = subtotalesFiltrados.get(n.key);
+      if (!x) return n;
+      return { ...n, ...x, saldoEcon: Math.max(0, x.venta - x.avanceEcon), pctAvance: x.venta > 0 ? Number(((x.avanceEcon / x.venta) * 100).toFixed(2)) : 0 };
+    });
+  }, [filteredNodes, renderLimit, subtotalesFiltrados]);
 
   // ── Ancho de columnas como en Excel (todas menos # y las semanales): se arrastra el borde derecho de la
   // cabecera; doble clic vuelve al ancho original. Se aplica con una regla CSS por posición de columna (nth-child,
