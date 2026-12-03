@@ -36,7 +36,7 @@ import { aplicarNivelacion } from '../../utils/p6/nivelacion';
 import { ValorUdf } from './valorUdf';
 import { actualizarValorGanado, udfEvId, valoresGanados, valorGanadoPorTarea, indices, compararPlannedValue, aplicarPlannedValue, type ValorGanadoAct } from '../../utils/p6/valorGanado';
 import { planAFechaPorId, type HojaPG004 } from '../../utils/pg004';
-import { pctCosto, pctProgramado, textoPct } from '../../utils/p6/porcentajes';
+import { fisicoDesdeCosto, pctCosto, pctProgramado, textoPct } from '../../utils/p6/porcentajes';
 import { textoDeNodo, valorExcel } from '../../utils/p6/excelTabla';
 import { COLUMNAS_DEF, DialogoColumnas, NOMBRE_ESTADO, NOMBRE_RESTR, NOMBRE_TIPO, catalogoColumnas, valoresUdf, type ColumnaP6 } from './columnasP6';
 
@@ -1407,6 +1407,42 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     } finally { setOcupado(''); }
   };
 
+  /**
+   * «Physical % ← Cost %» (decisión del 3-dic-2026; `fisicoDesdeCosto`): el Physical % Complete de las actividades
+   * iniciadas pasa a ser su Cost % Complete, el % con el que se calcula el Earned Value (tipo Physical). Ámbito: las
+   * actividades de la tabla que pasan los filtros actuales (desplegadas o no). Cambios sin guardar → F9 / Save.
+   */
+  const fisicoDeCosto = () => {
+    const mm = modelo.current;
+    if (!mm || !editable) return;
+    const incl = new Set<number>();
+    const juntar = (n: Nodo) => { for (const v of n.tareas) if (!filtrando || pasa(v)) incl.add(v.i); n.hijos.forEach(juntar); };
+    arbol.raices.forEach(juntar);
+    const r = fisicoDesdeCosto(mm, i => incl.has(i));
+    const nf = (x: number) => x.toLocaleString('en-US');
+    const mon = (x: number) => x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const ambitoTxt = filtrando ? `${nf(incl.size)} activities that pass the current filters` : `all ${nf(incl.size)} activities of the table`;
+    if (!r.cambios.length) { mostrar(`Physical % Complete already equals Cost % Complete in ${ambitoTxt} (${nf(r.iguales)} started activities with cost). Nothing to change.`); return; }
+    const dEv = r.cambios.reduce((a, c) => a + c.deltaEv, 0);
+    const suben = r.cambios.filter(c => c.despues > c.antes).length;
+    const ej = [...r.cambios].sort((a, b) => Math.abs(b.despues - b.antes) - Math.abs(a.despues - a.antes)).slice(0, 8)
+      .map(c => `   ${c.cod}: ${c.antes.toFixed(2)}% → ${c.despues.toFixed(2)}%`).join('\n');
+    if (!window.confirm(`Physical % Complete ← Cost % Complete (Actual Total Cost ÷ At Completion Total Cost)\n\n`
+      + `Scope: ${ambitoTxt}, started (In Progress / Completed), with cost.\n\n`
+      + `• ${nf(r.cambios.length)} activities change (${nf(suben)} up, ${nf(r.cambios.length - suben)} down)\n`
+      + `• ${nf(r.iguales)} already match\n`
+      + (r.sinIniciar ? `• ${nf(r.sinIniciar)} Not Started with actual cost are not touched (start them with Cut)\n` : '')
+      + (r.sinCostoReal.length ? `• ${nf(r.sinCostoReal.length)} with progress but no Actual Cost are not touched (load it with Cut › Actual Cost): ${r.sinCostoReal.slice(0, 6).join(', ')}${r.sinCostoReal.length > 6 ? '…' : ''}\n` : '')
+      + (r.noFisicas ? `• ${nf(r.noFisicas)} are of % type Duration or Units: their Physical % changes but their Earned Value does not\n` : '')
+      + `• Earned Value: ${dEv >= 0 ? '+' : ''}${mon(dEv)}\n\nLargest changes:\n${ej}\n\n`
+      + `They stay as unsaved changes: Schedule (F9) and Save.`)) return;
+    const log = [...cambios];
+    for (const c of r.cambios) editarActividad(mm, c.i, { avance: c.despues }, log);
+    actualizarValorGanado(mm);
+    marcarCambio(log);
+    mostrar(`Physical % ← Cost %: ${nf(r.cambios.length)} activities updated · Earned Value ${dEv >= 0 ? '+' : ''}${mon(dEv)}. Unsaved changes (F9 / Save).`);
+  };
+
   // Budgeted Units desde la cantidad del Master (enlazando por Activity ID; sin los «p6»)
   /**
    * Cantidad del Master para «Units ← Master». En los «p6», como en Control de Ejecución: SUMAR.SI por
@@ -2196,6 +2232,12 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   <button onClick={cargarUnidades} className="px-2 py-1.5 border border-[#D5DEE2] rounded-lg hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-1"
                     title="Load from the Master, linked by Activity ID: the Budgeted Units of each activity's material resource («Venta») from the «Cantidad» column (overwrites every activity in the Master, «p6» included; no «Cantidad» = 0) and the attributes — the User Defined fields with the same name as the Master columns: 01.Grupos, 02.Ubicacion, 03.Proceso, 04.Partidas, 05.Tipo, 06.CAP, 07.SCAP, 08.Unit, 10.Componente, 11.SubC, 29. Resp, 30.Unidad (UND), 32. Variacion (id.Orig), 36.P.Ac (empty in the Master = kept) — and «17.Planned Value» from the pg-004 sheet («Plan a la fecha», column G; not in pg-004 = 0), the base of the Earned Value columns (PV, EV, AC, SV, CV, SPI, CPI)">
                     <Download className="w-3.5 h-3.5" /> Units &amp; attributes ← Master
+                  </button>
+                )}
+                {editable && (
+                  <button id="p6-fisico-costo" onClick={fisicoDeCosto} className="px-2 py-1.5 border border-[#D5DEE2] rounded-lg hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-1"
+                    title="Physical % Complete ← Cost % Complete: set the Physical % of the started activities of the table (current filters) to Actual Total Cost ÷ At Completion Total Cost — the % used for the Earned Value. Asks before applying; unsaved changes (F9 / Save)">
+                    % Physical ← Cost
                   </button>
                 )}
                 <div className="ml-auto flex items-center gap-1 text-[#5A6A74]">
