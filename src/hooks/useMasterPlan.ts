@@ -15,6 +15,7 @@ import { savePlanToLocalStorage, loadPlanFromLocalStorage } from '../utils/local
 import { parseWbsAndDescription, hasDirectoOrDSegment } from '../utils/masterCdoHierarchy';
 import { leerEnmiendasSabana } from '../utils/enmiendasSabana';
 import { columnasSabana } from '../utils/columnasSabana';
+import { leerHojaPG004, type HojaPG004 } from '../utils/pg004';
 
 export function getLatestPeriodFromMap(mapa: any) {
   if (!mapa || Object.keys(mapa).length === 0) return null;
@@ -328,6 +329,7 @@ export function useMasterPlan(isLoggedIn = false) {
       setFileData(cloudPlanData.fileData);
       setDataPlanificado(cloudPlanData.dataPlanificado || null);
       setDataPlanificadoPG004(cloudPlanData.dataPlanificadoPG004 || null);
+      setHojaPG004(cloudPlanData.hojaPG004 || null);
       setSourceActive('cloud');
     } else if (source === 'local' && localPlanData) {
       setActividades(localPlanData.actividades);
@@ -341,6 +343,7 @@ export function useMasterPlan(isLoggedIn = false) {
       setFileData(localPlanData.fileData);
       setDataPlanificado(localPlanData.dataPlanificado || null);
       setDataPlanificadoPG004(localPlanData.dataPlanificadoPG004 || null);
+      setHojaPG004(localPlanData.hojaPG004 || null);
       setSourceActive('local');
     }
   };
@@ -352,6 +355,8 @@ export function useMasterPlan(isLoggedIn = false) {
 
   const [dataPlanificado, setDataPlanificado] = useState<any>(null); // Datos de pg-003
   const [dataPlanificadoPG004, setDataPlanificadoPG004] = useState<any>(null); // Datos de pg-004
+  // Hoja pg-004 completa (filas WBS + actividades con su venta semanal) para la pestaña «pg-004» de M₃
+  const [hojaPG004, setHojaPG004] = useState<HojaPG004 | null>(null);
   const [donutPG, setDonutPG] = useState<string>('contrato'); // default to 'contrato' (PG-003) for execution donut card
   const [actividades, setActividades] = useState<Actividad[]>([]);
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
@@ -496,6 +501,7 @@ export function useMasterPlan(isLoggedIn = false) {
           });
           setDataPlanificado(reconstructedPlan);
           setDataPlanificadoPG004(reconstructedPlanPG004);
+          setHojaPG004(data.hojaPG004 || null);
           
           setLoadingProgress(94);
           setLoadingPhase('Configurando estructuras de costeo CDO y planillas...');
@@ -519,7 +525,8 @@ export function useMasterPlan(isLoggedIn = false) {
             planillaInfo: data.planMeta.planillaInfo,
             fileData: fMeta,
             dataPlanificado: reconstructedPlan,
-            dataPlanificadoPG004: reconstructedPlanPG004
+            dataPlanificadoPG004: reconstructedPlanPG004,
+            hojaPG004: data.hojaPG004 || null
           });
           setSourceActive('cloud');
           
@@ -541,7 +548,8 @@ export function useMasterPlan(isLoggedIn = false) {
             fechaCorteState: data.planMeta.fechaCorteState,
             mapaColumnasMes: data.planMeta.mapaColumnasMes,
             dataPlanificado: reconstructedPlan,
-            dataPlanificadoPG004: reconstructedPlanPG004
+            dataPlanificadoPG004: reconstructedPlanPG004,
+            hojaPG004: data.hojaPG004 || null
           });
 
           await new Promise(resolve => setTimeout(resolve, 250));
@@ -613,6 +621,7 @@ export function useMasterPlan(isLoggedIn = false) {
            }
            setDataPlanificado(reconstructedPlan);
            setDataPlanificadoPG004(reconstructedPlanPG004);
+           setHojaPG004(backup.hojaPG004 || null);
            
            await new Promise(resolve => setTimeout(resolve, 350));
            setLoadingProgress(80);
@@ -638,7 +647,8 @@ export function useMasterPlan(isLoggedIn = false) {
              planillaInfo: backup.planillaInfo,
              fileData: fMeta,
              dataPlanificado: reconstructedPlan,
-             dataPlanificadoPG004: reconstructedPlanPG004
+             dataPlanificadoPG004: reconstructedPlanPG004,
+             hojaPG004: backup.hojaPG004 || null
            });
           setSourceActive('cloud');
           
@@ -695,7 +705,8 @@ export function useMasterPlan(isLoggedIn = false) {
         (pct, statusMsg) => {
           setLoadingProgress(pct);
           setLoadingPhase(statusMsg);
-        }
+        },
+        hojaPG004
       );
       
       setFileData((prev: any) => ({
@@ -1871,6 +1882,7 @@ export function useMasterPlan(isLoggedIn = false) {
     let p6FechaCorte: Date | null = null;
     let localDataPlanificado: Record<string, any> = {};
     let localDataPlanificadoPG004: Record<string, any> = {};
+    let localHojaPG004: HojaPG004 | null = null;
 
     try {
       await updateProgress(10, 'Parseando workbook Excel...');
@@ -3016,6 +3028,13 @@ export function useMasterPlan(isLoggedIn = false) {
             
             setDataPlanificadoPG004(planificadoPorActivityPG004);
             localDataPlanificadoPG004 = planificadoPorActivityPG004;
+            // La hoja completa, con su jerarquía, para la pestaña «pg-004» de M₃
+            try {
+              localHojaPG004 = leerHojaPG004(worksheetPG004);
+            } catch (ePg) {
+              console.warn('No se pudo leer la estructura de pg-004:', ePg);
+            }
+            setHojaPG004(localHojaPG004);
             await updateProgress(90, 'Planificado PG-004 procesado.');
           }
         } catch (error) {
@@ -3712,7 +3731,8 @@ export function useMasterPlan(isLoggedIn = false) {
                 fechaCorteState: fechaCorteState.toISOString(),
                 mapaColumnasMes,
                 dataPlanificado: localDataPlanificado,
-                dataPlanificadoPG004: localDataPlanificadoPG004
+                dataPlanificadoPG004: localDataPlanificadoPG004,
+                hojaPG004: localHojaPG004
               };
 
               setLocalPlanData(backupData);
@@ -3987,6 +4007,7 @@ export function useMasterPlan(isLoggedIn = false) {
     loadingPhase, setLoadingPhase,
     dataPlanificado, setDataPlanificado,
     dataPlanificadoPG004, setDataPlanificadoPG004,
+    hojaPG004,
     donutPG, setDonutPG,
     actividades, setActividades,
     expandedItems, setExpandedItems,

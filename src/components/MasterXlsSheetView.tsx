@@ -46,6 +46,8 @@ import {
 import { MasterCdoItem, MasterCdoWeek, MasterCdoTotals } from '../types/masterCdo';
 import { SelectorSemana, semanasDeSeleccion } from './SelectorSemana';
 import { HojaR } from './HojaR';
+import { HojaPG004 as VistaPG004 } from './HojaPG004';
+import type { HojaPG004 } from '../utils/pg004';
 import { BotonFiltroColumna, ColumnaFiltrable, FiltroCol, construirPredicado, filtroActivo, resumenFiltro } from './FiltroColumnaM3';
 import { Actividad } from '../types';
 import { NotaCampoPopup, type PartidaNota } from './NotaCampoM3';
@@ -70,6 +72,8 @@ interface MasterXlsSheetViewProps {
   semanas: MasterCdoWeek[];
   items: MasterCdoItem[];
   actividades: Actividad[];
+  /** Hoja pg-004 del Master (pestaña «pg-004»). */
+  hojaPG004?: HojaPG004 | null;
   totals: MasterCdoTotals;
   viewMode: 'qty' | 'econ' | 'dual';
   setViewMode: (mode: 'qty' | 'econ' | 'dual') => void;
@@ -158,6 +162,7 @@ export function MasterXlsSheetView({
   semanas,
   items,
   actividades,
+  hojaPG004,
   totals,
   viewMode,
   setViewMode,
@@ -206,7 +211,7 @@ export function MasterXlsSheetView({
   // Semana a avanzar: 'all' = las del año elegido; si no, solo esa semana
   const [semanaSel, setSemanaSel] = useState<string>('all');
   // Pestañas de hoja abajo a la izquierda, como en el Excel: «cdo» (la cuadrícula) y «r.» (resumen)
-  const [hoja, setHoja] = useState<'cdo' | 'r'>('cdo');
+  const [hoja, setHoja] = useState<'cdo' | 'r' | 'pg004'>('cdo');
   // Solo semanas del año elegido: si la elegida no es de ese año, se vuelve a todas
   useEffect(() => {
     if (semanaSel !== 'all' && semanasDeSeleccion(displayedWeeks, semanaSel).length === 0) setSemanaSel('all');
@@ -1687,6 +1692,8 @@ export function MasterXlsSheetView({
 
         {hoja === 'r' ? (
           <HojaR items={items} semanas={semanas} actividades={actividades} />
+        ) : hoja === 'pg004' ? (
+          <VistaPG004 hoja={hojaPG004 ?? null} />
         ) : (<>
         {/* 3. EXCEL FORMULA BAR (Authentic Excel Formula Input & Copy/Paste Controls) */}
         <div className="bg-[#f8fafc] border-b border-slate-300 px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 font-sans shadow-2xs">
@@ -2953,7 +2960,7 @@ export function MasterXlsSheetView({
         <div className="bg-slate-50 border-t border-slate-300 pr-4 flex flex-wrap items-center gap-3 text-xs shrink-0 select-none font-sans">
           {/* Pestañas de hoja (esquina inferior izquierda, como en el Excel) */}
           <div className="flex items-end self-stretch -mt-px">
-            {([['cdo', 'cdo'], ['r', 'r.']] as const).map(([k, t]) => (
+            {([['r', 'r.'], ['cdo', 'cdo'], ['pg004', 'pg-004']] as const).map(([k, t]) => (
               <button key={k} type="button" id={`m3-hoja-${k}`} onClick={() => setHoja(k)}
                 className={`px-4 py-1.5 text-xs font-bold border-r border-slate-300 cursor-pointer ${
                   hoja === k ? 'bg-white text-emerald-800 border-b-2 border-b-emerald-700 shadow-[inset_0_1px_0_#fff]' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
@@ -2974,6 +2981,7 @@ export function MasterXlsSheetView({
             </span>
           </div>}
           {hoja === 'r' && <span className="text-slate-500 text-[11px]">Resumen «r.» del Master: se recalcula con el avance cargado en M₃.</span>}
+          {hoja === 'pg004' && <span className="text-slate-500 text-[11px]">Hoja «pg-004» del Master (venta planificada reformulada): se actualiza al cargar y publicar el Master.</span>}
         </div>
 
         {/* 5. EXCEL STATUS BAR */}

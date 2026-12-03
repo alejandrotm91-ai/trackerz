@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { HojaPG004 } from '../utils/pg004';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { publicarMasterVivo } from '../utils/masterLive';
 import {
@@ -81,6 +82,8 @@ import {
 
 interface MasterTabProps {
   actividades: Actividad[];
+  /** Hoja pg-004 del Master (pestaña «pg-004» de M₃). */
+  hojaPG004?: HojaPG004 | null;
   mapaColumnasMes?: Record<string, number[]>;
   userName?: string;
   isAdmin?: boolean;
@@ -93,6 +96,7 @@ interface MasterTabProps {
 
 export function MasterTab({
   actividades,
+  hojaPG004,
   mapaColumnasMes,
   userName = 'Admin',
   isAdmin = true,
@@ -1041,6 +1045,7 @@ export function MasterTab({
         semanas={semanas}
         items={items}
         actividades={actividades}
+        hojaPG004={hojaPG004 ?? null}
         totals={totales}
         viewMode={viewMode}
         setViewMode={setViewMode}

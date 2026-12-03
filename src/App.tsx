@@ -2000,6 +2000,7 @@ export default function App() {
             <div className="ht-theme" style={{ display: pc.activeTab === 'master' ? 'block' : 'none' }}>
               <MasterTab
                 actividades={pc.actividades}
+                hojaPG004={pc.hojaPG004}
                 mapaColumnasMes={pc.mapaColumnasMes}
                 userName={username}
                 isAdmin={true}

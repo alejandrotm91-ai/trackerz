@@ -10,6 +10,7 @@ import type { ReporteIA } from '../types/reporteIA';
 
 import { Actividad, PlanillaItem } from '../types';
 import { apiFetch } from './api';
+import type { HojaPG004 } from './pg004';
 
 const MAX_CHUNK_CHARS = 700_000; // ~1,4 MB en el peor caso; D1 acepta filas de hasta 2 MB
 const PARALLEL_UPLOADS = 4;
@@ -189,7 +190,8 @@ export async function savePlanToCloud(
   planillaPartidas: PlanillaItem[],
   planillaEnmiendas: any[],
   planillaTipRes: any[],
-  onProgress?: ProgressFn
+  onProgress?: ProgressFn,
+  hojaPG004?: HojaPG004 | null
 ): Promise<string> {
   const planId = `plan_${Date.now()}`;
   onProgress?.(8, 'Preparando datos para la nube...');
@@ -198,6 +200,8 @@ export async function savePlanToCloud(
     ...sectionUploads('actividades', packArray(actividades.map(compressActividad).map(serialize)), 'Actividades'),
     ...sectionUploads('planillaHojas', packArray(planillaHojas.map(compressPlanillaItem).map(serialize)), 'Hojas de Planilla'),
     ...sectionUploads('planillaPartidas', packArray(planillaPartidas.map(compressPlanillaItem).map(serialize)), 'Partidas de Planilla'),
+    // Hoja pg-004 (pestaña «pg-004» de M₃): sus filas en la sección `pg004`; semanas y rango de G en los metadatos
+    ...(hojaPG004?.filas.length ? sectionUploads('pg004', packArray(hojaPG004.filas.map(f => JSON.stringify(f))), 'Hoja pg-004') : []),
   ];
   await uploadChunks('master', planId, uploads, onProgress);
 
@@ -213,6 +217,7 @@ export async function savePlanToCloud(
     planillaEnmiendas: planillaEnmiendas || [],
     planillaTipRes: planillaTipRes || [],
     planillaCDOvsS: { desalineados: planillaCDOvsS?.desalineados || [] },
+    pg004: hojaPG004?.filas.length ? { semanas: hojaPG004.semanas, desde: hojaPG004.desde, hasta: hojaPG004.hasta } : null,
     updatedAt: new Date().toISOString(),
   });
 
@@ -230,6 +235,7 @@ export async function loadLatestPlanFromCloud(
   actividades: Actividad[];
   planillaHojas: PlanillaItem[];
   planillaPartidas: PlanillaItem[];
+  hojaPG004: HojaPG004 | null;
 } | null> {
   onProgress?.(15, 'Buscando el último Master Plan en la nube...');
   const active = await getActivePlan('master');
@@ -377,7 +383,15 @@ export async function loadLatestPlanFromCloud(
   // La comparación CDO vs Planilla se calcula en el navegador desde el Master y la Planilla.
   if (!planMeta.planillaCDOvsS) planMeta.planillaCDOvsS = { desalineados: [] };
 
-  return { planMeta, actividades, planillaHojas, planillaPartidas };
+  // Hoja pg-004 (si el Master se publicó con ella)
+  let hojaPG004: HojaPG004 | null = null;
+  if (planMeta.pg004?.semanas?.length) {
+    onProgress?.(72, 'Descargando hoja pg-004...');
+    const filas = (await getSection('master', planId, 'pg004')).flat();
+    if (filas.length) hojaPG004 = { semanas: planMeta.pg004.semanas, desde: planMeta.pg004.desde, hasta: planMeta.pg004.hasta, filas };
+  }
+
+  return { planMeta, actividades, planillaHojas, planillaPartidas, hojaPG004 };
 }
 
 export interface AIReportData {
