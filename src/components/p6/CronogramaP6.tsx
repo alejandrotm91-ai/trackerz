@@ -33,6 +33,7 @@ import { DialogoCuadrillas, useMatrizPersonal } from './cuadrillasP6';
 import { estimarCuadrillas, POR_DEFECTO } from '../../utils/p6/cuadrillas';
 import { CUADRILLA_DISCIPLINA, FACTOR_LOCAL, esPrecomEq, rendimientoDe, type Disciplina } from '../../utils/p6/rendimientos';
 import { aplicarNivelacion } from '../../utils/p6/nivelacion';
+import { ValorUdf } from './valorUdf';
 import { actualizarValorGanado, udfEvId, valoresGanados } from '../../utils/p6/valorGanado';
 import { COLUMNAS_DEF, DialogoColumnas, NOMBRE_ESTADO, NOMBRE_RESTR, NOMBRE_TIPO, catalogoColumnas, valoresUdf, type ColumnaP6 } from './columnasP6';
 
@@ -1840,70 +1841,73 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               {menuFiltro && (
                 <>
                   <div className="fixed inset-0 z-[60]" onClick={() => setMenuFiltro(false)} />
-                  <div style={{ top: posMenu.top, left: posMenu.left, maxHeight: `calc(100vh - ${posMenu.top + 8}px)` }} className="fixed z-[61] w-[470px] overflow-y-auto bg-white border border-[#B5B5B5] rounded-lg shadow-xl text-[11.5px] text-[#14212A]">
-                    <div className="flex items-center justify-between px-3 py-1.5 bg-[#F0F0F0] border-b border-[#D5D5D5] rounded-t-lg">
-                      <b>Status Filter</b>
-                      <button onClick={() => setMenuFiltro(false)} className="p-0.5 hover:bg-white rounded cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+                  <div id="p6-filtro-menu" style={{ top: posMenu.top, left: posMenu.left, maxHeight: `calc(100vh - ${posMenu.top + 8}px)` }} className="fixed z-[61] w-[390px] overflow-y-auto bg-white border border-[#C9CDEB] rounded-md shadow-xl text-[11px] text-[#14212A]">
+                    <div className="flex items-center justify-between pl-2.5 pr-1 h-7 bg-[#F4F5FA] border-b border-[#E3E5F0]">
+                      <b className="text-[11.5px] text-[#1E1B4B]">Filter</b>
+                      <button onClick={() => setMenuFiltro(false)} className="p-0.5 hover:bg-white rounded cursor-pointer text-[#5A6A74]"><X className="w-3.5 h-3.5" /></button>
                     </div>
-                    <div className="p-2 flex flex-col gap-0.5">
-                      {/* Todas · status (varios a la vez) · M₃ Only */}
-                      <label className={`flex items-center gap-2 px-2 py-1.5 rounded border cursor-pointer ${filtroEstado === 'todas' ? 'border-[#8A8FC9] bg-[#EEF0FB] font-semibold' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
-                        <input type="radio" name="filtroEstado" checked={filtroEstado === 'todas'} onChange={() => setFiltroEstado('todas')} /> All Activities
-                      </label>
-                      <div className="px-2 pt-1 text-[10.5px] text-[#5A6A74]">Status (check one or more)</div>
-                      {STATUS_T3.map(([k, etq]) => {
-                        const on = !!estadosFiltro?.has(k);
+                    {/* Status: todas · uno o varios status · M₃ Only, una opción por fila separadas por una línea sutil */}
+                    <div className="px-2.5 pt-1.5 pb-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[#8A959C]">Status <span className="normal-case font-normal tracking-normal">· check one or more</span></div>
+                    <div className="mx-2 mb-2 border border-[#E6E8EE] rounded divide-y divide-[#EEF0F3] overflow-hidden">
+                      {(() => {
+                        const fila = (on: boolean) => `flex items-center gap-2 pl-2 pr-2 h-[26px] cursor-pointer border-l-2 ${on ? 'border-l-[#312E81] bg-[#EEF0FB] text-[#312E81] font-semibold' : 'border-l-transparent hover:bg-[#F7F8FB]'}`;
                         return (
-                          <label key={k} className={`flex items-center gap-2 px-2 py-1.5 rounded border cursor-pointer ${on ? 'border-[#8A8FC9] bg-[#EEF0FB] font-semibold' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
-                            <input type="checkbox" data-estado-t3={k} checked={on} onChange={() => {
-                              const sel = new Set(estadosFiltro ?? []);
-                              if (sel.has(k)) sel.delete(k); else sel.add(k);
-                              setFiltroEstado(filtroDeEstados(sel));
-                            }} /> {etq}
-                          </label>
+                          <>
+                            <label className={fila(filtroEstado === 'todas')}>
+                              <input type="radio" name="filtroEstado" className="accent-[#312E81]" checked={filtroEstado === 'todas'} onChange={() => setFiltroEstado('todas')} /> All Activities
+                            </label>
+                            {STATUS_T3.map(([k, etq]) => {
+                              const on = !!estadosFiltro?.has(k);
+                              return (
+                                <label key={k} className={fila(on)}>
+                                  <input type="checkbox" data-estado-t3={k} className="accent-[#312E81]" checked={on} onChange={() => {
+                                    const sel = new Set(estadosFiltro ?? []);
+                                    if (sel.has(k)) sel.delete(k); else sel.add(k);
+                                    setFiltroEstado(filtroDeEstados(sel));
+                                  }} /> {etq}
+                                </label>
+                              );
+                            })}
+                            <label className={fila(filtroEstado === 'soloMaster')}>
+                              <input type="radio" name="filtroEstado" className="accent-[#312E81]" checked={filtroEstado === 'soloMaster'} onChange={() => setFiltroEstado('soloMaster')} /> {NOMBRE_FILTRO.soloMaster}
+                            </label>
+                          </>
                         );
-                      })}
-                      <label className={`mt-1 flex items-center gap-2 px-2 py-1.5 rounded border cursor-pointer ${filtroEstado === 'soloMaster' ? 'border-[#8A8FC9] bg-[#EEF0FB] font-semibold' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
-                        <input type="radio" name="filtroEstado" checked={filtroEstado === 'soloMaster'} onChange={() => setFiltroEstado('soloMaster')} /> {NOMBRE_FILTRO.soloMaster}
-                      </label>
+                      })()}
                     </div>
                     {/* Filtros por campos de usuario */}
-                    <div className="border-t border-[#E2E2E2] p-2">
-                      <div className="flex items-center gap-2 mb-1.5">
-                        <b>User Defined</b>
-                        <span className="text-[10.5px] text-[#5A6A74]">all conditions must be met (AND)</span>
-                        {filtrosUdf.length > 0 && <button onClick={() => setFiltrosUdf([])} className="ml-auto text-[#312E81] underline cursor-pointer">Clear</button>}
+                    <div className="border-t border-[#E6E8EE] px-2 pt-1.5 pb-2">
+                      <div className="flex items-center gap-1.5 px-0.5 pb-1">
+                        <span className="text-[9.5px] font-semibold uppercase tracking-wide text-[#8A959C]">User Defined</span>
+                        <span className="text-[9.5px] text-[#8A959C]">· all must be met (AND)</span>
+                        {filtrosUdf.length > 0 && <button onClick={() => setFiltrosUdf([])} className="ml-auto text-[10.5px] text-[#312E81] hover:underline cursor-pointer">Clear</button>}
                       </div>
-                      {filtrosUdf.map((f, k) => {
-                        const vals = udfFiltroVals.get(f.campo);
-                        const distintos = vals ? [...[...vals.values()].reduce((mm, x) => mm.set(x, (mm.get(x) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]).slice(0, 300) : [];
-                        const poner = (cambio: Partial<FiltroUdf>) => setFiltrosUdf(fs => fs.map((x, y) => (y === k ? { ...x, ...cambio } : x)));
-                        return (
-                          <div key={k} className="flex items-center gap-1 mb-1">
-                            <select value={f.campo} onChange={e => poner({ campo: e.target.value, valor: '' })} className="border border-[#D5DEE2] rounded px-1 py-1 w-[150px] bg-white">
-                              <option value="">Field…</option>
-                              {catalogo.filter(c => c.id.startsWith('udf:')).map(c => <option key={c.id} value={c.id.slice(4)}>{c.titulo}</option>)}
-                            </select>
-                            <select value={f.op} onChange={e => poner({ op: e.target.value as FiltroUdf['op'] })} className="border border-[#D5DEE2] rounded px-1 py-1 bg-white">
-                              {OPS_UDF.map(([o, etq]) => <option key={o} value={o}>{etq}</option>)}
-                            </select>
-                            {f.op !== 'vacio' && (
-                              <>
-                                <input list={`udf-vals-${k}`} value={f.valor} onChange={e => poner({ valor: e.target.value })} placeholder={f.campo ? 'Value…' : ''} disabled={!f.campo}
-                                  className="border border-[#D5DEE2] rounded px-1.5 py-1 flex-1 min-w-0" />
-                                <datalist id={`udf-vals-${k}`}>
-                                  {distintos.map(([x, c]) => <option key={x} value={x}>{`${c} activities`}</option>)}
-                                </datalist>
-                              </>
-                            )}
-                            <button onClick={() => setFiltrosUdf(fs => fs.filter((_, y) => y !== k))} title="Remove condition" className="p-1 text-[#5A6A74] hover:text-red-600 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
-                          </div>
-                        );
-                      })}
-                      <button onClick={() => setFiltrosUdf(fs => [...fs, { campo: '', op: 'igual', valor: '' }])} className="mt-0.5 px-2 py-1 border border-[#D5DEE2] rounded hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-1">
-                        <Plus className="w-3.5 h-3.5" /> Add condition
+                      {filtrosUdf.length > 0 && (
+                        <div className="border border-[#E6E8EE] rounded divide-y divide-[#EEF0F3] mb-1.5">
+                          {filtrosUdf.map((f, k) => {
+                            const vals = udfFiltroVals.get(f.campo);
+                            const distintos = vals ? [...[...vals.values()].reduce((mm, x) => mm.set(x, (mm.get(x) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]).slice(0, 300) : [];
+                            const poner = (cambio: Partial<FiltroUdf>) => setFiltrosUdf(fs => fs.map((x, y) => (y === k ? { ...x, ...cambio } : x)));
+                            return (
+                              <div key={k} data-condicion-udf={k} className="flex items-center gap-1 px-1 py-1">
+                                <select value={f.campo} onChange={e => poner({ campo: e.target.value, valor: '' })} className="h-6 border border-[#D5DEE2] rounded px-0.5 w-[118px] bg-white text-[11px]">
+                                  <option value="">Field…</option>
+                                  {catalogo.filter(c => c.id.startsWith('udf:')).map(c => <option key={c.id} value={c.id.slice(4)}>{c.titulo}</option>)}
+                                </select>
+                                <select value={f.op} onChange={e => poner({ op: e.target.value as FiltroUdf['op'] })} className="h-6 border border-[#D5DEE2] rounded px-0.5 bg-white text-[11px]">
+                                  {OPS_UDF.map(([o, etq]) => <option key={o} value={o}>{etq}</option>)}
+                                </select>
+                                {f.op !== 'vacio' ? <ValorUdf valor={f.valor} onCambiar={v => poner({ valor: v })} opciones={distintos} deshabilitado={!f.campo} /> : <div className="flex-1" />}
+                                <button onClick={() => setFiltrosUdf(fs => fs.filter((_, y) => y !== k))} title="Remove condition" className="p-0.5 text-[#8A959C] hover:text-red-600 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <button id="p6-filtro-add" onClick={() => setFiltrosUdf(fs => [...fs, { campo: '', op: 'igual', valor: '' }])} className="h-6 px-2 border border-dashed border-[#C9CDEB] rounded text-[#312E81] hover:bg-[#F4F5FA] cursor-pointer flex items-center gap-1">
+                        <Plus className="w-3 h-3" /> Add condition
                       </button>
-                      {hayFiltroUdf && <div className="mt-1.5 text-[10.5px] text-[#5A6A74]">Master-only items are hidden while a User Defined filter is active.</div>}
+                      {hayFiltroUdf && <div className="mt-1.5 text-[10px] text-[#8A959C]">Master-only items are hidden while a User Defined filter is active.</div>}
                     </div>
                   </div>
                 </>
