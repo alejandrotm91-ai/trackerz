@@ -10,7 +10,7 @@ import { celda } from '../../utils/p6/xer';
 import type { ModeloP6 } from '../../utils/p6/modelo';
 import { CAMPOS_AGRUPACION, valorCampo, type CampoAgrupacion, type Clasificacion } from '../../utils/p6/vistaEjecucion';
 import { faseDe, type FaseUso } from '../../utils/p6/uso';
-import { atrasoLB, bloquesInstalacion, buscarMejor, diagnosticar, histograma, meses, negativas, peorHolgura, picoYDesv, proponer, type Diagnostico, type Propuesta } from '../../utils/p6/nivelacion';
+import { ajustarSS, atrasoLB, bloquesInstalacion, buscarMejor, diagnosticar, histograma, meses, negativas, peorHolgura, picoYDesv, proponer, type Diagnostico, type Propuesta } from '../../utils/p6/nivelacion';
 import type { Actividad } from '../../types';
 
 const MES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -22,8 +22,9 @@ const fCorta = (t: number | null | undefined) => {
 const FASES: [FaseUso | '', string][] = [['', 'Any phase'], ['procura', 'Procurement'], ['flete', 'Freight'], ['montaje', 'Installation'], ['construccion', 'Construction']];
 
 /** «bloque» = bloque de instalación por la WBS (`bloquesInstalacion`, p. ej. 3.4.1 Trampa de Rocas); si no, un campo. */
-export interface FiltroNivel { subc: string; scap: string; fase: FaseUso | ''; grupo: CampoAgrupacion | 'bloque'; tipo: CampoAgrupacion }
-const POR_DEFECTO: FiltroNivel = { subc: 'CMO', scap: 'Compuertas', fase: 'montaje', grupo: 'bloque', tipo: 'unit' };
+/** `ss`: como último recurso, pasar a SS enlaces de cuadrilla FS en bloques fuera de línea base (`ajustarSS`). */
+export interface FiltroNivel { subc: string; scap: string; fase: FaseUso | ''; grupo: CampoAgrupacion | 'bloque'; tipo: CampoAgrupacion; ss: boolean }
+const POR_DEFECTO: FiltroNivel = { subc: 'CMO', scap: 'Compuertas', fase: 'montaje', grupo: 'bloque', tipo: 'unit', ss: true };
 const CLAVE_LS = 'p6.nivel.v2';
 
 export const DialogoNivelacion: React.FC<{
@@ -103,11 +104,12 @@ export const DialogoNivelacion: React.FC<{
       try {
         const d = diagnosticar(m, conjunto, grupoDe, i => campo(i, f.tipo), blFinDe);
         if (op) {
-          const prop = proponer(m, d, { cuadrillas: op.n, tope: op.tope });
+          const base = proponer(m, d, { cuadrillas: op.n, tope: op.tope });
+          const prop = f.ss ? ajustarSS(m, d, base) : base;
           const vale = valeLaPena(d, prop);
           setRes({ d, prop, auto: res?.auto ?? null, viable: vale && prop.deficit.length === 0, alcanzado: res?.alcanzado ?? false, vale, manual: true });
         } else {
-          const { mejor, probadas, objetivoAlcanzado } = buscarMejor(m, d);
+          const { mejor, probadas, objetivoAlcanzado } = buscarMejor(m, d, undefined, f.ss);
           // Sin opción que valga la pena: se muestra la más cercana (la que termina antes y, a igualdad, con mejor holgura)
           const elegido = mejor ?? [...probadas].sort((a, b) => (a.prop.despues.finConjunto - b.prop.despues.finConjunto) || (peorHolgura(b.prop.despues) - peorHolgura(a.prop.despues)))[0];
           setRes({ d, prop: elegido.prop, auto: mejor ? { n: mejor.op.cuadrillas, tope: mejor.op.tope ?? Infinity } : null, viable: !!mejor && objetivoAlcanzado, alcanzado: objetivoAlcanzado, vale: !!mejor, manual: false });
@@ -181,8 +183,12 @@ export const DialogoNivelacion: React.FC<{
               const hay = FASES.filter(([k]) => k && (n.get(k as FaseUso) ?? 0) > 0).map(([k, etq]) => `${etq} (${n.get(k as FaseUso)})`);
               return hay.length ? <span className="text-[#C9701E]">None in this phase; it has: {hay.join(', ')}</span> : null;
             })()}
+            <label id="p6-nivel-ss" className="ml-auto flex items-center gap-1 cursor-pointer text-[#3A4A54]"
+              title="Last resort: when resequencing cannot do more and a block still finishes after its baseline, turn driving FS crew links of that block into SS (two gates in parallel, in pairs) if the block finishes at least one day earlier and nothing gets worse">
+              <input type="checkbox" checked={f.ss} onChange={e => setF({ ...f, ss: e.target.checked })} /> FS→SS overlap (last resort)
+            </label>
             <button onClick={() => analizar()} disabled={ocupado || !conjunto.length}
-              className="ml-auto px-3 py-1 rounded bg-[#312E81] text-white font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50">
+              className="px-3 py-1 rounded bg-[#312E81] text-white font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50">
               <Play className="w-3.5 h-3.5" /> {ocupado ? 'Analyzing…' : 'Analyze & find best'}
             </button>
           </div>
@@ -196,6 +202,8 @@ export const DialogoNivelacion: React.FC<{
               Baseline and links: only activities of this set are linked to each other, only inside the same installation block (the WBS of the
               structure, e.g. 3.4.1 Trampa de Rocas) and only when the next one's equipment is already on site; what is late against its baseline
               finish goes first, nothing that meets its baseline may lose it, and recovering baseline is reason enough to apply.
+              Last resort (FS→SS overlap): if a block still finishes after its baseline, driving FS crew links of that block become SS —in pairs,
+              two gates in parallel— when the block finishes at least one day earlier and nothing else gets worse.
             </div>
           )}
           {res && graf && (
@@ -286,6 +294,7 @@ export const DialogoNivelacion: React.FC<{
                   {res.prop.omitidos.length ? ` · ${res.prop.omitidos.length} skipped (would create a loop)` : ''}
                   {res.prop.otroBloque ? ` · ${res.prop.otroBloque} crew moves to another block (not linked)` : ''}
                   {res.prop.sinLlegada ? ` · ${res.prop.sinLlegada} not linked (equipment not yet on site)` : ''}
+                  {res.prop.aSS ? ` · ${res.prop.aSS} FS→SS (overlap, last resort)` : ''}
                 </button>
                 {res.prop.abiertas.length > 0 && <div className="text-red-600 mt-1">Still without successor: {res.prop.abiertas.map(cod).join(', ')}</div>}
                 {verEnlaces && (
@@ -296,7 +305,7 @@ export const DialogoNivelacion: React.FC<{
                     </div>
                     <div>
                       <div className="font-semibold text-[#2B7F52]">Added</div>
-                      {res.prop.agregar.map((r, k) => <div key={k} className="font-mono">{cod(r.pred)} → {cod(r.succ)} {r.tipo}{r.lag ? ` +${diasDe(r.pred, r.lag)}d` : ''}{r.motivo === 'close' ? ' (close open end)' : ''}</div>)}
+                      {res.prop.agregar.map((r, k) => <div key={k} className="font-mono">{cod(r.pred)} → {cod(r.succ)} {r.tipo}{r.lag ? ` +${diasDe(r.pred, r.lag)}d` : ''}{r.motivo === 'close' ? ' (close open end)' : ''}{r.aSS ? <span className="text-[#C9701E]"> (FS→SS overlap)</span> : ''}</div>)}
                     </div>
                   </div>
                 )}
@@ -309,7 +318,7 @@ export const DialogoNivelacion: React.FC<{
           {res && editable && <span className="text-[#5A6A74] mr-auto">Applying changes the relationships and reschedules (F9). Nothing is stored until you press Save.</span>}
           <button onClick={onCerrar} className="px-3 py-1 border border-[#B5B5B5] rounded bg-white hover:bg-[#F5F8F9] cursor-pointer">Close</button>
           {editable && (
-            <button disabled={!res || ocupado || !res.vale} title={res && !res.vale ? 'Leveling would not finish earlier or would worsen float' : undefined} onClick={() => res && onAplicar(res.prop, `${res.prop.cuadrillas} crews · peak ${graf?.pa.pico.toFixed(1)} → ${graf?.pb.pico.toFixed(1)} units/month`)}
+            <button disabled={!res || ocupado || !res.vale} title={res && !res.vale ? 'Leveling would not finish earlier or would worsen float' : undefined} onClick={() => res && onAplicar(res.prop, `${res.prop.cuadrillas} crews · peak ${graf?.pa.pico.toFixed(1)} → ${graf?.pb.pico.toFixed(1)} units/month${res.prop.aSS ? ` · ${res.prop.aSS} FS→SS` : ''}`)}
               className="px-3 py-1 rounded bg-[#2B7F52] text-white font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50">
               <Check className="w-3.5 h-3.5" /> Apply new logic
             </button>

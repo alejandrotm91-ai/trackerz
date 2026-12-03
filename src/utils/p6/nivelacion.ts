@@ -36,7 +36,7 @@ export interface ElementoNivel {
   blFin: number | null; // fin de línea base (minutos) o null
 }
 
-export interface NuevaRel { pred: number; succ: number; tipo: Rel['tipo']; lag: number; motivo: 'crew' | 'close' }
+export interface NuevaRel { pred: number; succ: number; tipo: Rel['tipo']; lag: number; motivo: 'crew' | 'close'; /** Enlace de cuadrilla FS pasado a SS como último recurso (solape). */ aSS?: boolean }
 
 /**
  * Bloque de instalación de cada actividad por la WBS (decisión del 3-dic-2026): la estructura donde está el
@@ -115,6 +115,8 @@ export interface Propuesta {
   otroBloque: number;
   /** Pasos dentro del bloque sin enlace porque el equipo de la siguiente aún no está en obra al terminar la anterior. */
   sinLlegada: number;
+  /** Enlaces de cuadrilla FS pasados a SS (último recurso, `ajustarSS`). */
+  aSS: number;
 }
 
 /**
@@ -515,12 +517,72 @@ export function proponer(m: ModeloP6, d: Diagnostico, op: OpcionesPropuesta): Pr
     if (mejor && !alcanza(mejor.succ, e.i)) { agregar.push({ pred: e.i, succ: mejor.succ, tipo: mejor.tipo, lag: 0, motivo: 'close' }); succs[e.i].push(mejor.succ); conSucc.add(e.i); }
   }
   for (const c of d.cierres) agregar.push({ pred: c.pred, succ: c.succ, tipo: c.tipo, lag: 0, motivo: 'close' });
-  const todas: Rel[] = [...externas, ...agregar.filter(r => r.motivo !== 'close').map(r => ({ pred: r.pred, succ: r.succ, tipo: r.tipo, lag: r.lag }))];
-  const despues = simular(m, acts, todas, d.elementos.map(e => e.i));
+  const despues = simular(m, acts, relsPropuesta(rels, set, d, agregar), d.elementos.map(e => e.i));
   const abiertas = d.elementos.map(e => e.i).filter(i => ACTIVA(acts[i]) && !conSucc.has(i));
   // Las fechas de cada cuadrilla son las de la programación con la nueva lógica (entre bloques no hay enlace)
   for (const sec of secuencias) for (const x of sec) { x.ini = despues.ini.get(x.i) ?? x.ini; x.fin = despues.fin.get(x.i) ?? x.fin; }
-  return { cuadrillas, tope, secuencias, quitar: d.internos, agregar, omitidos, abiertas, despues, sinArrastre, deficit: deficitHolgura(d, despues), otroBloque, sinLlegada };
+  return { cuadrillas, tope, secuencias, quitar: d.internos, agregar, omitidos, abiertas, despues, sinArrastre, deficit: deficitHolgura(d, despues), otroBloque, sinLlegada, aSS: 0 };
+}
+
+/** Relaciones con que se programa una propuesta: las externas, los cierres previos y los enlaces de cuadrilla. */
+function relsPropuesta(rels: Rel[], set: Set<number>, d: Diagnostico, agregar: NuevaRel[]): Rel[] {
+  return [...rels.filter(r => !(set.has(r.pred) && set.has(r.succ))), ...d.cierres,
+    ...agregar.filter(r => r.motivo !== 'close').map(r => ({ pred: r.pred, succ: r.succ, tipo: r.tipo, lag: r.lag }))];
+}
+
+/**
+ * Último recurso (decisión del 3-dic-2026): cuando con las secuencias ya no hay nada más que hacer y un bloque de
+ * instalación sigue terminando después de su línea base, se pasan a SS (desfase 0) enlaces de cuadrilla FS sin
+ * desfase que conducen dentro de ese bloque, empezando por el que está más cerca del fin del bloque (p. ej.
+ * 7.1.4.2.1.2.F → 7.1.4.2.1.3.F: la segunda compuerta se instala a la par de la primera). Cada cambio se queda
+ * solo si el fin del bloque mejora al menos un día y no empeora nada: ni el fin del conjunto ni el del proyecto,
+ * ni más actividades con holgura negativa ni peor holgura mínima, ni actividades nuevas fuera de línea base.
+ * Un bloque deja de solaparse en cuanto todas sus actividades vuelven a su línea base.
+ */
+export function ajustarSS(m: ModeloP6, d: Diagnostico, prop: Propuesta): Propuesta {
+  const { acts, rels } = entradasCpm(m);
+  const set = new Set(d.elementos.map(e => e.i));
+  const conj = d.elementos.map(e => e.i);
+  const grupo = new Map(d.elementos.map(e => [e.i, e.grupo]));
+  const finBloque = (r: Resultado, g: string) => {
+    let x = -Infinity;
+    for (const e of d.elementos) if (e.grupo === g && r.holgura.has(e.i)) x = Math.max(x, r.fin.get(e.i) ?? -Infinity);
+    return x;
+  };
+  let agregar = prop.agregar;
+  let actual = prop.despues;
+  let n = 0;
+  for (let pasada = 0; pasada < 6; pasada++) {
+    let cambio = false;
+    const tardeAct = new Set(atrasoLB(d, actual).tarde);
+    const bloquesTarde = new Set([...tardeAct].map(i => grupo.get(i)!));
+    const cand = agregar.map((r, k) => ({ r, k }))
+      .filter(({ r }) => r.motivo === 'crew' && r.tipo === 'FS' && r.lag === 0 && bloquesTarde.has(grupo.get(r.succ)!)
+        // Solo si conduce: la sucesora empieza en cuanto termina la predecesora
+        && (actual.ini.get(r.succ) ?? Infinity) <= acts[r.succ].cal.aInicio(actual.fin.get(r.pred) ?? 0) + 1)
+      .sort((a, b) => (actual.fin.get(b.r.succ) ?? 0) - (actual.fin.get(a.r.succ) ?? 0));
+    for (const { r, k } of cand) {
+      const g = grupo.get(r.succ)!;
+      const tardeHoy = atrasoLB(d, actual).tarde;
+      // Solo si la sucesora termina después de su línea base
+      if (!tardeHoy.includes(r.succ)) continue;
+      // Solo en pares: ninguna actividad en dos solapes (como mucho dos frentes a la vez por cuadrilla)
+      if (agregar.some(x => x.aSS && (x.pred === r.pred || x.succ === r.pred || x.pred === r.succ || x.succ === r.succ))) continue;
+      const prueba = agregar.slice();
+      prueba[k] = { ...r, tipo: 'SS', aSS: true };
+      const res = simular(m, acts, relsPropuesta(rels, set, d, prueba), conj);
+      if (finBloque(res, g) > finBloque(actual, g) - 1440) continue;
+      if (res.finConjunto > actual.finConjunto + 1 || res.finProyecto > actual.finProyecto + 1) continue;
+      if (negativas(res) > negativas(actual) || peorHolgura(res) < peorHolgura(actual) - 240) continue;
+      const hoy = new Set(tardeHoy);
+      if (!atrasoLB(d, res).tarde.every(i => hoy.has(i))) continue;
+      agregar = prueba; actual = res; n++; cambio = true;
+    }
+    if (!cambio) break;
+  }
+  if (!n) return prop;
+  const secuencias = prop.secuencias.map(sec => sec.map(x => ({ i: x.i, ini: actual.ini.get(x.i) ?? x.ini, fin: actual.fin.get(x.i) ?? x.fin })));
+  return { ...prop, agregar, despues: actual, secuencias, deficit: deficitHolgura(d, actual), aSS: n };
 }
 
 /** Peor holgura total (en minutos de trabajo) de las actividades pendientes del conjunto. */
@@ -559,7 +621,7 @@ export function negativas(r: Resultado): number {
  * puede, el mínimo alcanzable); 2) menos actividades fuera de línea base y menos días de atraso;
  * 3) el histograma más plano; 4) antes, menos cuadrillas y más continuidad.
  */
-export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number): { mejor: Evaluacion | null; probadas: Evaluacion[]; objetivoAlcanzado: boolean } {
+export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number, permitirSS = true): { mejor: Evaluacion | null; probadas: Evaluacion[]; objetivoAlcanzado: boolean } {
   const { acts } = entradasCpm(m);
   // Hasta cuántas cuadrillas probar: las actividades que la lógica actual tiene a la vez (+2), mínimo 8
   const pend = d.elementos.filter(e => conDuracion(acts[e.i])).map(e => e.i);
@@ -613,7 +675,6 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number)
   // …o recupera línea base: menos actividades tarde o al menos un día menos de atraso total
   const recuperaLB = (e: Evaluacion) => lb(e).tarde.length < lbBase.tarde.length || lb(e).dias <= lbBase.dias - 1;
   for (const e of probadas) e.viable = cumple(e) && (masPlano(e) || recuperaLB(e));
-  if (!probadas.some(e => e.viable)) return { mejor: null, probadas, objetivoAlcanzado: false };
   const mejorDe = (a: Evaluacion, b: Evaluacion) => {
     // 1) La que deja menos actividades fuera de línea base y, a igualdad, menos días de atraso (> 1 día)
     if (lb(a).tarde.length !== lb(b).tarde.length) return lb(a).tarde.length < lb(b).tarde.length ? a : b;
@@ -631,8 +692,22 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number)
     if (a.op.cuadrillas !== b.op.cuadrillas) return a.op.cuadrillas < b.op.cuadrillas ? a : b;
     return (a.op.continuidadDias ?? 10) >= (b.op.continuidadDias ?? 10) ? a : b;
   };
-  const mejor = probadas.filter(e => e.viable).reduce(mejorDe);
-  return { mejor, probadas, objetivoAlcanzado: minDef === 0 };
+  // Último recurso: con la mejor secuencia (o, si ninguna vale la pena, la mejor de las que cumplen), pasar a SS
+  // los enlaces de cuadrilla que conducen en bloques que siguen fuera de línea base (`ajustarSS`)
+  const viables = probadas.filter(e => e.viable);
+  const candidatas = viables.length ? viables : probadas.filter(cumple);
+  if (!candidatas.length) return { mejor: null, probadas, objetivoAlcanzado: false };
+  const elegida = candidatas.reduce(mejorDe);
+  const prop = permitirSS ? ajustarSS(m, d, elegida.prop) : elegida.prop;
+  let mejor: Evaluacion | null = viables.length ? elegida : null;
+  if (prop !== elegida.prop) {
+    const hist = histograma(m, d, prop.despues, lim);
+    const ev: Evaluacion = { op: elegida.op, prop, hist, ...picoYDesv(hist), viable: false, holgura: peorHolgura(prop.despues) };
+    ev.viable = noPeor(ev) && (masPlano(ev) || recuperaLB(ev));
+    probadas.push(ev);
+    if (ev.viable) mejor = ev;
+  }
+  return { mejor, probadas, objetivoAlcanzado: mejor ? mejor.prop.deficit.length === 0 || minDef === 0 : false };
 }
 
 /** Escribe la propuesta en el modelo: quita los enlaces internos y crea las cadenas de cuadrilla. */
