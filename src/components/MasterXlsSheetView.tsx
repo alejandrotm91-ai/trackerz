@@ -39,6 +39,7 @@ import {
   ChevronUp,
   TrendingUp,
   FilterX,
+  GripVertical,
   StickyNote,
   RefreshCw,
 } from 'lucide-react';
@@ -118,6 +119,8 @@ interface MasterXlsSheetViewProps {
 const attrDe = (n: MasterHierarchyNode, k: 'macro' | 'grupo' | 'tipo' | 'partidas' | 'cap' | 'scap' | 'unit' | 'componente' | 'ubicacion' | 'proceso' | 'resp') =>
   String((n as any)[k] || (n.itemRef as any)?.[k] || '');
 /** Columnas fijas de la hoja M₃ que se pueden filtrar; las semanales (cantidad y venta) se añaden en el componente. */
+/** Columnas de «Todas las columnas» del buscador Ctrl+F. */
+const COLUMNAS_TODAS = ['wbs', 'idOrig', 'activityId', 'descripcion'];
 const COLUMNAS_FILTRO: ColumnaFiltrable[] = [
   { key: 'wbs', titulo: 'WBS / Jerarquía', tipo: 'texto', valor: n => n.wbs || n.itemRef?.wbs || '' },
   { key: 'idOrig', titulo: 'id.Orig', tipo: 'texto', valor: n => n.idOrig || n.itemRef?.idOrig || '' },
@@ -253,6 +256,8 @@ export function MasterXlsSheetView({
 
   // Filtros por columna tipo Excel (texto y número), sobre las partidas
   const [filtrosCol, setFiltrosCol] = useState<Record<string, FiltroCol>>({});
+  /** Filtro del buscador Ctrl+F en «Todas las columnas» (WBS, id.Orig, Activity ID o descripción; decisión del 3-dic-2026). */
+  const [filtroTodas, setFiltroTodas] = useState<FiltroCol | null>(null);
   const [filtroAbierto, setFiltroAbierto] = useState<string | null>(null);
   const ponerFiltro = useCallback((key: string, f: FiltroCol | null) => {
     setFiltrosCol(prev => { const n = { ...prev }; if (f) n[key] = f; else delete n[key]; return n; });
@@ -358,7 +363,13 @@ export function MasterXlsSheetView({
 
   const predicadoHoja = useMemo(() => {
     const esSemana = (k: string) => k.startsWith('wq_') || k.startsWith('wv_');
-    const pFijas = construirPredicado(filtrosCol, columnasFiltro.filter(c => !esSemana(c.key)), hojasTodas);
+    const pColumnas = construirPredicado(filtrosCol, columnasFiltro.filter(c => !esSemana(c.key)), hojasTodas);
+    // «Todas las columnas»: pasa si la condición se cumple en alguna de WBS, id.Orig, Activity ID o descripción
+    const pTodasL = filtroTodas && filtroActivo(filtroTodas)
+      ? COLUMNAS_TODAS.map(k => columnasFiltro.find(c => c.key === k)!).map(c => construirPredicado({ [c.key]: filtroTodas }, [c], hojasTodas)!).filter(Boolean)
+      : [];
+    const pTodas = pTodasL.length ? (n: MasterHierarchyNode) => pTodasL.some(p => p(n)) : undefined;
+    const pFijas = pColumnas && pTodas ? (n: MasterHierarchyNode) => pColumnas(n) && pTodas(n) : pColumnas ?? pTodas;
     const pSemana = construirPredicado(filtrosCol, columnasFiltro.filter(c => esSemana(c.key)), hojasTodas);
     // Status: la propia partida o, en los rubros, su actividad p6
     const pStatus = filterStatus === 'all' ? undefined : (n: MasterHierarchyNode) => {
@@ -383,7 +394,7 @@ export function MasterXlsSheetView({
       return !!(padre && !padre.esHoja && padre.activityId && pFijas(padre));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtrosCol, hojasTodas, nodeMap, columnasFiltro, filterStatus, statusPorId, soloNotas, notasPorClave]);
+  }, [filtrosCol, filtroTodas, hojasTodas, nodeMap, columnasFiltro, filterStatus, statusPorId, soloNotas, notasPorClave]);
   const filtrosActivos = Object.entries(filtrosCol).filter(([k, f]) => columnaPorKey.has(k) && filtroActivo(f));
   // Al aplicar o cambiar un filtro (decisión del 2-dic-2026): se despliegan los niveles con coincidencias, pero las
   // actividades p6 quedan plegadas (sus rubros se ven al desplegarlas); «Colapsar todo», los niveles y las flechas
@@ -512,23 +523,53 @@ export function MasterXlsSheetView({
   const [halladoKey, setHalladoKey] = useState<string | null>(null);
   /** Columna donde buscar: «todas» (WBS, id.Orig, Activity ID y descripción) o la clave de una columna. */
   const [colBuscar, setColBuscar] = useState<string>('todas');
+  // Condiciones del buscador (decisión del 3-dic-2026): «contiene» o «empieza por» y, opcional, un segundo término con Y / O.
+  // Valen para buscar (n de N) y para «Filtrar»; en columnas numéricas se busca el texto y se filtra «es igual a».
+  const [opBuscar, setOpBuscar] = useState<'contains' | 'starts_with'>('contains');
+  const [segundo, setSegundo] = useState<{ logic: 'and' | 'or'; op: 'contains' | 'starts_with'; val: string } | null>(null);
+  // Recuadro movible: se arrastra por el asa; doble clic en el asa lo devuelve a su sitio (por usuario, localStorage)
+  const [posBuscador, setPosBuscador] = useState<{ x: number; y: number } | null>(() => {
+    try { const v = JSON.parse(localStorage.getItem('m3.buscadorPos') || 'null'); return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? v : null; } catch { return null; }
+  });
+  useEffect(() => { try { if (posBuscador) localStorage.setItem('m3.buscadorPos', JSON.stringify(posBuscador)); else localStorage.removeItem('m3.buscadorPos'); } catch { /* sin almacenamiento */ } }, [posBuscador]);
+  const cajaBuscador = useRef<HTMLDivElement>(null);
+  const arrastrarBuscador = (e: React.MouseEvent) => {
+    const el = cajaBuscador.current; if (!el) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect(); const dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const mover = (ev: MouseEvent) => setPosBuscador({
+      x: Math.max(0, Math.min(ev.clientX - dx, window.innerWidth - r.width)),
+      y: Math.max(0, Math.min(ev.clientY - dy, window.innerHeight - r.height)),
+    });
+    const soltar = () => { window.removeEventListener('mousemove', mover); window.removeEventListener('mouseup', soltar); };
+    window.addEventListener('mousemove', mover); window.addEventListener('mouseup', soltar);
+  };
   const entradaBuscar = useRef<HTMLInputElement>(null);
   const scrollPendiente = useRef(false);
   const normBuscar = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   const hallados = useMemo<MasterHierarchyNode[]>(() => {
     const q = normBuscar(textoBuscar);
     if (!q || !nodeMap || !rootKeys) return [];
+    const q2 = segundo ? normBuscar(segundo.val) : '';
+    const prueba = (t: string, op: string, x: string) => (op === 'starts_with' ? t.startsWith(x) : t.includes(x));
+    const cumple = (v: unknown) => {
+      if (v == null || v === '') return false;
+      const t = normBuscar(String(v));
+      const a = prueba(t, opBuscar, q);
+      if (!segundo || !q2) return a;
+      const b = prueba(t, segundo.op, q2);
+      return segundo.logic === 'and' ? a && b : a || b;
+    };
     const todos = new Set<string>();
     for (const n of nodeMap.values()) if (!n.esHoja) todos.add(n.key);
     const orden = getVisibleHierarchyNodes(nodeMap, rootKeys, todos, filterSubc, filterAvance, searchTerm, { predicadoHoja });
     const col = colBuscar === 'todas' ? null : columnaPorKey.get(colBuscar);
     return orden.filter(n => {
-      if (col) { const v = col.valor(n); return v != null && v !== '' && normBuscar(String(v)).includes(q); }
+      if (col) return col.tipo === 'numero' ? (() => { const v = col.valor(n); return v != null && v !== '' && normBuscar(String(v)).includes(q); })() : cumple(col.valor(n));
       const it = n.itemRef as { wbs?: string; idOrig?: string; activityId?: string } | undefined;
-      return [n.wbs || it?.wbs, n.idOrig || it?.idOrig, n.activityId || it?.activityId, n.descripcion]
-        .some(v => v && normBuscar(String(v)).includes(q));
+      return [n.wbs || it?.wbs, n.idOrig || it?.idOrig, n.activityId || it?.activityId, n.descripcion].some(cumple);
     });
-  }, [textoBuscar, colBuscar, columnaPorKey, nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja]);
+  }, [textoBuscar, colBuscar, opBuscar, segundo, columnaPorKey, nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja]);
   // Top 20 de la columna elegida (decisión del 2-dic-2026): los valores más repetidos en las partidas que contienen
   // lo escrito, con cuántas partidas tienen cada uno; elegir uno lo busca, el embudo lo filtra (es igual a).
   const [sugAbiertas, setSugAbiertas] = useState(false);
@@ -545,7 +586,7 @@ export function MasterXlsSheetView({
         const v = col.valor(n);
         if (v == null || v === '') continue;
         const txt = String(v).trim();
-        if (q && !normBuscar(txt).includes(q)) continue;
+        if (q && !(opBuscar === 'starts_with' ? normBuscar(txt).startsWith(q) : normBuscar(txt).includes(q))) continue;
         const id = `${k}|${txt}`;
         const e = cuenta.get(id);
         if (e) e.n++; else cuenta.set(id, { valor: txt, n: 1, col: k });
@@ -553,21 +594,24 @@ export function MasterXlsSheetView({
     }
     return [...cuenta.values()].sort((a, b) => b.n - a.n || a.valor.localeCompare(b.valor, 'es', { numeric: true })).slice(0, 20);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [buscador, textoBuscar, colBuscar, columnaPorKey, hojasTodas]);
+  }, [buscador, textoBuscar, colBuscar, opBuscar, columnaPorKey, hojasTodas]);
   useEffect(() => { setSugSel(-1); }, [textoBuscar, colBuscar]);
   /** Buscar + filtrar: lo escrito pasa a filtro (en «Todas las columnas», a la búsqueda de la barra). */
   const filtrarBuscador = (texto: string, col: string, exacto = false) => {
     const t = texto.trim();
     if (!t) return;
-    if (col === 'todas') setSearchTerm(t);
+    const c = col === 'todas' ? null : columnaPorKey.get(col);
+    if (c?.tipo === 'numero') ponerFiltro(col, { op1: 'eq', val1: t, logic: 'and', op2: '', val2: '' });
     else {
-      const c = columnaPorKey.get(col);
-      if (c?.tipo === 'numero') ponerFiltro(col, { op1: 'eq', val1: t, logic: 'and', op2: '', val2: '' });
-      else ponerFiltro(col, { op1: exacto ? 'equals' : 'contains', val1: t, logic: 'and', op2: '', val2: '' });
+      const dos = !exacto && segundo && segundo.val.trim() ? segundo : null;
+      const f: FiltroCol = { op1: exacto ? 'equals' : opBuscar, val1: t, logic: dos?.logic ?? 'and', op2: dos?.op ?? '', val2: dos?.val.trim() ?? '' };
+      if (col === 'todas') setFiltroTodas(f); else ponerFiltro(col, f);
     }
     setSugAbiertas(false);
   };
-  const filtroDelBuscador = colBuscar === 'todas' ? (searchTerm ? 'búsqueda' : '') : (filtroActivo(filtrosCol[colBuscar]) ? colBuscar : '');
+  const filtroDelBuscador = colBuscar === 'todas' ? (filtroTodas ? 'todas' : '') : (filtroActivo(filtrosCol[colBuscar]) ? colBuscar : '');
+  const textoCondicion = (op: string) => (op === 'starts_with' ? 'empieza por' : 'contiene');
+  const resumenBuscador = () => `${textoCondicion(opBuscar)} «${textoBuscar.trim()}»${segundo && segundo.val.trim() ? ` ${segundo.logic === 'and' ? 'Y' : 'O'} ${textoCondicion(segundo.op)} «${segundo.val.trim()}»` : ''}`;
   const irAHallado = useCallback((i: number) => {
     if (!hallados.length || !nodeMap) return;
     const k = ((i % hallados.length) + hallados.length) % hallados.length;
@@ -587,7 +631,7 @@ export function MasterXlsSheetView({
     if (!buscador) return;
     if (hallados.length) irAHallado(0); else setHalladoKey(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [textoBuscar, colBuscar]);
+  }, [textoBuscar, colBuscar, opBuscar, segundo]);
   // Que la fila hallada esté dibujada (scroll infinito) y a la vista
   useEffect(() => {
     if (!halladoKey || !scrollPendiente.current) return;
@@ -1451,7 +1495,7 @@ export function MasterXlsSheetView({
               />
             </div>
             {(() => {
-              const hay = !!searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus !== 'all' || filtrosActivos.length > 0 || soloNotas;
+              const hay = !!searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus !== 'all' || filtrosActivos.length > 0 || soloNotas || !!filtroTodas;
               return (
                 <>
                 <button id="m3-buscar" type="button" onClick={abrirBuscador} title="Buscar en la hoja (Ctrl+F): WBS, id.Orig, Activity ID o descripción, también en lo plegado"
@@ -1459,7 +1503,7 @@ export function MasterXlsSheetView({
                   <Search className="w-3.5 h-3.5" />Buscar
                 </button>
                 <button id="m3-quitar-filtros" type="button" disabled={!hay}
-                  onClick={() => { setSearchTerm(''); setFilterSubc('all'); setFilterAvance('all'); setFilterStatus('all'); setFiltrosCol({}); setSoloNotas(false); }}
+                  onClick={() => { setSearchTerm(''); setFilterSubc('all'); setFilterAvance('all'); setFilterStatus('all'); setFiltrosCol({}); setSoloNotas(false); setFiltroTodas(null); }}
                   title="Quitar todos los filtros: búsqueda, SubC, status, avance y filtros de columna"
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border text-xs font-bold ${hay ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100 cursor-pointer' : 'bg-white border-slate-200 text-slate-300 cursor-default'}`}>
                   <FilterX className="w-3.5 h-3.5" /> Quitar filtros
@@ -1486,6 +1530,12 @@ export function MasterXlsSheetView({
               );
             })()}
 
+            {filtroTodas && (
+              <span id="m3-filtro-todas" className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-bold">
+                <span>Todas las columnas: {resumenFiltro(filtroTodas, 'texto')}</span>
+                <button type="button" onClick={() => setFiltroTodas(null)} className="text-indigo-400 hover:text-indigo-800 p-0.5 rounded cursor-pointer" title="Quitar filtro"><X className="w-3 h-3" /></button>
+              </span>
+            )}
             {/* Filtros de columna activos */}
             {filtrosActivos.map(([k, f]) => {
               const col = columnaPorKey.get(k)!;
@@ -1737,13 +1787,25 @@ export function MasterXlsSheetView({
             onGuardar={guardarNota} onBorrar={quitarNota} onAtendida={atenderNota} onCerrar={() => setNotaAbierta(null)} />
         )}
         {buscador && hoja === 'cdo' && (
-          <div id="m3-buscador" className="fixed z-[60] right-6 top-[150px] bg-white border border-[#D5DEE2] shadow-lg rounded-xl px-2.5 py-2 flex items-center gap-1.5 text-[11px] font-sans">
+          <div id="m3-buscador" ref={cajaBuscador} style={posBuscador ? { left: posBuscador.x, top: posBuscador.y } : undefined}
+            className={`fixed z-[60] ${posBuscador ? '' : 'right-6 top-[150px]'} bg-white border border-[#D5DEE2] shadow-lg rounded-xl pl-1 pr-2.5 py-2 flex flex-col gap-1.5 text-[11px] font-sans`}>
+          <div className="flex items-center gap-1.5">
+            <span id="m3-buscador-asa" onMouseDown={arrastrarBuscador} onDoubleClick={() => setPosBuscador(null)}
+              title="Arrastra para mover el buscador · doble clic: volver a su sitio"
+              className="self-stretch flex items-center px-0.5 rounded cursor-move text-slate-300 hover:text-slate-500 hover:bg-slate-100 select-none"><GripVertical className="w-3.5 h-3.5" /></span>
             <Search className="w-3.5 h-3.5 text-slate-400" />
             <select id="m3-buscador-columna" value={colBuscar} onChange={e => { setColBuscar(e.target.value); entradaBuscar.current?.focus(); }}
               title="Columna donde buscar" className="px-1.5 py-1 border border-slate-300 rounded-md bg-white text-[11px] max-w-[150px] cursor-pointer">
               <option value="todas">Todas las columnas</option>
               {COLUMNAS_FILTRO.map(c => <option key={c.key} value={c.key}>{c.titulo}</option>)}
             </select>
+            {columnaPorKey.get(colBuscar)?.tipo !== 'numero' && (
+              <select id="m3-buscador-op" value={opBuscar} onChange={e => { setOpBuscar(e.target.value as 'contains' | 'starts_with'); entradaBuscar.current?.focus(); }}
+                title="Condición" className="px-1 py-1 border border-slate-300 rounded-md bg-white text-[11px] cursor-pointer">
+                <option value="contains">contiene</option>
+                <option value="starts_with">empieza por</option>
+              </select>
+            )}
             <div className="relative">
               <input ref={entradaBuscar} id="m3-buscador-texto" value={textoBuscar} autoComplete="off"
                 onChange={e => { setTextoBuscar(e.target.value); setSugAbiertas(true); }}
@@ -1765,7 +1827,7 @@ export function MasterXlsSheetView({
                 <div id="m3-buscador-sugerencias" className="absolute left-0 top-full mt-1 w-[340px] max-h-[360px] overflow-y-auto bg-white border border-[#D5DEE2] rounded-lg shadow-xl py-1 z-[61]"
                   onMouseDown={e => e.preventDefault()}>
                   <div className="px-2.5 pb-1 text-[10px] text-slate-400 border-b border-slate-100">
-                    Top {sugerencias.length} {colBuscar === 'todas' ? 'valores' : `en ${columnaPorKey.get(colBuscar)?.titulo}`}{textoBuscar ? ` que contienen «${textoBuscar}»` : ''} · nº de partidas · clic = buscar, embudo = filtrar
+                    Top {sugerencias.length} {colBuscar === 'todas' ? 'valores' : `en ${columnaPorKey.get(colBuscar)?.titulo}`}{textoBuscar ? ` que ${opBuscar === 'starts_with' ? 'empiezan por' : 'contienen'} «${textoBuscar}»` : ''} · nº de partidas · clic = buscar, embudo = filtrar
                   </div>
                   {sugerencias.map((sg, k) => (
                     <div key={`${sg.col}|${sg.valor}`} data-sugerencia={sg.valor}
@@ -1791,20 +1853,48 @@ export function MasterXlsSheetView({
             <button type="button" title="Siguiente (Enter)" disabled={!hallados.length} onClick={() => irAHallado(posBuscar + 1)}
               className="p-1 rounded hover:bg-slate-100 disabled:opacity-40 cursor-pointer"><ChevronDown className="w-4 h-4" /></button>
             <button id="m3-buscador-filtrar" type="button" disabled={!textoBuscar.trim()}
-              title={colBuscar === 'todas' ? 'Filtrar la hoja con este texto (búsqueda de la barra) · Ctrl+Enter' : `Filtrar: ${columnaPorKey.get(colBuscar)?.titulo} ${columnaPorKey.get(colBuscar)?.tipo === 'numero' ? 'es igual a' : 'contiene'} «${textoBuscar}» · Ctrl+Enter`}
+              title={columnaPorKey.get(colBuscar)?.tipo === 'numero' ? `Filtrar: ${columnaPorKey.get(colBuscar)?.titulo} es igual a «${textoBuscar}» · Ctrl+Enter` : `Filtrar: ${colBuscar === 'todas' ? 'WBS, id.Orig, Activity ID o descripción' : columnaPorKey.get(colBuscar)?.titulo} ${resumenBuscador()} · Ctrl+Enter`}
               onClick={() => filtrarBuscador(textoBuscar, colBuscar)}
               className="flex items-center gap-1 px-2 py-1 rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 font-semibold hover:bg-indigo-100 disabled:opacity-40 cursor-pointer">
               <Filter className="w-3.5 h-3.5" /> Filtrar
             </button>
             {filtroDelBuscador && (
-              <button id="m3-buscador-quitar" type="button" title={colBuscar === 'todas' ? 'Quitar la búsqueda de la barra' : `Quitar el filtro de ${columnaPorKey.get(colBuscar)?.titulo}`}
-                onClick={() => (colBuscar === 'todas' ? setSearchTerm('') : ponerFiltro(colBuscar, null))}
+              <button id="m3-buscador-quitar" type="button" title={colBuscar === 'todas' ? 'Quitar el filtro de todas las columnas' : `Quitar el filtro de ${columnaPorKey.get(colBuscar)?.titulo}`}
+                onClick={() => (colBuscar === 'todas' ? setFiltroTodas(null) : ponerFiltro(colBuscar, null))}
                 className="px-1.5 py-1 rounded-md border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer text-[10.5px]">✕ filtro</button>
             )}
             <button type="button" title="Cerrar (Esc)" onClick={cerrarBuscador} className="p-1 rounded hover:bg-slate-100 cursor-pointer"><X className="w-4 h-4" /></button>
-            {textoBuscar && !hallados.length && (filtrosActivos.length > 0 || searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus !== 'all') && (
+            {textoBuscar && !hallados.length && (filtrosActivos.length > 0 || searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus !== 'all' || filtroTodas) && (
               <span className="text-[10px] text-amber-700">hay filtros activos</span>
             )}
+          </div>
+          {columnaPorKey.get(colBuscar)?.tipo !== 'numero' && (segundo ? (
+            <div id="m3-buscador-segundo" className="flex items-center gap-1.5 pl-[42px]">
+              <select id="m3-buscador-logica" value={segundo.logic} onChange={e => setSegundo(x => x && { ...x, logic: e.target.value as 'and' | 'or' })}
+                className="px-1 py-1 border border-slate-300 rounded-md bg-white text-[11px] font-bold cursor-pointer" title="Y: se cumplen las dos · O: basta una">
+                <option value="and">Y</option><option value="or">O</option>
+              </select>
+              <select id="m3-buscador-op2" value={segundo.op} onChange={e => setSegundo(x => x && { ...x, op: e.target.value as 'contains' | 'starts_with' })}
+                className="px-1 py-1 border border-slate-300 rounded-md bg-white text-[11px] cursor-pointer">
+                <option value="contains">contiene</option>
+                <option value="starts_with">empieza por</option>
+              </select>
+              <input id="m3-buscador-texto2" value={segundo.val} autoComplete="off" onChange={e => setSegundo(x => x && { ...x, val: e.target.value })}
+                onKeyDown={e => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); filtrarBuscador(textoBuscar, colBuscar); }
+                  else if (e.key === 'Enter') { e.preventDefault(); irAHallado(posBuscar + (e.shiftKey ? -1 : 1)); }
+                  else if (e.key === 'Escape') { e.preventDefault(); cerrarBuscador(); }
+                }}
+                placeholder="segundo término…" className="w-52 px-2 py-1 border border-slate-300 rounded-md outline-none focus:border-indigo-500 text-[12px]" />
+              <button type="button" onClick={() => setSegundo(null)} title="Quitar el segundo término" className="p-1 rounded hover:bg-slate-100 cursor-pointer text-slate-400"><X className="w-3.5 h-3.5" /></button>
+            </div>
+          ) : (
+            <div className="pl-[42px]">
+              <button id="m3-buscador-mas" type="button" onClick={() => setSegundo({ logic: 'and', op: 'contains', val: '' })}
+                className="text-[10.5px] text-indigo-600 hover:underline cursor-pointer" title="Añadir otra condición (Y / O)">+ Y / O otra condición</button>
+            </div>
+          ))}
           </div>
         )}
         <div className="flex-1 overflow-auto relative bg-white" onScroll={handleScroll}>
