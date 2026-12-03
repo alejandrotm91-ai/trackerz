@@ -36,6 +36,7 @@ import { aplicarNivelacion } from '../../utils/p6/nivelacion';
 import { ValorUdf } from './valorUdf';
 import { actualizarValorGanado, udfEvId, valoresGanados, valorGanadoPorTarea, indices, compararPlannedValue, aplicarPlannedValue, type ValorGanadoAct } from '../../utils/p6/valorGanado';
 import { planAFechaPorId, type HojaPG004 } from '../../utils/pg004';
+import { pctCosto, pctProgramado, textoPct } from '../../utils/p6/porcentajes';
 import { COLUMNAS_DEF, DialogoColumnas, NOMBRE_ESTADO, NOMBRE_RESTR, NOMBRE_TIPO, catalogoColumnas, valoresUdf, type ColumnaP6 } from './columnasP6';
 
 const FILA = 22;
@@ -335,7 +336,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const unidadesRsrc = React.useMemo(() => {
     const out = new Map<string, { b: number; a: number; r: number; cb: number; ca: number; cr: number }>();
     const tr = m?.xer.tablas.get('TASKRSRC');
-    if (!tr || !cols.some(c => /^[qc](Bud|Act|Rem|AtC)$/.test(c.id))) return out;
+    if (!tr || !cols.some(c => /^[qc](Bud|Act|Rem|AtC)$|^pctCost$|^avance$/.test(c.id))) return out;
     const de = (id: string) => out.get(id) ?? { b: 0, a: 0, r: 0, cb: 0, ca: 0, cr: 0 };
     const n = (t: typeof tr, f: string[], c: string) => Number(celda(t, f, c)) || 0;
     for (const f of tr.filas) {
@@ -393,6 +394,15 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     return m.task.filas.map(f => fuente[celda(m.task, f, 'task_code')] ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m, fuenteEf, lbUdf, lbGuardada, version, estadoCarga]);
+  // Schedule % Complete por fila de TASK con la línea base en uso (solo con la columna visible; `porcentajes.ts`)
+  const pctSchedPorAct = React.useMemo(() => {
+    if (!m || !lbPorAct || !cols.some(c => c.id === 'pctSched')) return null;
+    return m.task.filas.map((f, i) => {
+      const lb = lbPorAct[i];
+      return lb ? pctProgramado(m.calendarios.get(celda(m.task, f, 'clndr_id')), lb[0], lb[1], m.fechaDatos) : null;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m, lbPorAct, cols, version]);
   const cmpPorAct = React.useMemo(() => {
     if (!m || !cmpGuardada) return null;
     return m.task.filas.map(f => cmpGuardada.act[celda(m.task, f, 'task_code')] ?? null);
@@ -974,6 +984,19 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       case 'tf': txt = v.tf == null ? '' : dias(v.tf, v.hd); clase = critica ? 'text-red-600 font-semibold' : ''; break;
       case 'ff': txt = v.ff == null ? '' : dias(v.ff, v.hd); break;
       case 'avance': txt = v.avance ? `${Math.round(v.avance * 10) / 10}%` : ''; break;
+      case 'pctCost': {
+        const u = unidadesRsrc.get(v.id);
+        const p = u ? pctCosto(u.ca, u.cr) : null;
+        txt = textoPct(p);
+        if (u) title = `Cost % Complete = Actual ${u.ca.toLocaleString('en-US', { maximumFractionDigits: 2 })} ÷ At Completion ${(u.ca + u.cr).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+        break;
+      }
+      case 'pctSched': {
+        const r = pctSchedPorAct?.[v.i];
+        txt = textoPct(r?.pct);
+        title = r ? `Schedule % Complete: baseline ${fCorta(lbDatos?.[0])} → ${fCorta(lbDatos?.[1])} at the Data Date ${fCorta(m!.fechaDatos)}` : 'No baseline';
+        break;
+      }
       case 'varFin': txt = varFin == null ? '' : dias(varFin, v.hd); clase = varFin != null && varFin < 0 ? 'text-red-600' : varFin ? 'text-[#2B7F52]' : ''; title = lbDatos ? `Baseline ${fCorta(lbDatos[0])} → ${fCorta(lbDatos[1])}` : 'No baseline'; break;
       case 'varIni': { const vi = variacionFin(lbDatos?.[0], v.ini); txt = vi == null ? '' : dias(vi, v.hd); clase = vi != null && vi < 0 ? 'text-red-600' : vi ? 'text-[#2B7F52]' : ''; break; }
       case 'cmpIni': txt = fCorta(cmpPorAct?.[v.i]?.[0]); break;
@@ -1384,14 +1407,14 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const enRojo = React.useCallback((v: Vt) => (filtroEstado === 'longest' ? v.lp && v.estado !== 'TK_Complete' : v.tf != null && v.tf <= 0), [filtroEstado]);
   // Resumen de cada WBS para su barra (solo las actividades que pasan el filtro)
   const resumenWbs = React.useMemo(() => {
-    type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number; ev: number; hayEv: boolean; vg: ValorGanadoAct; hayVg: boolean };
+    type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number; ev: number; hayEv: boolean; vg: ValorGanadoAct; hayVg: boolean; sT: number; sD: number; hayS: boolean; fc: number; wc: number; fd: number; wd: number };
     const out = new Map<string, R>();
     if (!m) return out;
     const filtrandoR = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
     const mn = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.min(a, b));
     const mx = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.max(a, b));
     const ver = (n: Nodo): R => {
-      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false, vg: { pv: 0, ev: 0, ac: 0 }, hayVg: false };
+      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false, vg: { pv: 0, ev: 0, ac: 0 }, hayVg: false, sT: 0, sD: 0, hayS: false, fc: 0, wc: 0, fd: 0, wd: 0 };
       const juntar = (o: R) => {
         r.ini = mn(r.ini, o.ini); r.fin = mx(r.fin, o.fin);
         r.realIni = mn(r.realIni, o.realIni); r.realFin = mx(r.realFin, o.realFin);
@@ -1402,6 +1425,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         r.qb += o.qb; r.qa += o.qa; r.qr += o.qr; r.cb += o.cb; r.ca += o.ca; r.cr += o.cr; r.hayQ ||= o.hayQ;
         r.ev += o.ev; r.hayEv ||= o.hayEv;
         r.vg.pv += o.vg.pv; r.vg.ev += o.vg.ev; r.vg.ac += o.vg.ac; r.hayVg ||= o.hayVg;
+        r.sT += o.sT; r.sD += o.sD; r.hayS ||= o.hayS; r.fc += o.fc; r.wc += o.wc; r.fd += o.fd; r.wd += o.wd;
         if (o.tf != null && (r.tf == null || o.tf < r.tf)) { r.tf = o.tf; r.hdTf = o.hdTf; }
       };
       for (const h of n.hijos) juntar(ver(h));
@@ -1426,6 +1450,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         if (ev != null) { r.ev += ev; r.hayEv = true; }
         const vg = vgVivo?.get(v.id);
         if (vg) { r.vg.pv += vg.pv; r.vg.ev += vg.ev; r.vg.ac += vg.ac; r.hayVg = true; }
+        // Schedule % (Σ transcurrido ÷ Σ duración de línea base) y Physical % ponderado por Budgeted Cost (o duración)
+        const ps = pctSchedPorAct?.[v.i];
+        if (ps) { r.sT += ps.trans; r.sD += ps.dur; r.hayS = true; }
+        if (q && Math.abs(q.cb) > 0.005) { r.fc += q.cb * v.avance; r.wc += q.cb; }
+        else if (v.durO > 0) { r.fd += v.durO * v.avance; r.wd += v.durO; }
         // Las barras de trabajo resumen solo tareas (no hitos ni LOE), como P6
         if (v.tipo === 'TT_Mile' || v.tipo === 'TT_FinMile' || v.tipo === 'TT_LOE' || v.tipo === 'TT_WBS') continue;
         if (v.iniA && v.ini != null) {
@@ -1443,7 +1472,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     };
     arbol.raices.forEach(ver);
     return out;
-  }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc, evVivo, vgVivo]);
+  }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc, evVivo, vgVivo, pctSchedPorAct]);
   /**
    * «Cmp. Incr. Var.» de las bandas (decisión del 2-dic-2026): lo que añade el grupo a la desviación que le entra =
    * Cmp. Finish Var. de la banda (su fin más tardío contra el de la comparación, como las otras columnas) − la mayor
@@ -2125,7 +2154,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           <div className="sticky left-0 z-[5] flex items-center border-r border-[#9AA6AD]" style={{ width: ANCHO_IZQ, background: fondo, color: texto }}>
                             {(() => {
                               // La etiqueta ocupa las columnas iniciales sin total; el resto muestra el total de la banda
-                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC', `udf:${evUdf}`, 'evPV', 'evEV', 'evAC', 'evSV', 'evCV', 'evSPI', 'evCPI'].includes(id);
+                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC', `udf:${evUdf}`, 'evPV', 'evEV', 'evAC', 'evSV', 'evCV', 'evSPI', 'evCPI', 'avance', 'pctCost', 'pctSched'].includes(id);
                               let k = 0;
                               while (k < cols.length - 1 && !conTotal(cols[k].id)) k++;
                               if (k === 0) k = Math.min(2, cols.length);
@@ -2178,6 +2207,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                     const c2 = id === 'cBud' ? rs.cb : id === 'cAct' ? rs.ca : id === 'cRem' ? rs.cr : rs.ca + rs.cr;
                                     return c2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                                   }
+                                  case 'pctCost': return rs?.hayQ ? textoPct(pctCosto(rs.ca, rs.cr)) : '';
+                                  case 'pctSched': return rs?.hayS && rs.sD > 0 ? textoPct(rs.sT / rs.sD * 100) : '';
+                                  case 'avance': return rs && rs.wc > 0.005 ? textoPct(rs.fc / rs.wc) : rs && rs.wd > 0 ? textoPct(rs.fd / rs.wd) : '';
                                   case 'evPV': case 'evEV': case 'evAC': case 'evSV': case 'evCV': case 'evSPI': case 'evCPI': {
                                     // Earned Value de la banda: PV / EV / AC sumados de sus actividades que pasan los filtros; índices de los sumados
                                     if (!rs?.hayVg) return '';
