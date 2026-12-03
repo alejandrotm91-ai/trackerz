@@ -5,7 +5,7 @@
  * Todos consultan; solo el administrador edita, programa y guarda.
  */
 import React from 'react';
-import { ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert } from 'lucide-react';
 import { leerXer, escribirXer, codificarXer, decodificarXer, celda } from '../../utils/p6/xer';
 import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import type { Actividad, PlanillaItem } from '../../types';
@@ -25,6 +25,7 @@ import { DialogoCorte } from './corteP6';
 import { calcularCorte } from '../../utils/p6/corte';
 import { DialogoLlegadas } from './llegadasP6';
 import { DialogoSoloMaster } from './soloMasterP6';
+import { DialogoChequeo } from './chequeoP6';
 import { compararAtributosMaster, aplicarAtributosMaster } from '../../utils/p6/atributosMaster';
 import { useMasterVivo, FUENTE_LABEL } from '../../utils/masterLive';
 import { DialogoCalendarios } from './calendariosP6';
@@ -245,6 +246,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // Partidas de M₃ (borrador / nube / Excel), para el Actual Cost del Cut
   const m3 = useMasterVivo(actividadesMaster ?? [], undefined, verCorte);
   const [verSoloMaster, setVerSoloMaster] = React.useState(false);
+  const [verChequeo, setVerChequeo] = React.useState(false);
   const [verCalendarios, setVerCalendarios] = React.useState(false);
   const [verUso, setVerUso] = React.useState(true); // el panel Activity Usage se abre por defecto
   const [usoCfg, setUsoCfg] = React.useState<CfgUso>(CFG_USO_DEF);
@@ -1587,6 +1589,20 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             else mostrar(`M₃ Only: no activities created${errores.length ? ` (${errores.slice(0, 3).join('; ')})` : ''}.`);
           }} />
       )}
+      {verChequeo && m && (
+        <DialogoChequeo m={m} editable={editable} version={version}
+          onIr={i => { setVerChequeo(false); setVista('actividades'); irAActividad(i); }} onCerrar={() => setVerChequeo(false)}
+          onAplicar={cambiosCh => {
+            const mm = modelo.current;
+            if (!mm || !editable) return;
+            const log = [...cambios];
+            for (const c of cambiosCh) editarActividad(mm, c.i, c.campo === 'durOriginal' ? { durOriginal: c.nuevoH } : { durRestante: c.nuevoH }, log);
+            marcarCambio(log);
+            programar();
+            setVerChequeo(false);
+            mostrar(`Equipment checks: ${cambiosCh.length} durations changed and rescheduled. Review them and press Save to keep them.`);
+          }} />
+      )}
       {verLlegadas && m && (
         <DialogoLlegadas m={m} editable={editable} version={version}
           onIr={i => { setVerLlegadas(false); setVista('actividades'); irAActividad(i); }} onCerrar={() => setVerLlegadas(false)}
@@ -2357,6 +2373,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verSoloMaster ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#312E81] hover:bg-white hover:border-[#8A8FC9]'}`}>
               <FilePlus2 className="w-5 h-5" />
               <span className="text-[8.5px] leading-none text-[#4A4A4A] text-center">M₃ Only</span>
+            </button>
+            <button id="p6-chequeos" onClick={() => { setVista('actividades'); setVerChequeo(true); }} title="Checks: incoherences of the equipment families .D / .E / .F (remaining too short for its %, installation shorter than its HH, out of sequence, remaining work waiting, D → E → F order)"
+              className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verChequeo ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#312E81] hover:bg-white hover:border-[#8A8FC9]'}`}>
+              <ShieldAlert className="w-5 h-5" />
+              <span className="text-[8.5px] leading-none text-[#4A4A4A]">Checks</span>
             </button>
             <button id="p6-calendarios" onClick={() => setVerCalendarios(true)} title="Calendars: the project calendars (work week, holidays and how many activities use each)"
               className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verCalendarios ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#312E81] hover:bg-white hover:border-[#8A8FC9]'}`}>
