@@ -189,6 +189,8 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
   // el gráfico visible tomaba el brillo y los rellenos del oculto y no dibujaba la línea del total.
   const svgId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [showTotal, setShowTotal] = useState<boolean>(true);
+  /** Serie elegida en el gráfico (los botones la filtran): ambas apiladas, solo Directo o solo Indirecto. */
+  const serieSel: 'total' | 'directo' | 'indirecto' = tipoFilter === 'Directo' || (showDirecto && !showIndirecto) ? 'directo' : tipoFilter === 'Indirecto' || (!showDirecto && showIndirecto) ? 'indirecto' : 'total';
   // Hovered Point index for Tooltip
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -1064,67 +1066,33 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
       {/* Interactive Legend & Series Toggles */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-1">
         <div className="flex flex-wrap items-center gap-3">
-          {/* Total Line Toggle */}
-          <button
-            onClick={() => setShowTotal(!showTotal)}
-            className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-all cursor-pointer font-semibold ${
-              showTotal
-                ? 'bg-[#EEF0FB] border-[#C5BDF7] text-[#312E81] shadow-2xs'
-                : 'bg-[#F5F8F9] border-[#D5DEE2] text-[#5A6A74] opacity-60'
-            }`}
-            title="Activar / Desactivar línea de Personal Total"
-          >
-            <div className="w-3 h-3 rounded-full bg-[#312E81] flex items-center justify-center">
-              {showTotal && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-            </div>
-            <span>Personal Total</span>
-          </button>
-
-          {/* Directo Line Toggle */}
-          <button
-            onClick={() => {
-              if (tipoFilter === 'Indirecto') {
-                setTipoFilter('all');
-                setShowDirecto(true);
-              } else {
-                setShowDirecto(!showDirecto);
-              }
-            }}
-            className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-all cursor-pointer font-semibold ${
-              showDirecto && tipoFilter !== 'Indirecto'
-                ? 'bg-[#EEF0FB] border-[#A5B4FC] text-[#312E81] shadow-2xs'
-                : 'bg-[#F5F8F9] border-[#D5DEE2] text-[#5A6A74] opacity-60'
-            }`}
-            title="Activar / Desactivar línea de Personal Directo (Obra y Campo)"
-          >
-            <div className="w-3 h-3 rounded-full bg-[#312E81] flex items-center justify-center">
-              {showDirecto && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-            </div>
-            <span>Personal Directo</span>
-          </button>
-
-          {/* Indirecto Line Toggle */}
-          <button
-            onClick={() => {
-              if (tipoFilter === 'Directo') {
-                setTipoFilter('all');
-                setShowIndirecto(true);
-              } else {
-                setShowIndirecto(!showIndirecto);
-              }
-            }}
-            className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-all cursor-pointer font-semibold ${
-              showIndirecto && tipoFilter !== 'Directo'
-                ? 'bg-slate-50 border-[#A5B4FC] text-[#272466] shadow-2xs'
-                : 'bg-[#F5F8F9] border-[#D5DEE2] text-[#5A6A74] opacity-60'
-            }`}
-            title="Activar / Desactivar línea de Personal Indirecto (Campamento, Bodega, Puertas)"
-          >
-            <div className="w-3 h-3 rounded-full bg-[#A5B4FC] flex items-center justify-center">
-              {showIndirecto && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-            </div>
-            <span>Personal Indirecto</span>
-          </button>
+          {/* Serie a mostrar (decisión del 3-dic-2026): cada botón FILTRA el gráfico a esa serie —Total = Directo + Indirecto
+              apilados; Directo = solo Directo; Indirecto = solo Indirecto—, en vez de quitarla */}
+          {([
+            ['total', 'Personal Total', '#312E81', 'Directo + Indirecto apilados, con el total arriba'],
+            ['directo', 'Personal Directo', '#312E81', 'Solo el personal Directo (Obra y Campo)'],
+            ['indirecto', 'Personal Indirecto', '#A5B4FC', 'Solo el personal Indirecto (Campamento, Bodega, Puertas)'],
+          ] as const).map(([k, etq, color, tt]) => {
+            const activo = serieSel === k;
+            return (
+              <button key={k} data-serie-personal={k} aria-pressed={activo} title={tt}
+                onClick={() => {
+                  setShowTotal(true);
+                  setShowDirecto(k !== 'indirecto');
+                  setShowIndirecto(k !== 'directo');
+                  // Si la pestaña está filtrada a un tipo, el gráfico no podría mostrar el otro: se quita ese filtro
+                  if ((k === 'directo' && tipoFilter === 'Indirecto') || (k === 'indirecto' && tipoFilter === 'Directo') || (k === 'total' && tipoFilter !== 'all')) setTipoFilter('all');
+                }}
+                className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-all cursor-pointer font-semibold ${
+                  activo ? 'bg-[#312E81] border-[#312E81] text-white shadow-2xs' : 'bg-white border-[#D5DEE2] text-[#5A6A74] hover:bg-[#F5F8F9]'
+                }`}>
+                {k === 'total'
+                  ? <span className="flex"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: '#312E81', outline: activo ? '1px solid #fff' : undefined }} /><span className="w-2.5 h-2.5 rounded-sm -ml-0.5" style={{ background: '#A5B4FC' }} /></span>
+                  : <span className="w-2.5 h-2.5 rounded-sm" style={{ background: color, outline: activo ? '1px solid #fff' : undefined }} />}
+                <span>{etq}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="text-[11px] text-[#5A6A74] font-medium">
@@ -1328,10 +1296,10 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
                   <rect x={x} y={base - hDir - hInd} width={ancho} height={hInd} fill={COLOR_INDIRECTO} fillOpacity={isHovered || isSelected ? 1 : 0.95}
                     rx="3" stroke={isSelected ? '#14212A' : 'none'} strokeWidth="1" />
                 )}
-                {verEtiquetas && hDir >= 14 && (
+                {verEtiquetas && hDir >= 14 && hInd > 0 && (
                   <text x={x + ancho / 2} y={base - hDir / 2 + 3.5} fontSize="9.5" fill="#ffffff" fontWeight="700" textAnchor="middle" pointerEvents="none">{vDir.toFixed(metricMode === 'promedio' ? 1 : 0)}</text>
                 )}
-                {verEtiquetas && hInd >= 14 && (
+                {verEtiquetas && hInd >= 14 && hDir > 0 && (
                   <text x={x + ancho / 2} y={base - hDir - hInd / 2 + 3.5} fontSize="9.5" fill="#1E1B4B" fontWeight="700" textAnchor="middle" pointerEvents="none">{vInd.toFixed(metricMode === 'promedio' ? 1 : 0)}</text>
                 )}
                 {showTotal && total > 0 && (verEtiquetas || isHovered || isSelected) && (
