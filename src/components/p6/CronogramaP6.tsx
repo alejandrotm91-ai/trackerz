@@ -33,6 +33,7 @@ import { DialogoCuadrillas, useMatrizPersonal } from './cuadrillasP6';
 import { estimarCuadrillas, POR_DEFECTO } from '../../utils/p6/cuadrillas';
 import { CUADRILLA_DISCIPLINA, FACTOR_LOCAL, esPrecomEq, rendimientoDe, type Disciplina } from '../../utils/p6/rendimientos';
 import { aplicarNivelacion } from '../../utils/p6/nivelacion';
+import { actualizarValorGanado, udfEvId, valoresGanados } from '../../utils/p6/valorGanado';
 import { COLUMNAS_DEF, DialogoColumnas, NOMBRE_ESTADO, NOMBRE_RESTR, NOMBRE_TIPO, catalogoColumnas, valoresUdf, type ColumnaP6 } from './columnasP6';
 
 const FILA = 22;
@@ -359,6 +360,14 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const udfVals = React.useMemo(() => valoresUdf(m, cols.map(c => c.id)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [m, cols, version]);
+  // «Earned Value Cost Calc.» (valor ganado = Budgeted Total Cost × Performance % Complete, `valorGanado.ts`):
+  // la columna se calcula en vivo y las bandas suman sus actividades; el campo del XER se pone al día en F9, Save y Export
+  const evUdf = React.useMemo(() => udfEvId(m),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [m, estadoCarga]);
+  const evVivo = React.useMemo(() => (m && evUdf && cols.some(c => c.id === `udf:${evUdf}`) ? valoresGanados(m) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [m, cols, version, evUdf]);
 
   const calBase = m ? (m.calendarios.values().next().value ?? null) : null;
   // ── Línea base por actividad (por ID de actividad) ──
@@ -855,6 +864,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     if (!mm || !editable) return;
     const t0 = performance.now();
     const r = programarYEscribir(mm);
+    actualizarValorGanado(mm);
     setPendienteF9(false);
     setSinGuardar(true);
     refrescar();
@@ -979,7 +989,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       case 'uA': txt = num('act_work_qty'); break;
       case 'uR': txt = num('remain_work_qty'); break;
       default:
-        if (c.id.startsWith('udf:')) {
+        if (evVivo && c.id === `udf:${evUdf}`) {
+          const ev = evVivo.get(v.id);
+          txt = ev == null ? '' : ev.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          title = 'Earned Value = Budgeted Total Cost × Performance % Complete';
+        } else if (c.id.startsWith('udf:')) {
           const val = udfVals.get(c.id.slice(4))?.get(v.id) ?? '';
           txt = /^\d{4}-\d{2}-\d{2}/.test(val) ? fCorta(aMinutos(val)) : val && c.der ? (Number(val) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 }) : val;
           title = val;
@@ -992,6 +1006,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
 
   const exportar = () => {
     if (!m) return;
+    actualizarValorGanado(m);
     const bytes = codificarXer(escribirXer(m.xer));
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
     const a = document.createElement('a');
@@ -1005,6 +1020,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     if (!m || !editable) return;
     setOcupado('Saving to the cloud…');
     try {
+      actualizarValorGanado(m);
       const nueva = await guardarXerEnNube(escribirXer(m.xer), {
         nombre: nombreArchivo || `${proyecto}.xer`,
         proyecto,
@@ -1318,14 +1334,14 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const enRojo = React.useCallback((v: Vt) => (filtroEstado === 'longest' ? v.lp && v.estado !== 'TK_Complete' : v.tf != null && v.tf <= 0), [filtroEstado]);
   // Resumen de cada WBS para su barra (solo las actividades que pasan el filtro)
   const resumenWbs = React.useMemo(() => {
-    type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number };
+    type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number; ev: number; hayEv: boolean };
     const out = new Map<string, R>();
     if (!m) return out;
     const filtrandoR = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
     const mn = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.min(a, b));
     const mx = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.max(a, b));
     const ver = (n: Nodo): R => {
-      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8 };
+      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false };
       const juntar = (o: R) => {
         r.ini = mn(r.ini, o.ini); r.fin = mx(r.fin, o.fin);
         r.realIni = mn(r.realIni, o.realIni); r.realFin = mx(r.realFin, o.realFin);
@@ -1334,6 +1350,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         r.lbIni = mn(r.lbIni, o.lbIni); r.lbFin = mx(r.lbFin, o.lbFin);
         r.cmpIni = mn(r.cmpIni, o.cmpIni); r.cmpFin = mx(r.cmpFin, o.cmpFin);
         r.qb += o.qb; r.qa += o.qa; r.qr += o.qr; r.cb += o.cb; r.ca += o.ca; r.cr += o.cr; r.hayQ ||= o.hayQ;
+        r.ev += o.ev; r.hayEv ||= o.hayEv;
         if (o.tf != null && (r.tf == null || o.tf < r.tf)) { r.tf = o.tf; r.hdTf = o.hdTf; }
       };
       for (const h of n.hijos) juntar(ver(h));
@@ -1354,6 +1371,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         // Subtotales de unidades (asignaciones de recursos)
         const q = unidadesRsrc.get(v.id);
         if (q) { r.qb += q.b; r.qa += q.a; r.qr += q.r; r.cb += q.cb; r.ca += q.ca; r.cr += q.cr; r.hayQ = true; }
+        const ev = evVivo?.get(v.id);
+        if (ev != null) { r.ev += ev; r.hayEv = true; }
         // Las barras de trabajo resumen solo tareas (no hitos ni LOE), como P6
         if (v.tipo === 'TT_Mile' || v.tipo === 'TT_FinMile' || v.tipo === 'TT_LOE' || v.tipo === 'TT_WBS') continue;
         if (v.iniA && v.ini != null) {
@@ -1371,7 +1390,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     };
     arbol.raices.forEach(ver);
     return out;
-  }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc]);
+  }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc, evVivo]);
   /**
    * «Cmp. Incr. Var.» de las bandas (decisión del 2-dic-2026): lo que añade el grupo a la desviación que le entra =
    * Cmp. Finish Var. de la banda (su fin más tardío contra el de la comparación, como las otras columnas) − la mayor
@@ -2050,7 +2069,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           <div className="sticky left-0 z-[5] flex items-center border-r border-[#9AA6AD]" style={{ width: ANCHO_IZQ, background: fondo, color: texto }}>
                             {(() => {
                               // La etiqueta ocupa las columnas iniciales sin total; el resto muestra el total de la banda
-                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC'].includes(id);
+                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC', `udf:${evUdf}`].includes(id);
                               let k = 0;
                               while (k < cols.length - 1 && !conTotal(cols[k].id)) k++;
                               if (k === 0) k = Math.min(2, cols.length);
@@ -2103,7 +2122,10 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                     const c2 = id === 'cBud' ? rs.cb : id === 'cAct' ? rs.ca : id === 'cRem' ? rs.cr : rs.ca + rs.cr;
                                     return c2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                                   }
-                                  default: return '';
+                                  default:
+                                    // Valor ganado del grupo: suma de sus actividades que pasan los filtros
+                                    if (evUdf && id === `udf:${evUdf}` && rs?.hayEv) return rs.ev.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                                    return '';
                                 }
                               };
                               return (

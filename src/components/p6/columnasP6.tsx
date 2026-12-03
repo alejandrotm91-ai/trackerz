@@ -97,7 +97,7 @@ export function catalogoColumnas(m: ModeloP6 | null): ColumnaP6[] {
         id: `udf:${celda(tipos, f, 'udf_type_id')}`,
         titulo: celda(tipos, f, 'udf_type_label') || celda(tipos, f, 'udf_type_name'),
         grupo: 'User Defined',
-        ancho: tipo === 'FT_TEXT' ? 130 : 78,
+        ancho: tipo === 'FT_TEXT' ? 130 : tipo === 'FT_MONEY' ? 100 : 78,
         der: tipo !== 'FT_TEXT',
       });
     }
