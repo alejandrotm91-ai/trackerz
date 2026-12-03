@@ -10,7 +10,7 @@ import { celda } from '../../utils/p6/xer';
 import type { ModeloP6 } from '../../utils/p6/modelo';
 import { CAMPOS_AGRUPACION, valorCampo, type CampoAgrupacion, type Clasificacion } from '../../utils/p6/vistaEjecucion';
 import { faseDe, type FaseUso } from '../../utils/p6/uso';
-import { buscarMejor, diagnosticar, histograma, meses, negativas, peorHolgura, picoYDesv, proponer, type Diagnostico, type Propuesta } from '../../utils/p6/nivelacion';
+import { atrasoLB, bloquesInstalacion, buscarMejor, diagnosticar, histograma, meses, negativas, peorHolgura, picoYDesv, proponer, type Diagnostico, type Propuesta } from '../../utils/p6/nivelacion';
 import type { Actividad } from '../../types';
 
 const MES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -21,18 +21,26 @@ const fCorta = (t: number | null | undefined) => {
 };
 const FASES: [FaseUso | '', string][] = [['', 'Any phase'], ['procura', 'Procurement'], ['flete', 'Freight'], ['montaje', 'Installation'], ['construccion', 'Construction']];
 
-export interface FiltroNivel { subc: string; scap: string; fase: FaseUso | ''; grupo: CampoAgrupacion; tipo: CampoAgrupacion }
-const POR_DEFECTO: FiltroNivel = { subc: 'CMO', scap: 'Compuertas', fase: 'montaje', grupo: 'cap', tipo: 'unit' };
+/** «bloque» = bloque de instalación por la WBS (`bloquesInstalacion`, p. ej. 3.4.1 Trampa de Rocas); si no, un campo. */
+export interface FiltroNivel { subc: string; scap: string; fase: FaseUso | ''; grupo: CampoAgrupacion | 'bloque'; tipo: CampoAgrupacion }
+const POR_DEFECTO: FiltroNivel = { subc: 'CMO', scap: 'Compuertas', fase: 'montaje', grupo: 'bloque', tipo: 'unit' };
+const CLAVE_LS = 'p6.nivel.v2';
 
 export const DialogoNivelacion: React.FC<{
   m: ModeloP6; clasif: Map<string, Clasificacion>; master: Map<string, Actividad>; editable: boolean; version: number;
+  /** Línea base en uso por fila de TASK ([inicio, fin] en minutos), la del botón Baseline. */
+  lineaBase?: ([number | null, number | null] | null)[] | null;
   onAplicar: (prop: Propuesta, resumen: string) => void; onIr: (i: number) => void; onCerrar: () => void;
-}> = ({ m, clasif, master, editable, version, onAplicar, onIr, onCerrar }) => {
-  const [f, setF] = React.useState<FiltroNivel>(() => { try { return { ...POR_DEFECTO, ...JSON.parse(localStorage.getItem('p6.nivel') || '{}') }; } catch { return POR_DEFECTO; } });
-  React.useEffect(() => { try { localStorage.setItem('p6.nivel', JSON.stringify(f)); } catch { /* sin almacenamiento */ } }, [f]);
+}> = ({ m, clasif, master, editable, version, lineaBase, onAplicar, onIr, onCerrar }) => {
+  const [f, setF] = React.useState<FiltroNivel>(() => { try { return { ...POR_DEFECTO, ...JSON.parse(localStorage.getItem(CLAVE_LS) || '{}') }; } catch { return POR_DEFECTO; } });
+  React.useEffect(() => { try { localStorage.setItem(CLAVE_LS, JSON.stringify(f)); } catch { /* sin almacenamiento */ } }, [f]);
   const t = m.task;
   const cod = (i: number) => celda(t, t.filas[i], 'task_code');
   const campo = React.useCallback((i: number, k: CampoAgrupacion) => { const c = celda(t, t.filas[i], 'task_code'); return valorCampo(master.get(c), k, clasif.get(c)); }, [t, master, clasif]);
+  // Bloque de instalación por la WBS (el padre del WBS «Compuertas…» de cada actividad); sin él, el CAP
+  const bloques = React.useMemo(() => bloquesInstalacion(m, f.scap), [m, f.scap, version]);
+  const grupoDe = React.useCallback((i: number) => (f.grupo === 'bloque' ? bloques(i) ?? campo(i, 'cap') : campo(i, f.grupo)), [f.grupo, bloques, campo]);
+  const blFinDe = React.useCallback((i: number) => lineaBase?.[i]?.[1] ?? null, [lineaBase]);
   // Valores existentes para los desplegables
   const valores = React.useMemo(() => {
     const subc = new Map<string, number>(), scap = new Map<string, number>();
@@ -81,15 +89,19 @@ export const DialogoNivelacion: React.FC<{
   const [ocupado, setOcupado] = React.useState(false);
   const [res, setRes] = React.useState<{ d: Diagnostico; prop: Propuesta; auto: { n: number; tope: number } | null; viable: boolean; alcanzado: boolean; vale: boolean; manual: boolean } | null>(null);
   /** ¿Merece la pena? Termina antes (o igual), no retrasa el proyecto y no empeora la holgura. */
-  const valeLaPena = (d: Diagnostico, p: Propuesta) => p.despues.finConjunto <= d.antes.finConjunto + 1 && p.despues.finProyecto <= d.antes.finProyecto + 1
-    && negativas(p.despues) <= negativas(d.antes) && peorHolgura(p.despues) >= peorHolgura(d.antes) - 240;
+  const valeLaPena = (d: Diagnostico, p: Propuesta) => {
+    const lbA = new Set(atrasoLB(d, d.antes).tarde);
+    return p.despues.finConjunto <= d.antes.finConjunto + 1 && p.despues.finProyecto <= d.antes.finProyecto + 1
+      && negativas(p.despues) <= negativas(d.antes) && peorHolgura(p.despues) >= peorHolgura(d.antes) - 240
+      && atrasoLB(d, p.despues).tarde.every(i => lbA.has(i));
+  };
   const [manual, setManual] = React.useState<{ n: number; tope: string }>({ n: 3, tope: '' });
   const [verEnlaces, setVerEnlaces] = React.useState(false);
   const analizar = (op?: { n: number; tope: number }) => {
     setOcupado(true);
     window.setTimeout(() => {
       try {
-        const d = diagnosticar(m, conjunto, i => campo(i, f.grupo), i => campo(i, f.tipo));
+        const d = diagnosticar(m, conjunto, grupoDe, i => campo(i, f.tipo), blFinDe);
         if (op) {
           const prop = proponer(m, d, { cuadrillas: op.n, tope: op.tope });
           const vale = valeLaPena(d, prop);
@@ -154,7 +166,8 @@ export const DialogoNivelacion: React.FC<{
               {FASES.map(([k, etq]) => <option key={k} value={k}>{etq}</option>)}
             </select>
             <span className="text-[#5A6A74]">· structure</span>
-            <select value={f.grupo} onChange={e => setF({ ...f, grupo: e.target.value as CampoAgrupacion })} className={sel} title="A crew installs a whole structure of this field continuously">
+            <select value={f.grupo} onChange={e => setF({ ...f, grupo: e.target.value as FiltroNivel['grupo'] })} className={sel} title="Installation block: a crew installs a whole block continuously and crew links are only created inside a block">
+              <option value="bloque">Installation block (WBS)</option>
               {CAMPOS_AGRUPACION.map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
             </select>
             <span className="text-[#5A6A74]">· type</span>
@@ -180,6 +193,9 @@ export const DialogoNivelacion: React.FC<{
               leveling the monthly Remaining Units within float. Priority 1 is total float: every activity must end with float ≥ 0, or at its own
               limit when its equipment arrives so late that not even unlimited crews could reach 0. Then it must not delay the set or the project,
               and among those options (1–8 crews, several monthly caps and levels of structure continuity) it keeps the flattest. Durations are never changed.
+              Baseline and links: only activities of this set are linked to each other, only inside the same installation block (the WBS of the
+              structure, e.g. 3.4.1 Trampa de Rocas) and only when the next one's equipment is already on site; what is late against its baseline
+              finish goes first, nothing that meets its baseline may lose it, and recovering baseline is reason enough to apply.
             </div>
           )}
           {res && graf && (
@@ -199,17 +215,18 @@ export const DialogoNivelacion: React.FC<{
                   className="px-2 py-1 border border-[#B5B5B5] rounded bg-white hover:bg-[#F5F8F9] cursor-pointer">Recalculate</button>
                 <span className="text-[#5A6A74] pb-1">{res.auto ? `Best found: ${res.auto.n} crews${isFinite(res.auto.tope) ? `, cap ${res.auto.tope}/month` : ''}` : ''}</span>
                 {!res.vale
-                  ? <span className="text-red-600 font-semibold pb-1">Not worth leveling: {res.manual ? 'this option does not finish' : 'no tested crew option finishes'} the set by {fCorta(res.d.antes.finConjunto)} (current logic) with a flatter monthly workload, without delaying the project or worsening float. Shown only for reference; it cannot be applied.</span>
+                  ? <span className="text-red-600 font-semibold pb-1">Not worth leveling: {res.manual ? 'this option does not finish' : 'no tested crew option finishes'} the set by {fCorta(res.d.antes.finConjunto)} (current logic) with a flatter monthly workload or less baseline delay, without delaying the project, worsening float or making on-baseline activities late. Shown only for reference; it cannot be applied.</span>
                   : res.prop.deficit.length === 0
                   ? <span className="text-[#2B7F52] font-semibold pb-1">Float target met: every activity ≥ 0{res.d.limitantes.length ? `, except ${res.d.limitantes.length} that arrive too late (at their limit)` : ''}.</span>
                   : <span className="text-red-600 font-semibold pb-1">{res.prop.deficit.length} activities stay below their float target{res.alcanzado ? '' : ' (best reachable by resequencing)'}: {res.prop.deficit.slice(0, 6).map(cod).join(', ')}{res.prop.deficit.length > 6 ? '…' : ''}</span>}
               </div>
-              <div className="grid grid-cols-6 gap-2">
+              <div className="grid grid-cols-7 gap-2">
                 {metrica('Peak month (units)', graf.pa.pico.toFixed(1), graf.pb.pico.toFixed(1), graf.pb.pico < graf.pa.pico - 0.05 ? true : graf.pb.pico > graf.pa.pico + 0.05 ? false : null)}
                 {metrica('Std. dev. (units/month)', graf.pa.desv.toFixed(1), graf.pb.desv.toFixed(1), graf.pb.desv < graf.pa.desv - 0.05 ? true : graf.pb.desv > graf.pa.desv + 0.05 ? false : null)}
                 {metrica('Set finish', fCorta(res.d.antes.finConjunto), fCorta(res.prop.despues.finConjunto), res.prop.despues.finConjunto < res.d.antes.finConjunto ? true : res.prop.despues.finConjunto > res.d.antes.finConjunto ? false : null)}
                 {(() => { const neg = (h: Map<number, number | null>) => [...h.values()].filter(v => v != null && v < -240).length; const a = neg(res.d.antes.holgura), b = neg(res.prop.despues.holgura); return metrica('Activities with TF < 0', String(a), String(b), b < a ? true : b > a ? false : null); })()}
                 {metrica('Worst total float', tfTxt(peorHolgura(res.d.antes)), tfTxt(peorHolgura(res.prop.despues)), peorHolgura(res.prop.despues) > peorHolgura(res.d.antes) ? true : peorHolgura(res.prop.despues) < peorHolgura(res.d.antes) ? false : null)}
+                {(() => { const a = atrasoLB(res.d, res.d.antes), b = atrasoLB(res.d, res.prop.despues); return metrica('Late vs baseline (act. · days)', `${a.tarde.length} · ${Math.round(a.dias)}`, `${b.tarde.length} · ${Math.round(b.dias)}`, b.tarde.length < a.tarde.length || b.dias < a.dias - 1 ? true : b.tarde.length > a.tarde.length || b.dias > a.dias + 1 ? false : null); })()}
                 {metrica('Project finish', fCorta(res.d.antes.finProyecto), fCorta(res.prop.despues.finProyecto), res.prop.despues.finProyecto < res.d.antes.finProyecto ? true : res.prop.despues.finProyecto > res.d.antes.finProyecto ? false : null)}
               </div>
               {res.d.limitantes.length > 0 && (
@@ -235,16 +252,23 @@ export const DialogoNivelacion: React.FC<{
                     <table className="w-full text-[10.5px]">
                       <tbody>
                         {s.map((x, n) => {
-                          const g = campo(x.i, f.grupo);
-                          const nuevoGrupo = n === 0 || campo(s[n - 1].i, f.grupo) !== g;
+                          const g = grupoDe(x.i);
+                          const nuevoGrupo = n === 0 || grupoDe(s[n - 1].i) !== g;
+                          // Fin de línea base − fin (días calendario; negativo = tarde), antes → después
+                          const bl = blFinDe(x.i);
+                          const vlb = (fin: number | undefined) => (bl == null || fin == null ? null : Math.round((bl - fin) / 1440));
+                          const va = vlb(res.d.antes.fin.get(x.i)), vb = vlb(res.prop.despues.fin.get(x.i));
                           return (
                             <React.Fragment key={x.i}>
-                              {nuevoGrupo && <tr><td colSpan={4} className="px-2 pt-1 font-semibold text-[#312E81]">{g || '(no structure)'}</td></tr>}
+                              {nuevoGrupo && <tr><td colSpan={5} className="px-2 pt-1 font-semibold text-[#312E81]">{g || '(no structure)'}</td></tr>}
                               <tr className="hover:bg-[#F5F8F9] cursor-pointer" onClick={() => onIr(x.i)} title={celda(t, t.filas[x.i], 'task_name')}>
                                 <td className="pl-3 pr-1 whitespace-nowrap">{fCorta(x.ini)}</td>
                                 <td className="px-1 font-mono">{cod(x.i)}</td>
-                                <td className="px-1 truncate max-w-[120px]">{campo(x.i, f.tipo)}</td>
+                                <td className="px-1 truncate max-w-[84px]">{campo(x.i, f.tipo)}</td>
                                 <td className="px-1 text-right whitespace-nowrap" title="Total float before → after (days)">{diasDe(x.i, res.d.antes.holgura.get(x.i))} → {diasDe(x.i, res.prop.despues.holgura.get(x.i))}</td>
+                                <td className="px-1 text-right whitespace-nowrap" title={bl == null ? 'No baseline' : `Baseline finish ${fCorta(bl)} − finish, calendar days (negative = late): before → after`}>
+                                  {vb == null ? '' : <>BL <span className={va != null && va < 0 ? 'text-red-600' : ''}>{va}</span> → <span className={vb < 0 ? 'text-red-600' : 'text-[#2B7F52]'}>{vb}</span></>}
+                                </td>
                               </tr>
                             </React.Fragment>
                           );
@@ -260,6 +284,8 @@ export const DialogoNivelacion: React.FC<{
                   Logic changes: remove {res.prop.quitar.length} crew links · add {res.prop.agregar.filter(r => r.motivo === 'crew').length} ({res.prop.agregar.filter(r => r.lag > 0).length} with lag for leveling)
                   {res.prop.agregar.some(r => r.motivo === 'close') ? ` · close ${res.prop.agregar.filter(r => r.motivo === 'close').length} open ends` : ''}
                   {res.prop.omitidos.length ? ` · ${res.prop.omitidos.length} skipped (would create a loop)` : ''}
+                  {res.prop.otroBloque ? ` · ${res.prop.otroBloque} crew moves to another block (not linked)` : ''}
+                  {res.prop.sinLlegada ? ` · ${res.prop.sinLlegada} not linked (equipment not yet on site)` : ''}
                 </button>
                 {res.prop.abiertas.length > 0 && <div className="text-red-600 mt-1">Still without successor: {res.prop.abiertas.map(cod).join(', ')}</div>}
                 {verEnlaces && (

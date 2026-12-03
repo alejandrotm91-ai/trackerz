@@ -1619,7 +1619,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       )}
 
       {verNivel && m && (
-        <DialogoNivelacion m={m} clasif={clasifXer} master={idxMaster} editable={editable} version={version}
+        <DialogoNivelacion m={m} clasif={clasifXer} master={idxMaster} editable={editable} version={version} lineaBase={lbPorAct}
           onIr={i => { setVerNivel(false); setVista('actividades'); irAActividad(i); }}
           onCerrar={() => setVerNivel(false)}
           onAplicar={(prop, resumen) => {

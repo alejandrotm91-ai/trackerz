@@ -10,6 +10,12 @@
  *     estructura completa (CAP) y la instala de continuo; solo la deja si lo que falta no llega pronto.
  *     Dentro de una estructura, primero lo que llega antes y del mismo tipo (Unit) seguido.
  *  4. Cada cuadrilla queda como una cadena FS. Se evita crear ciclos y se marcan los extremos abiertos.
+ *     Enlaces de cuadrilla (decisión del 3-dic-2026): solo entre actividades del conjunto, del MISMO bloque
+ *     de instalación (estructura/CAP, p. ej. la Trampa de Rocas) y solo si el equipo de la sucesora ya está
+ *     en obra cuando termina la predecesora; una cuadrilla que pasa a otro bloque no deja enlace.
+ *  5. Línea base: lo que va tarde respecto de su fin de línea base es lo más urgente (prioridad por su
+ *     inicio de línea base); una opción no puede dejar fuera de línea base algo que la cumplía y vale la pena
+ *     también si recupera línea base aunque no aplane el histograma.
  *
  * Todo se calcula sin tocar el modelo (vista previa); `aplicarNivelacion` escribe los cambios.
  */
@@ -27,9 +33,64 @@ export interface ElementoNivel {
   tipo: string;        // tipo de equipo (Unit)
   dur: number;         // duración restante (minutos de trabajo)
   cant: number;        // unidades restantes (Remaining Units)
+  blFin: number | null; // fin de línea base (minutos) o null
 }
 
 export interface NuevaRel { pred: number; succ: number; tipo: Rel['tipo']; lag: number; motivo: 'crew' | 'close' }
+
+/**
+ * Bloque de instalación de cada actividad por la WBS (decisión del 3-dic-2026): la estructura donde está el
+ * equipo, p. ej. «3.4.1 Trampa de Rocas» para 3.4.1.7.F (… › 3.4.1 Trampa de Rocas › A Compuertas › 1 Compuerta…).
+ * Es el padre del WBS más alto de la actividad cuyo nombre contiene el SCAP del conjunto (sin la «s» final:
+ * «Compuertas» → «compuerta»). Sin ese WBS, null (se usa el CAP). Devuelve una función por fila de TASK.
+ */
+export function bloquesInstalacion(m: ModeloP6, scap: string): (i: number) => string | null {
+  const w = m.xer.tablas.get('PROJWBS');
+  const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const raiz = norm(scap.trim()).replace(/s$/, '');
+  const porId = new Map<string, string[]>();
+  for (const f of w?.filas || []) porId.set(celda(w!, f, 'wbs_id'), f);
+  const cache = new Map<string, string | null>();
+  const etiqueta = (id: string) => {
+    const cods: string[] = [];
+    let f = porId.get(id);
+    const nombre = f ? celda(w!, f, 'wbs_name') : '';
+    while (f && celda(w!, f, 'proj_node_flag') !== 'Y') { cods.unshift(celda(w!, f, 'wbs_short_name')); f = porId.get(celda(w!, f, 'parent_wbs_id')); }
+    return `${cods.join('.')} ${nombre}`.trim();
+  };
+  const bloqueDeWbs = (id: string): string | null => {
+    if (cache.has(id)) return cache.get(id)!;
+    let res: string | null = null;
+    if (raiz && w) {
+      let alto: string[] | undefined;
+      for (let f = porId.get(id); f && celda(w, f, 'proj_node_flag') !== 'Y'; f = porId.get(celda(w, f, 'parent_wbs_id'))) if (norm(celda(w, f, 'wbs_name')).includes(raiz)) alto = f;
+      const padre = alto ? celda(w, alto, 'parent_wbs_id') : '';
+      if (padre && porId.has(padre) && celda(w, porId.get(padre)!, 'proj_node_flag') !== 'Y') res = etiqueta(padre);
+    }
+    cache.set(id, res);
+    return res;
+  };
+  return (i: number) => bloqueDeWbs(celda(m.task, m.task.filas[i], 'wbs_id'));
+}
+
+/** Tolerancia para comparar con la línea base: media jornada. */
+const TOL_LB = 240;
+/**
+ * Actividades del conjunto (pendientes, con duración y con línea base) que terminan después de su fin de línea
+ * base, y la suma de su atraso en días calendario.
+ */
+export function atrasoLB(d: Diagnostico, r: Resultado): { tarde: number[]; dias: number } {
+  const tarde: number[] = [];
+  let dias = 0;
+  for (const e of d.elementos) {
+    if (e.blFin == null || !r.holgura.has(e.i)) continue;
+    const fin = r.fin.get(e.i);
+    if (fin == null || fin <= e.blFin + TOL_LB) continue;
+    tarde.push(e.i);
+    dias += (fin - e.blFin) / 1440;
+  }
+  return { tarde, dias };
+}
 
 export interface Propuesta {
   cuadrillas: number;
@@ -50,6 +111,10 @@ export interface Propuesta {
   sinArrastre: number;
   /** Actividades por debajo de su holgura objetivo (0, o su límite si llegan tarde). */
   deficit: number[];
+  /** Pasos de una cuadrilla a otro bloque de instalación (estructura): no se enlazan. */
+  otroBloque: number;
+  /** Pasos dentro del bloque sin enlace porque el equipo de la siguiente aún no está en obra al terminar la anterior. */
+  sinLlegada: number;
 }
 
 /**
@@ -148,7 +213,7 @@ function simular(m: ModeloP6, acts: ActividadCpm[], rels: Rel[], conjunto: numbe
 }
 
 /** Diagnóstico del conjunto: lógica actual, disponibilidad real y hallazgos. */
-export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: number) => string, tipoDe: (i: number) => string): Diagnostico {
+export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: number) => string, tipoDe: (i: number) => string, blFinDe: (i: number) => number | null = () => null): Diagnostico {
   const t = m.task, p = m.pred;
   const { acts, rels } = entradasCpm(m);
   const set = new Set(conjunto);
@@ -157,9 +222,10 @@ export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: numbe
   for (const f of tr?.filas || []) cant.set(celda(tr!, f, 'task_id'), (cant.get(celda(tr!, f, 'task_id')) ?? 0) + (Number(celda(tr!, f, 'remain_qty')) || 0));
   const elementos: ElementoNivel[] = conjunto.map(i => {
     const f = t.filas[i];
-    return { i, cod: celda(t, f, 'task_code'), nombre: celda(t, f, 'task_name'), grupo: grupoDe(i) || '(no CAP)', tipo: tipoDe(i) || '(no Unit)', dur: acts[i].durRest, cant: cant.get(celda(t, f, 'task_id')) ?? 0 };
+    return { i, cod: celda(t, f, 'task_code'), nombre: celda(t, f, 'task_name'), grupo: grupoDe(i) || '(no CAP)', tipo: tipoDe(i) || '(no Unit)', dur: acts[i].durRest, cant: cant.get(celda(t, f, 'task_id')) ?? 0, blFin: blFinDe(i) };
   });
   // Enlaces internos actuales (por fila de TASKPRED)
+  const porIE = new Map(elementos.map(e => [e.i, e]));
   const internos: number[] = [];
   p.filas.forEach((f, k) => {
     const a = m.porId.get(celda(p, f, 'pred_task_id')), b = m.porId.get(celda(p, f, 'task_id'));
@@ -215,7 +281,18 @@ export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: numbe
     const a = m.porId.get(celda(p, f, 'pred_task_id'))!, b = m.porId.get(celda(p, f, 'task_id'))!;
     if (grupoI.get(a) !== grupoI.get(b)) saltos++;
   }
-  if (saltos) hallazgos.push(`${saltos} crew links jump from one structure (CAP) to another while work remains in the first one.`);
+  if (saltos) hallazgos.push(`${saltos} crew links jump from one structure (installation block) to another; the new logic only links installations of the same block.`);
+  // b2) Instalaciones atadas a otra de OTRO bloque aunque su equipo ya está en obra (p. ej. una compuerta de la
+  //     Trampa de Rocas que espera la instalación de otra estructura)
+  const atadas: string[] = [];
+  for (const k of internos) {
+    const f = p.filas[k];
+    const a = m.porId.get(celda(p, f, 'pred_task_id'))!, b = m.porId.get(celda(p, f, 'task_id'))!;
+    if (grupoI.get(a) === grupoI.get(b) || !ACTIVA(acts[b])) continue;
+    const dEsp = diasCal(b, espera(b));
+    if (dEsp >= 1) atadas.push(`${nom(b)} ← ${nom(a)} (+${dEsp}d)`);
+  }
+  if (atadas.length) hallazgos.push(`${atadas.length} installations wait for one in another structure although their equipment is already on site: ${atadas.slice(0, 6).join(', ')}${atadas.length > 6 ? '…' : ''}`);
   // c) Enlaces SS internos: dos frentes a la vez en la misma estructura
   const ss = internos.filter(k => celda(p, p.filas[k], 'pred_type') === 'PR_SS').length;
   if (ss) hallazgos.push(`${ss} internal SS links run two gates of the same structure in parallel (a second crew that appears and disappears).`);
@@ -231,7 +308,14 @@ export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: numbe
   const sinCant = elementos.filter(e => !e.cant && ACTIVA(acts[e.i]));
   if (sinCant.length) hallazgos.push(`Without units (Remaining Units = 0), they do not count in the histogram: ${sinCant.map(e => e.cod).join(', ')}`);
   if (limitantes.length) hallazgos.push(`${limitantes.length} activities cannot reach zero float just by resequencing (even with unlimited crews, starting as soon as their equipment arrives): ${limitantes.slice(0, 5).map(l => `${nom(l.i)} ${diasCal(l.i, l.holgura)}d${l.motivo != null ? ` (waits for ${nom(l.motivo)})` : ''}`).join(', ')}${limitantes.length > 5 ? '…' : ''}`);
-  return { elementos, antes, internos, disp, tarde, hallazgos, libre, objetivo, limitantes, cierres };
+  const dg: Diagnostico = { elementos, antes, internos, disp, tarde, hallazgos, libre, objetivo, limitantes, cierres };
+  const lbA = atrasoLB(dg, antes), lbL = atrasoLB(dg, libre);
+  const conLb = elementos.filter(e => e.blFin != null && conDuracion(acts[e.i])).length;
+  if (lbA.tarde.length) {
+    const peor = [...lbA.tarde].sort((a, b) => (antes.fin.get(b)! - porIE.get(b)!.blFin!) - (antes.fin.get(a)! - porIE.get(a)!.blFin!));
+    hallazgos.push(`${lbA.tarde.length} of ${conLb} activities with baseline finish after their baseline finish (${Math.round(lbA.dias)} calendar days in total; worst ${peor.slice(0, 5).map(i => `${nom(i)} +${Math.round((antes.fin.get(i)! - porIE.get(i)!.blFin!) / 1440)}d`).join(', ')}). Even starting each one as soon as its equipment arrives, ${lbL.tarde.length} would still be late (arrival after the baseline).`);
+  }
+  return dg;
 }
 
 /** Límites mensuales (minutos) desde el mes de la fecha de datos, para el tope de carga y el histograma. */
@@ -269,7 +353,18 @@ export function proponer(m: ModeloP6, d: Diagnostico, op: OpcionesPropuesta): Pr
   const diaDe = (i: number) => cal(i).horasDia * 60;
   const tolDias = op.toleranciaDias ?? 5, contDias = op.continuidadDias ?? 10;
   const pendientes = new Set(d.elementos.filter(e => conDuracion(acts[e.i])).map(e => e.i));
-  const urg = (i: number) => d.tarde.get(i) ?? Infinity;
+  // Urgencia = inicio tardío o, si es antes, el inicio que permitiría terminar en su línea base
+  const urgCache = new Map<number, number>();
+  const urg = (i: number) => {
+    let u = urgCache.get(i);
+    if (u == null) {
+      const e = porI.get(i)!;
+      u = d.tarde.get(i) ?? Infinity;
+      if (e.blFin != null) u = Math.min(u, e.dur > 0 ? cal(i).sumar(e.blFin, -e.dur, 'inicio') : e.blFin);
+      urgCache.set(i, u);
+    }
+    return u;
+  };
   const disp = (i: number) => d.disp.get(i) ?? m.fechaDatos;
   const lim = meses(m.fechaDatos);
   const carga = new Float64Array(lim.length - 1);
@@ -336,7 +431,19 @@ export function proponer(m: ModeloP6, d: Diagnostico, op: OpcionesPropuesta): Pr
       return { gg, lista, u, clave: u + (ocupada(gg) ? contDias * diaDe(lista[0]) : 0) };
     }).sort((a, b) => a.clave - b.clave || a.gg.localeCompare(b.gg));
     let hecho = false;
-    for (const { lista } of rango) {
+    for (const { gg, lista } of rango) {
+      // Un bloque que ya tiene cuadrilla no recibe otra si lo suyo puede esperar a esa cuadrilla sin perder
+      // holgura (así sus instalaciones quedan enlazadas en una sola cadena del bloque)
+      const otra = libreDesde.filter((_, y) => y !== k && grupoActual[y] === gg);
+      if (otra.length) {
+        // Cola de la cuadrilla del bloque: lo pendiente del bloque en orden de llegada, desde que queda libre
+        let t0 = Math.min(...otra), aTiempo = true;
+        for (const i of pend().filter(x => porI.get(x)!.grupo === gg).sort((a, b) => disp(a) - disp(b))) {
+          const f = fechas(i, t0); t0 = f.fin;
+          if (f.ini > (d.tarde.get(i) ?? Infinity)) { aTiempo = false; break; }
+        }
+        if (aTiempo) continue;
+      }
       // Se comprueba el tope con el bloque de lo que ya está en obra de esa estructura, seguido
       const primero = fechas(lista[0], T);
       let ok = primero.ini >= urg(lista[0]) || !isFinite(tope);
@@ -375,9 +482,14 @@ export function proponer(m: ModeloP6, d: Diagnostico, op: OpcionesPropuesta): Pr
   };
   const agregar: NuevaRel[] = [], omitidos: [number, number][] = [];
   const limitada = new Set(d.limitantes.map(l => l.i));
-  let sinArrastre = 0;
+  let sinArrastre = 0, otroBloque = 0, sinLlegada = 0;
   for (const sec of secuencias) for (let n = 1; n < sec.length; n++) {
     const a = sec[n - 1], b = sec[n];
+    // Solo se enlazan instalaciones del mismo bloque (estructura): pasar a otro bloque no deja enlace
+    if (porI.get(a.i)!.grupo !== porI.get(b.i)!.grupo) { otroBloque++; continue; }
+    // …y solo si el equipo de la siguiente ya está en obra al terminar la anterior (si no, la conduce su llegada),
+    // salvo que la nivelación la haga esperar más allá de su llegada
+    if (disp(b.i) > a.fin + 1 && b.ini <= cal(b.i).aInicio(disp(b.i)) + 1) { sinLlegada++; continue; }
     if (alcanza(b.i, a.i)) { omitidos.push([a.i, b.i]); continue; }
     // Una actividad que llega tarde (holgura negativa ni con cuadrillas ilimitadas) y empieza en cuanto
     // llega su equipo no depende de la cuadrilla: el enlace solo arrastraría su holgura negativa hacia atrás
@@ -406,7 +518,9 @@ export function proponer(m: ModeloP6, d: Diagnostico, op: OpcionesPropuesta): Pr
   const todas: Rel[] = [...externas, ...agregar.filter(r => r.motivo !== 'close').map(r => ({ pred: r.pred, succ: r.succ, tipo: r.tipo, lag: r.lag }))];
   const despues = simular(m, acts, todas, d.elementos.map(e => e.i));
   const abiertas = d.elementos.map(e => e.i).filter(i => ACTIVA(acts[i]) && !conSucc.has(i));
-  return { cuadrillas, tope, secuencias, quitar: d.internos, agregar, omitidos, abiertas, despues, sinArrastre, deficit: deficitHolgura(d, despues) };
+  // Las fechas de cada cuadrilla son las de la programación con la nueva lógica (entre bloques no hay enlace)
+  for (const sec of secuencias) for (const x of sec) { x.ini = despues.ini.get(x.i) ?? x.ini; x.fin = despues.fin.get(x.i) ?? x.fin; }
+  return { cuadrillas, tope, secuencias, quitar: d.internos, agregar, omitidos, abiertas, despues, sinArrastre, deficit: deficitHolgura(d, despues), otroBloque, sinLlegada };
 }
 
 /** Peor holgura total (en minutos de trabajo) de las actividades pendientes del conjunto. */
@@ -439,8 +553,11 @@ export function negativas(r: Resultado): number {
  *  - no empeora la holgura: ni más actividades con holgura negativa ni una peor holgura mínima;
  *  - nivela de verdad: pico mensual ≥ 5 % menor o desviación ≥ 10 % menor.
  * Si ninguna lo cumple, no merece la pena nivelar (`mejor` = null).
+ * Línea base (decisión del 3-dic-2026): ninguna actividad que cumplía su fin de línea base puede quedar
+ * fuera, y una opción también vale si recupera línea base (menos actividades tarde o menos días) aunque no aplane.
  * Entre las que valen: 1) holgura de cada actividad ≥ 0 o ≥ su límite (`deficitHolgura`; si no se
- * puede, el mínimo alcanzable); 2) el histograma más plano; 3) antes, menos cuadrillas y más continuidad.
+ * puede, el mínimo alcanzable); 2) menos actividades fuera de línea base y menos días de atraso;
+ * 3) el histograma más plano; 4) antes, menos cuadrillas y más continuidad.
  */
 export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number): { mejor: Evaluacion | null; probadas: Evaluacion[]; objetivoAlcanzado: boolean } {
   const { acts } = entradasCpm(m);
@@ -472,8 +589,13 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number)
     return ev;
   };
   // Condición para que valga la pena: termina antes (o igual), no retrasa el proyecto y no empeora la holgura
+  // Línea base: ninguna actividad que la cumplía puede quedar fuera de ella
+  const lbBase = atrasoLB(d, d.antes);
+  const tardeBase = new Set(lbBase.tarde);
+  const lbDe = new Map<Evaluacion, { tarde: number[]; dias: number }>();
+  const lb = (e: Evaluacion) => { let x = lbDe.get(e); if (!x) { x = atrasoLB(d, e.prop.despues); lbDe.set(e, x); } return x; };
   const noPeor = (e: Evaluacion) => e.prop.despues.finConjunto <= finBase + 1 && e.prop.despues.finProyecto <= proyBase + 1
-    && negativas(e.prop.despues) <= negBase && e.holgura >= holgBase - tol;
+    && negativas(e.prop.despues) <= negBase && e.holgura >= holgBase - tol && lb(e).tarde.every(i => tardeBase.has(i));
   // Fase 1: sin tope (lo más rápido posible) con 1…N cuadrillas
   const rapidas: Evaluacion[] = [];
   for (let n = 1; n <= maxN; n++) for (const v of variantes) rapidas.push(evaluar({ cuadrillas: n, tope: Infinity, ...v }));
@@ -488,9 +610,15 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number)
   // Y tiene que nivelar de verdad: pico al menos un 5 % menor o una desviación mensual claramente menor
   const hb = picoYDesv(histograma(m, d, d.antes, lim));
   const masPlano = (e: Evaluacion) => e.pico <= hb.pico - Math.max(1, 0.05 * hb.pico) || e.desv <= hb.desv - Math.max(1, 0.1 * hb.desv);
-  for (const e of probadas) e.viable = cumple(e) && masPlano(e);
+  // …o recupera línea base: menos actividades tarde o al menos un día menos de atraso total
+  const recuperaLB = (e: Evaluacion) => lb(e).tarde.length < lbBase.tarde.length || lb(e).dias <= lbBase.dias - 1;
+  for (const e of probadas) e.viable = cumple(e) && (masPlano(e) || recuperaLB(e));
   if (!probadas.some(e => e.viable)) return { mejor: null, probadas, objetivoAlcanzado: false };
   const mejorDe = (a: Evaluacion, b: Evaluacion) => {
+    // 1) La que deja menos actividades fuera de línea base y, a igualdad, menos días de atraso (> 1 día)
+    if (lb(a).tarde.length !== lb(b).tarde.length) return lb(a).tarde.length < lb(b).tarde.length ? a : b;
+    if (lb(a).dias < lb(b).dias - 1) return a;
+    if (lb(b).dias < lb(a).dias - 1) return b;
     // Diferencias pequeñas (≤ 5 % del pico) se consideran empate
     const tp = Math.max(1, 0.05 * Math.max(a.pico, b.pico));
     if (a.pico < b.pico - tp) return a;
