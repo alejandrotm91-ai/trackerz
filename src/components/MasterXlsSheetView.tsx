@@ -47,7 +47,7 @@ import { MasterCdoItem, MasterCdoWeek, MasterCdoTotals } from '../types/masterCd
 import { SelectorSemana, semanasDeSeleccion } from './SelectorSemana';
 import { HojaR } from './HojaR';
 import { HojaPG004 as VistaPG004 } from './HojaPG004';
-import type { HojaPG004 } from '../utils/pg004';
+import { planAFechaPorId, plannedPorPartida, type HojaPG004 } from '../utils/pg004';
 import { BotonFiltroColumna, ColumnaFiltrable, FiltroCol, construirPredicado, filtroActivo, resumenFiltro } from './FiltroColumnaM3';
 import { Actividad } from '../types';
 import { NotaCampoPopup, type PartidaNota } from './NotaCampoM3';
@@ -271,13 +271,29 @@ export function MasterXlsSheetView({
   // Una partida pasa si pasa ella o si pasa su actividad p6 (el grupo con Activity ID del que cuelga):
   // así, p. ej., «Activity ID contiene p6» muestra las actividades p6 con sus rubros.
   // Columnas semanales filtrables (numéricas): cantidad «wq_<semana>» y venta «wv_<semana>» de las semanas visibles
+  // «Planned» (decisión del 3-dic-2026) = «Plan a la fecha» de pg-004 (su columna G) por Activity ID; los rubros de las p6
+  // se reparten el G de su p6 por Venta (`plannedPorPartida`). Los niveles suman sus partidas (con filtros, solo las que pasan).
+  const plannedItem = useMemo(() => plannedPorPartida(items || [], planAFechaPorId(hojaPG004)), [items, hojaPG004]);
+  const plannedNodoTodo = useMemo(() => {
+    const m = new Map<string, number>();
+    if (!nodeMap || !plannedItem.size) return m;
+    for (const n of nodeMap.values()) {
+      if (!n.esHoja || !n.itemRef) continue;
+      const v = plannedItem.get(n.itemRef.id);
+      if (v == null) continue;
+      for (let k: string | null = n.key; k; k = nodeMap.get(k)?.parentKey ?? null) m.set(k, (m.get(k) ?? 0) + v);
+    }
+    return m;
+  }, [nodeMap, plannedItem]);
   const columnasFiltro = useMemo<ColumnaFiltrable[]>(() => [
-    ...COLUMNAS_FILTRO,
+    ...COLUMNAS_FILTRO.flatMap(c => c.key === 'cantAcum'
+      ? [{ key: 'planned', titulo: 'Planned', tipo: 'numero' as const, valor: (n: MasterHierarchyNode) => plannedNodoTodo.get(n.key) ?? 0 }, c]
+      : [c]),
     ...weeksShown.flatMap(w => [
       { key: `wq_${w.id}`, titulo: `Cant. ${w.label}`, tipo: 'numero' as const, valor: (n: MasterHierarchyNode) => Number(n.cantidadesSemanales?.[w.id]) || 0 },
       { key: `wv_${w.id}`, titulo: `Venta ${w.label}`, tipo: 'numero' as const, valor: (n: MasterHierarchyNode) => Number(n.avanceEconSemanales?.[w.id]) || 0 },
     ]),
-  ], [weeksShown]);
+  ], [weeksShown, plannedNodoTodo]);
   const columnaPorKey = useMemo(() => new Map(columnasFiltro.map(c => [c.key, c])), [columnasFiltro]);
   // Las columnas semanales se evalúan solo sobre la propia partida (el valor de una p6 es la suma de sus rubros).
   // Status de la actividad = columna «p6» de la pestaña cdo del Master (Completed / In Progress / Not Started / p6),
@@ -474,19 +490,19 @@ export function MasterXlsSheetView({
   const subtotalesFiltrados = useMemo(() => {
     if (!hayFiltroHoja || !nodeMap || !rootKeys) return null;
     const hojas = getMatchingLeafNodes(nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, { predicadoHoja });
-    type Sub = { cantidadPresupuesto: number; venta: number; cantAcum: number; avanceEcon: number; totalLeavesCount: number; cantidadesSemanales: Record<string, number>; avanceEconSemanales: Record<string, number> };
+    type Sub = { cantidadPresupuesto: number; venta: number; cantAcum: number; avanceEcon: number; planned: number; totalLeavesCount: number; cantidadesSemanales: Record<string, number>; avanceEconSemanales: Record<string, number> };
     const m = new Map<string, Sub>();
     for (const h of hojas) {
       for (let k = h.parentKey; k; k = nodeMap.get(k)?.parentKey ?? null) {
         let x = m.get(k);
-        if (!x) { x = { cantidadPresupuesto: 0, venta: 0, cantAcum: 0, avanceEcon: 0, totalLeavesCount: 0, cantidadesSemanales: {}, avanceEconSemanales: {} }; m.set(k, x); }
-        x.cantidadPresupuesto += h.cantidadPresupuesto || 0; x.venta += h.venta || 0; x.cantAcum += h.cantAcum || 0; x.avanceEcon += h.avanceEcon || 0; x.totalLeavesCount++;
+        if (!x) { x = { cantidadPresupuesto: 0, venta: 0, cantAcum: 0, avanceEcon: 0, planned: 0, totalLeavesCount: 0, cantidadesSemanales: {}, avanceEconSemanales: {} }; m.set(k, x); }
+        x.cantidadPresupuesto += h.cantidadPresupuesto || 0; x.venta += h.venta || 0; x.cantAcum += h.cantAcum || 0; x.avanceEcon += h.avanceEcon || 0; x.planned += (h.itemRef && plannedItem.get(h.itemRef.id)) || 0; x.totalLeavesCount++;
         for (const [w, v] of Object.entries(h.cantidadesSemanales || {})) x.cantidadesSemanales[w] = (x.cantidadesSemanales[w] || 0) + (Number(v) || 0);
         for (const [w, v] of Object.entries(h.avanceEconSemanales || {})) x.avanceEconSemanales[w] = (x.avanceEconSemanales[w] || 0) + (Number(v) || 0);
       }
     }
     return m;
-  }, [hayFiltroHoja, nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja]);
+  }, [hayFiltroHoja, nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja, plannedItem]);
 
   const paginatedNodes = useMemo(() => {
     const vista = filteredNodes.slice(0, renderLimit);
@@ -702,6 +718,7 @@ export function MasterXlsSheetView({
 
   // General summary totals for the first row of table (Venta $, Avance Económico $, Semanales)
   // Calculates real totals across all matching leaves in the dataset
+  const sumaPlanned = (hojas: MasterHierarchyNode[]) => hojas.reduce((a, h) => a + ((h.itemRef && plannedItem.get(h.itemRef.id)) || 0), 0);
   const summaryTotals = useMemo(() => {
     if (nodeMap && rootKeys) {
       const matchingLeaves = getMatchingLeafNodes(
@@ -712,11 +729,11 @@ export function MasterXlsSheetView({
         searchTerm,
         { predicadoHoja }
       );
-      return calculateMasterTableSummary(matchingLeaves, semanas, items);
+      return { ...calculateMasterTableSummary(matchingLeaves, semanas, items), totalPlanned: sumaPlanned(matchingLeaves) };
     }
     const leafNodes = filteredNodes.filter(n => n.esHoja);
-    return calculateMasterTableSummary(leafNodes, semanas, items);
-  }, [nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja, semanas, items, filteredNodes]);
+    return { ...calculateMasterTableSummary(leafNodes, semanas, items), totalPlanned: sumaPlanned(leafNodes) };
+  }, [nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja, semanas, items, filteredNodes, plannedItem]);
 
   // In-cell editing
   const [editingCell, setEditingCell] = useState<{
@@ -829,9 +846,10 @@ export function MasterXlsSheetView({
     if (field === 'avanceEcon') return String(node.avanceEcon ?? 0);
     if (field === 'saldoEcon') return String(node.saldoEcon ?? 0);
     if (field === 'pctAvance') return String(node.pctAvance !== undefined ? node.pctAvance.toFixed(1) : '0');
-    
+    if (field === 'planned') return String(plannedNodoTodo.get(nodeKey) ?? 0);
+
     return String((node.itemRef as any)?.[field] ?? (node as any)[field] ?? '');
-  }, [nodes]);
+  }, [nodes, plannedNodoTodo]);
 
   // Select cell: sets selection, populates Formula Bar, but does NOT enter in-cell edit
   const selectCell = useCallback((nodeKey: string, field: string, weekId?: string) => {
@@ -876,8 +894,8 @@ export function MasterXlsSheetView({
       ? ['macro', 'grupo', 'tipo', 'partidas', 'cap', 'scap', 'unit', 'componente', 'ubicacion', 'proceso', 'resp']
       : [];
     const metrics = avanza
-      ? ['cantPres', 'subcontratista', 'pctAvance', 'cantAcum', 'avanceEcon', 'saldoEcon']
-      : ['cantPres', 'precio', 'step', 'venta', 'subcontratista', 'pctAvance', 'cantAcum', 'avanceEcon', 'saldoEcon'];
+      ? ['cantPres', 'subcontratista', 'pctAvance', 'planned', 'cantAcum', 'avanceEcon', 'saldoEcon']
+      : ['cantPres', 'precio', 'step', 'venta', 'subcontratista', 'pctAvance', 'planned', 'cantAcum', 'avanceEcon', 'saldoEcon'];
     const weeks = !showAttributeCols ? weeksShown.map(w => `week_${w.id}`) : [];
     return [...base, ...attrs, ...metrics, ...weeks];
   }, [showAttributeCols, weeksShown, avanza]);
@@ -1209,6 +1227,7 @@ export function MasterXlsSheetView({
       step: 'STEP',
       venta: 'VENTA',
       subcontratista: 'SUBCONTRATISTA',
+      planned: 'PLANNED',
       cantAcum: 'CANT.ACUM',
       avanceEcon: 'AVANCE ',
       saldoEcon: 'SALDO ',
@@ -1238,6 +1257,7 @@ export function MasterXlsSheetView({
     if (field === 'avanceEcon') return `${selectedNode.avanceEcon.toLocaleString('es-ES')}`;
     if (field === 'saldoEcon') return `${selectedNode.saldoEcon.toLocaleString('es-ES')}`;
     if (field === 'pctAvance') return `${selectedNode.pctAvance.toFixed(1)}%`;
+    if (field === 'planned') return (plannedNodoTodo.get(selectedNode.key) ?? 0).toLocaleString('es-ES');
     return (selectedNode as any)[field] ?? (item as any)?.[field] ?? '';
   }, [activeCell, selectedNode]);
 
@@ -2048,6 +2068,10 @@ export function MasterXlsSheetView({
                 <th className="py-1.5 px-1.5 border-r border-b border-slate-300 text-center min-w-[64px]">
                   {cabeceraFiltro('pctAvance', '% Av.', 'centro')}
                 </th>
+                <th className="py-1.5 px-2.5 border-r border-b border-slate-300 text-right min-w-[95px] bg-[#EEF0FB] text-[#312E81]"
+                  title={hojaPG004 ? 'Planned = «Plan a la fecha» de la hoja pg-004 (columna G: venta planificada acumulada hasta la semana de corte), por Activity ID; los rubros de una p6 se reparten el de su p6 según su Venta' : 'Planned: el Master cargado no trae la hoja pg-004 (cargar y publicar el Master)'}>
+                  {cabeceraFiltro('planned', 'Planned', 'der')}
+                </th>
                 <th className="py-1.5 px-2.5 border-r border-b border-slate-300 text-right min-w-[85px] bg-indigo-50/70 text-indigo-900">
                   {cabeceraFiltro('cantAcum', 'Cant. Acum.', 'der')}
                 </th>
@@ -2112,7 +2136,7 @@ export function MasterXlsSheetView({
             <tbody className="divide-y divide-slate-200">
               {filteredNodes.length === 0 ? (
                 <tr>
-                  <td colSpan={5 + (avanza ? 6 : 10) + (showAttributeCols ? 12 : weeksShown.length * (viewMode === 'dual' ? 2 : 1))} className="py-16 text-center text-slate-400 font-sans">
+                  <td colSpan={5 + (avanza ? 7 : 11) + (showAttributeCols ? 12 : weeksShown.length * (viewMode === 'dual' ? 2 : 1))} className="py-16 text-center text-slate-400 font-sans">
                     <FileSpreadsheet className="w-10 h-10 text-slate-300 mx-auto mb-2" />
                     <p className="font-bold text-slate-600 text-sm">No hay partidas que coincidan con los filtros.</p>
                   </td>
@@ -2218,6 +2242,14 @@ export function MasterXlsSheetView({
                       >
                         {summaryTotals.pctAvanceEconomico.toFixed(1)}%
                       </span>
+                    </td>
+
+                    {/* Planned (pg-004) - TOTALIZADO */}
+                    <td
+                      className="py-1 px-2 text-right border-r border-indigo-200 font-black text-[#1E1B4B] bg-[#E3E5F6] border-b-2 border-b-[#312E81] text-[11.5px] shadow-2xs"
+                      title={`Total Planned (pg-004, plan a la fecha): ${summaryTotals.totalPlanned.toLocaleString('es-ES', { maximumFractionDigits: 2 })}`}
+                    >
+                      {hojaPG004 ? summaryTotals.totalPlanned.toLocaleString('es-ES', { maximumFractionDigits: 0 }) : '—'}
                     </td>
 
                     {/* Col K: Cant. Acum. */}
@@ -2796,6 +2828,28 @@ export function MasterXlsSheetView({
                           <span className="absolute bottom-0 right-0 w-1.5 h-1.5 bg-[#107c41] pointer-events-none z-30" />
                         )}
                       </td>
+
+                      {/* Planned (pg-004 «Plan a la fecha») */}
+                      {(() => {
+                        const pl = isLeaf ? plannedNodoTodo.get(node.key) : ((node as any).planned ?? plannedNodoTodo.get(node.key));
+                        const rubroP6 = isLeaf && !!item?.parentActivityId;
+                        return (
+                          <td
+                            onClick={(e) => { e.stopPropagation(); selectCell(node.key, 'planned'); }}
+                            title={pl != null ? `Planned: ${pl.toLocaleString('es-ES', { maximumFractionDigits: 2 })}${rubroP6 ? ' (parte del «Plan a la fecha» de su p6, según su Venta)' : ''}` : 'Sin «Plan a la fecha» en pg-004'}
+                            className={`${rowPaddingCls} px-2.5 border-r text-right font-black relative transition-colors cursor-pointer ${
+                              activeCell?.nodeKey === node.key && activeCell?.field === 'planned'
+                                ? 'bg-emerald-100/90 ring-2 ring-[#107c41] ring-inset font-bold text-slate-950 z-20 shadow-xs'
+                                : isP6 ? 'bg-[#ffedd5] border-orange-200 text-orange-950 font-black' : 'border-slate-300 text-[#312E81] bg-[#EEF0FB]/40 hover:bg-[#EEF0FB]'
+                            } ${rubroP6 ? 'italic font-semibold' : ''}`}
+                          >
+                            {pl != null && Math.abs(pl) >= 0.5 ? pl.toLocaleString('es-ES', { maximumFractionDigits: 0 }) : '—'}
+                            {activeCell?.nodeKey === node.key && activeCell?.field === 'planned' && (
+                              <span className="absolute bottom-0 right-0 w-1.5 h-1.5 bg-[#107c41] pointer-events-none z-30" />
+                            )}
+                          </td>
+                        );
+                      })()}
 
                       {/* Col K: Cant. Acumulada */}
                       <td

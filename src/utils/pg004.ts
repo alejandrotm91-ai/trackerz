@@ -109,3 +109,57 @@ export function leerHojaPG004(ws: XLSX.WorkSheet): HojaPG004 | null {
   }
   return { semanas, desde, hasta, filas };
 }
+
+/**
+ * «Plan a la fecha» por Activity ID (decisión del 3-dic-2026): la columna G de pg-004 = Σ de la venta planificada de
+ * las semanas `desde`…`hasta` de cada actividad (los Activity ID repetidos en la hoja se suman). Es el Planned Value
+ * (PV) de la columna «Planned» de M₃ y del campo «17.Planned Value» de T₃.
+ */
+export function planAFechaPorId(hoja: HojaPG004 | null | undefined): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!hoja) return out;
+  for (const f of hoja.filas) {
+    if (f.t !== 'a' || !f.id) continue;
+    let s = 0;
+    for (let k = 0; k < f.v.length; k += 2) if (f.v[k] >= hoja.desde && f.v[k] <= hoja.hasta) s += f.v[k + 1];
+    const id = f.id.trim();
+    out.set(id, r2((out.get(id) ?? 0) + s));
+  }
+  return out;
+}
+
+/**
+ * Planned de cada partida de M₃ (por `id` de la partida). pg-004 trae las actividades del Master y las «p6», no los
+ * rubros de las p6: la partida con su Activity ID en pg-004 toma su G; los rubros de una p6 se reparten el G de su p6
+ * en proporción a su Venta (a partes iguales si no tienen venta), así la p6 suma su G y los filtros por rubro siguen
+ * funcionando; la fila de la propia p6 (agrupa sus rubros) no suma para no contarlo dos veces.
+ */
+export function plannedPorPartida(items: { id: string; activityId: string; parentActivityId?: string; venta: number }[], plan: Map<string, number>): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!plan.size) return out;
+  const norm = (x: unknown) => String(x ?? '').trim().toLowerCase();
+  const planN = new Map<string, number>();
+  for (const [k, v] of plan) planN.set(norm(k), v);
+  const rubros = new Map<string, typeof items>();
+  for (const it of items) {
+    const p = norm(it.parentActivityId);
+    if (!p) continue;
+    if (!rubros.has(p)) rubros.set(p, []);
+    rubros.get(p)!.push(it);
+  }
+  for (const it of items) {
+    const p = norm(it.parentActivityId);
+    if (p && planN.has(p)) continue; // rubro: se reparte abajo
+    const id = norm(it.activityId);
+    if (!id || rubros.has(id)) continue; // la p6 con rubros no suma
+    const g = planN.get(id);
+    if (g != null) out.set(it.id, g);
+  }
+  for (const [p, rs] of rubros) {
+    const g = planN.get(p);
+    if (g == null) continue;
+    const tv = rs.reduce((a, r) => a + (Number(r.venta) > 0 ? Number(r.venta) : 0), 0);
+    for (const r of rs) out.set(r.id, tv > 0 ? (g * (Number(r.venta) > 0 ? Number(r.venta) : 0)) / tv : g / rs.length);
+  }
+  return out;
+}

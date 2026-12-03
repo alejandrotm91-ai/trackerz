@@ -80,10 +80,19 @@ const COLUMNAS_BASE: ColumnaP6[] = [
   { id: 'cAct', titulo: 'Actual Total Cost', grupo: 'Costs', ancho: 100, der: true },
   { id: 'cRem', titulo: 'Remaining Total Cost', grupo: 'Costs', ancho: 100, der: true },
   { id: 'cAtC', titulo: 'At Completion Total Cost', grupo: 'Costs', ancho: 100, der: true },
+  // Earned Value (decisión del 3-dic-2026; `valorGanado.ts`): PV = «17.Planned Value» (pg-004 «Plan a la fecha»),
+  // EV = BAC × Performance % Complete, AC = Actual Total Cost; SV = EV − PV, CV = EV − AC, SPI = EV ÷ PV, CPI = EV ÷ AC
+  { id: 'evPV', titulo: 'Planned Value (PV)', grupo: 'Earned Value', ancho: 100, der: true },
+  { id: 'evEV', titulo: 'Earned Value (EV)', grupo: 'Earned Value', ancho: 100, der: true },
+  { id: 'evAC', titulo: 'Actual Cost (AC)', grupo: 'Earned Value', ancho: 100, der: true },
+  { id: 'evSV', titulo: 'Schedule Var. (SV)', grupo: 'Earned Value', ancho: 100, der: true },
+  { id: 'evCV', titulo: 'Cost Var. (CV)', grupo: 'Earned Value', ancho: 100, der: true },
+  { id: 'evSPI', titulo: 'SPI', grupo: 'Earned Value', ancho: 52, der: true },
+  { id: 'evCPI', titulo: 'CPI', grupo: 'Earned Value', ancho: 52, der: true },
 ];
 
 export const COLUMNAS_DEF = ['id', 'nombre', 'durO', 'durR', 'ini', 'fin', 'varFin', 'tf', 'ff', 'avance'];
-export const GRUPOS_COLUMNAS = ['General', 'Dates', 'Durations', 'Float', 'Percent Completes', 'Variance', 'Units', 'Costs', 'User Defined'];
+export const GRUPOS_COLUMNAS = ['General', 'Dates', 'Durations', 'Float', 'Percent Completes', 'Variance', 'Units', 'Costs', 'Earned Value', 'User Defined'];
 
 /** Catálogo completo: las columnas fijas más una por cada campo de usuario de actividades del XER. */
 export function catalogoColumnas(m: ModeloP6 | null): ColumnaP6[] {

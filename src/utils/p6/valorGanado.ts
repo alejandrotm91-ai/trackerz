@@ -15,14 +15,23 @@ import type { ModeloP6 } from './modelo';
 import { indiceUdf, ponerUdf, type Cambio } from './edicion';
 
 export const ETIQUETA_EV = 'Earned Value Cost Calc.';
+/** Planned Value (PV) = «Plan a la fecha» de pg-004 (columna G), cargado con «Units & attributes ← Master». */
+export const ETIQUETA_PV = '17.Planned Value';
+/** Schedule Variance = EV − PV, se pone al día con el EV. */
+export const ETIQUETA_SV = 'Schedule Variance Calc.';
 
-/** udf_type_id del campo «Earned Value Cost Calc.» de actividades (null si el XER no lo tiene). */
-export function udfEvId(m: ModeloP6 | null): string | null {
+/** udf_type_id del campo de usuario de actividades con esa etiqueta (sin distinguir mayúsculas; null si no está). */
+function udfPorEtiqueta(m: ModeloP6 | null, etiqueta: string): string | null {
   const tipos = m?.xer.tablas.get('UDFTYPE');
   if (!tipos) return null;
-  const f = tipos.filas.find(x => celda(tipos, x, 'table_name') === 'TASK' && (celda(tipos, x, 'udf_type_label') || celda(tipos, x, 'udf_type_name')).trim().toLowerCase() === ETIQUETA_EV.toLowerCase());
+  const f = tipos.filas.find(x => celda(tipos, x, 'table_name') === 'TASK' && (celda(tipos, x, 'udf_type_label') || celda(tipos, x, 'udf_type_name')).trim().toLowerCase() === etiqueta.toLowerCase());
   return f ? celda(tipos, f, 'udf_type_id') : null;
 }
+
+/** udf_type_id del campo «Earned Value Cost Calc.» de actividades (null si el XER no lo tiene). */
+export function udfEvId(m: ModeloP6 | null): string | null { return udfPorEtiqueta(m, ETIQUETA_EV); }
+/** udf_type_id del campo «17.Planned Value». */
+export function udfPvId(m: ModeloP6 | null): string | null { return udfPorEtiqueta(m, ETIQUETA_PV); }
 
 /** Performance % Complete (0–100) de la actividad i según su tipo de % completado. */
 export function pctDesempeno(m: ModeloP6, i: number): number {
@@ -68,6 +77,88 @@ export function valoresGanados(m: ModeloP6): Map<string, number> {
   return out;
 }
 
+/** Valor numérico guardado de un campo de usuario por task_id. */
+function valoresNumUdf(m: ModeloP6, udf: string | null): Map<string, number> {
+  const out = new Map<string, number>();
+  const v = m.xer.tablas.get('UDFVALUE');
+  if (!udf || !v) return out;
+  for (const f of v.filas) if (celda(v, f, 'udf_type_id') === udf) out.set(celda(v, f, 'fk_id'), Number(celda(v, f, 'udf_number')) || 0);
+  return out;
+}
+
+/** AC (Actual Cost) por task_id = Actual Total Cost: act_reg_cost + act_ot_cost de TASKRSRC + act_cost de PROJCOST. */
+export function costoRealPorTarea(m: ModeloP6): Map<string, number> {
+  const out = new Map<string, number>();
+  const tr = m.xer.tablas.get('TASKRSRC'), pc = m.xer.tablas.get('PROJCOST');
+  for (const f of tr?.filas || []) {
+    const id = celda(tr!, f, 'task_id');
+    out.set(id, (out.get(id) ?? 0) + (Number(celda(tr!, f, 'act_reg_cost')) || 0) + (Number(celda(tr!, f, 'act_ot_cost')) || 0));
+  }
+  for (const f of pc?.filas || []) {
+    const id = celda(pc!, f, 'task_id');
+    out.set(id, (out.get(id) ?? 0) + (Number(celda(pc!, f, 'act_cost')) || 0));
+  }
+  return out;
+}
+
+/** PV / EV / AC de una actividad o de un grupo (sumados). */
+export interface ValorGanadoAct { pv: number; ev: number; ac: number }
+
+/**
+ * Gestión del valor ganado por task_id (decisión del 3-dic-2026): PV = «17.Planned Value» (pg-004), EV en vivo
+ * (BAC × Performance % Complete) y AC = Actual Total Cost. De ahí SV = EV − PV, CV = EV − AC, SPI = EV ÷ PV y
+ * CPI = EV ÷ AC (`indices`). Solo figuran las actividades con alguno de los tres.
+ */
+export function valorGanadoPorTarea(m: ModeloP6): Map<string, ValorGanadoAct> {
+  const pv = valoresNumUdf(m, udfPvId(m)), ev = valoresGanados(m), ac = costoRealPorTarea(m);
+  const out = new Map<string, ValorGanadoAct>();
+  for (const f of m.task.filas) {
+    const id = celda(m.task, f, 'task_id');
+    const x = { pv: pv.get(id) ?? 0, ev: ev.get(id) ?? 0, ac: ac.get(id) ?? 0 };
+    if (x.pv || x.ev || x.ac) out.set(id, x);
+  }
+  return out;
+}
+
+/** SV, CV, SPI y CPI de unos PV / EV / AC (los índices, null si el divisor es 0). En los grupos, de los valores sumados. */
+export function indices(x: ValorGanadoAct): { sv: number; cv: number; spi: number | null; cpi: number | null } {
+  return { sv: r2(x.ev - x.pv), cv: r2(x.ev - x.ac), spi: Math.abs(x.pv) > 0.005 ? x.ev / x.pv : null, cpi: Math.abs(x.ac) > 0.005 ? x.ev / x.ac : null };
+}
+
+export interface CambioPlanned { i: number; cod: string; antes: number | null; despues: number }
+
+/**
+ * «17.Planned Value» ← «Plan a la fecha» de pg-004 por Activity ID (`planAFechaPorId`): las actividades de T₃ que
+ * están en pg-004 toman su G; las que no están pasan a 0 si tenían otro valor (no tienen venta planificada a la fecha).
+ */
+export function compararPlannedValue(m: ModeloP6, plan: Map<string, number>): { cambios: CambioPlanned[]; iguales: number; enPg: number; aCero: number; total: number } | null {
+  const udf = udfPvId(m);
+  if (!udf || !plan.size) return null;
+  const actual = valoresNumUdf(m, udf);
+  const cambios: CambioPlanned[] = [];
+  let iguales = 0, enPg = 0, aCero = 0, total = 0;
+  m.task.filas.forEach((f, i) => {
+    const id = celda(m.task, f, 'task_id'), cod = celda(m.task, f, 'task_code').trim();
+    const g = plan.get(cod);
+    const antes = actual.has(id) ? actual.get(id)! : null;
+    if (g != null) { enPg++; total += g; }
+    const despues = r2(g ?? 0);
+    if (g == null && (antes == null || Math.abs(antes) < 0.005)) return;
+    if (antes != null && Math.abs(antes - despues) < 0.005) { iguales++; return; }
+    if (g == null) aCero++;
+    cambios.push({ i, cod, antes, despues });
+  });
+  return { cambios, iguales, enPg, aCero, total: r2(total) };
+}
+
+export function aplicarPlannedValue(m: ModeloP6, cambios: CambioPlanned[], log: Cambio[]): string[] {
+  const udf = udfPvId(m);
+  if (!udf) return ['«17.Planned Value» is not in the XER'];
+  const idx = indiceUdf(m), errores: string[] = [];
+  for (const c of cambios) { const e = ponerUdf(m, c.i, udf, c.despues.toFixed(2), log, idx); if (e) errores.push(`${c.cod}: ${e}`); }
+  return errores;
+}
+
 /**
  * Escribe el EV en «Earned Value Cost Calc.» de cada actividad: con BAC, su valor; sin BAC, 0 solo si ya tenía
  * un valor distinto (no se crean ceros en hitos). Devuelve cuántos valores cambiaron (null si el XER no tiene el campo).
@@ -91,5 +182,17 @@ export function actualizarValorGanado(m: ModeloP6, log: Cambio[] = []): { cambio
     if (antes !== '' && Math.abs((Number(antes) || 0) - Number(nuevo)) < 0.005) return;
     if (ponerUdf(m, i, udf, nuevo, log, idx) == null) cambios++;
   });
+  // «Schedule Variance Calc.» = EV − PV (con «17.Planned Value»), con la misma regla: no se crean ceros nuevos
+  const svUdf = udfPorEtiqueta(m, ETIQUETA_SV), pvUdf = udfPvId(m);
+  if (svUdf && pvUdf) {
+    const pv = valoresNumUdf(m, pvUdf), svAntes = valoresNumUdf(m, svUdf);
+    t.filas.forEach((f, i) => {
+      const id = celda(t, f, 'task_id');
+      const sv = r2((ev.get(id) ?? 0) - (pv.get(id) ?? 0));
+      const antes = svAntes.get(id);
+      if (antes == null ? Math.abs(sv) < 0.005 : Math.abs(antes - sv) < 0.005) return;
+      if (ponerUdf(m, i, svUdf, sv.toFixed(2), log, idx) == null) cambios++;
+    });
+  }
   return { cambios, total: r2(total) };
 }
