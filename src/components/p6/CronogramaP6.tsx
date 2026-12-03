@@ -5,7 +5,7 @@
  * Todos consultan; solo el administrador edita, programa y guarda.
  */
 import React from 'react';
-import { ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet } from 'lucide-react';
 import { leerXer, escribirXer, codificarXer, decodificarXer, celda } from '../../utils/p6/xer';
 import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import type { Actividad, PlanillaItem } from '../../types';
@@ -37,6 +37,7 @@ import { ValorUdf } from './valorUdf';
 import { actualizarValorGanado, udfEvId, valoresGanados, valorGanadoPorTarea, indices, compararPlannedValue, aplicarPlannedValue, type ValorGanadoAct } from '../../utils/p6/valorGanado';
 import { planAFechaPorId, type HojaPG004 } from '../../utils/pg004';
 import { pctCosto, pctProgramado, textoPct } from '../../utils/p6/porcentajes';
+import { textoDeNodo, valorExcel } from '../../utils/p6/excelTabla';
 import { COLUMNAS_DEF, DialogoColumnas, NOMBRE_ESTADO, NOMBRE_RESTR, NOMBRE_TIPO, catalogoColumnas, valoresUdf, type ColumnaP6 } from './columnasP6';
 
 const FILA = 22;
@@ -933,6 +934,74 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       }
     }
   };
+  /** Columnas cuyo total muestra la banda (la etiqueta ocupa las columnas iniciales sin total). */
+  const conTotalBanda = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC', `udf:${evUdf}`, 'evPV', 'evEV', 'evAC', 'evSV', 'evCV', 'evSPI', 'evCPI', 'avance', 'pctCost', 'pctSched'].includes(id);
+  /** Total de una banda en una columna (pantalla y Export Excel de la tabla). */
+  const totalBanda = (id: string, n: Nodo, claro: boolean): React.ReactNode => {
+    const rs = resumenWbs.get(n.id);
+    const vfDe = (x: Nodo) => { const r2 = resumenWbs.get(x.id); return variacionFin(r2?.lbFin, r2?.fin ?? x.fin); };
+    return ((id: string): React.ReactNode => {
+      if (!opcGrupo.totales) return '';
+      switch (id) {
+        case 'ini': case 'es': return fCorta(rs?.ini ?? n.ini);
+        case 'fin': case 'ef': return fCorta(rs?.fin ?? n.fin);
+        case 'bls': return fCorta(rs?.lbIni);
+        case 'blf': return fCorta(rs?.lbFin);
+        case 'cmpIni': return fCorta(rs?.cmpIni);
+        case 'cmpFin': return fCorta(rs?.cmpFin);
+        case 'varIniCmp': case 'varFinCmp': case 'varDurCmp': {
+          // La banda compara su inicio más temprano / fin más tardío con los de la comparación
+          const rv = variacionesCmpFechas(rs?.cmpIni, rs?.cmpFin, rs?.ini ?? n.ini, rs?.fin ?? n.fin);
+          const vc = id === 'varIniCmp' ? rv.ini : id === 'varFinCmp' ? rv.fin : rv.dur;
+          if (vc == null) return '';
+          // Negativa en rojo (como la Total Float de la banda); positiva o cero, con el color del texto de la banda
+          return <span className={vc < 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{`${vc > 0 ? '+' : ''}${vc}`}</span>;
+        }
+        case 'varIncCmp': {
+          const vf = variacionesCmpFechas(rs?.cmpIni, rs?.cmpFin, rs?.ini ?? n.ini, rs?.fin ?? n.fin).fin;
+          if (vf == null || !heredadaBanda.has(n.id)) return '';
+          const her = heredadaBanda.get(n.id);
+          const vc = vf - (her ?? 0);
+          return <span title={`Band Finish Var. (${vf}) − largest delay entering from driving predecessors outside the band (${her ?? 'none → 0'})`} className={vc < 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{`${vc > 0 ? '+' : ''}${vc}`}</span>;
+        }
+        case 'varFin': {
+          // En el proyecto de la vista constructiva: la variación más negativa de sus grupos
+          const vf = n.id === RAIZ_CONSTRUCTIVA
+            ? n.hijos.map(vfDe).filter((x): x is number => x != null).reduce<number | null>((a, b) => (a == null || b < a ? b : a), null)
+            : vfDe(n);
+          return vf == null ? '' : dias(vf, 8);
+        }
+        case 'tf': {
+          // La holgura más negativa de sus actividades (en el proyecto, la de sus grupos)
+          if (rs?.tf == null) return '';
+          return <span className={rs.tf <= 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{dias(rs.tf, rs.hdTf)}</span>;
+        }
+        case 'qBud': case 'qAct': case 'qRem': case 'qAtC': {
+          if (!rs?.hayQ) return '';
+          const q = id === 'qBud' ? rs.qb : id === 'qAct' ? rs.qa : id === 'qRem' ? rs.qr : rs.qa + rs.qr;
+          return q.toLocaleString('en-US', { maximumFractionDigits: Math.abs(q) >= 1000 ? 0 : 2 });
+        }
+        case 'cBud': case 'cAct': case 'cRem': case 'cAtC': {
+          if (!rs?.hayQ) return '';
+          const c2 = id === 'cBud' ? rs.cb : id === 'cAct' ? rs.ca : id === 'cRem' ? rs.cr : rs.ca + rs.cr;
+          return c2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+        case 'pctCost': return rs?.hayQ ? textoPct(pctCosto(rs.ca, rs.cr)) : '';
+        case 'pctSched': return rs?.hayS && rs.sD > 0 ? textoPct(rs.sT / rs.sD * 100) : '';
+        case 'avance': return rs && rs.wc > 0.005 ? textoPct(rs.fc / rs.wc) : rs && rs.wd > 0 ? textoPct(rs.fd / rs.wd) : '';
+        case 'evPV': case 'evEV': case 'evAC': case 'evSV': case 'evCV': case 'evSPI': case 'evCPI': {
+          // Earned Value de la banda: PV / EV / AC sumados de sus actividades que pasan los filtros; índices de los sumados
+          if (!rs?.hayVg) return '';
+          const r = celdaVg(id, rs.vg, true, claro);
+          return <span className={r.clase} title={r.title}>{r.txt}</span>;
+        }
+        default:
+          // Valor ganado del grupo: suma de sus actividades que pasan los filtros
+          if (evUdf && id === `udf:${evUdf}` && rs?.hayEv) return rs.ev.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          return '';
+      }
+    })(id);
+  };
   const celdaAct = (c: ColumnaP6, v: Vt, nivel: number, critica: boolean, lbDatos: [number | null, number | null] | null, varFin: number | null): React.ReactNode => {
     const t = m!.task, f = t.filas[v.i];
     const g = (k: string) => celda(t, f, k);
@@ -1238,6 +1307,101 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       a.href = url; a.download = `T3_compare_${new Date().toISOString().slice(0, 10)}.xlsx`; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
       mostrar(`Comparison exported: ${n.toLocaleString('en-US')} activities (current filters).`);
+    } catch (e) {
+      mostrar(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
+    } finally { setOcupado(''); }
+  };
+
+  /**
+   * Export Excel de la tabla tal como se ve (decisión del 3-dic-2026; `excelTabla.ts`): las mismas filas que la tabla
+   * (bandas desplegadas o plegadas, actividades, rubros M₃ only; filtros, ámbito y orden) y las mismas columnas, en su
+   * orden, con el texto de la pantalla (fechas, números y % como valores de Excel), colores de las bandas, esquema
+   * de Excel por nivel (+/−), cabecera y columnas hasta Activity Name inmovilizadas y autofiltro. Sin el Gantt.
+   */
+  const exportarTabla = async () => {
+    if (!m) return;
+    setOcupado('Exporting the table…');
+    try {
+      const ExcelJS = (await import('exceljs')).default;
+      const wb = new ExcelJS.Workbook();
+      const nCol = cols.length;
+      const iNombre = cols.findIndex(c => c.id === 'nombre');
+      const ws = wb.addWorksheet('T3', {
+        views: [{ state: 'frozen', xSplit: iNombre >= 0 ? iNombre + 1 : 1, ySplit: 2 }],
+        properties: { outlineProperties: { summaryBelow: false, summaryRight: false } },
+      });
+      ws.columns = cols.map(c => ({ width: Math.max(6, Math.round(c.ancho / 6.2)) }));
+      const argb = (hex: string) => `FF${hex.replace('#', '').slice(0, 6).toUpperCase()}`;
+      // Fila 1: qué se exporta (proyecto, agrupación, ámbito, filtros, fecha de datos)
+      const filtros = [
+        filtro && `search «${filtro}»`,
+        filtroEstado !== 'todas' && `status ${nombreFiltro(filtroEstado)}`,
+        hayFiltroUdf && `${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}`,
+        fasesG.length && `phase ${fasesG.join(', ')}`,
+        ubicG.length && `location ${ubicG.join(', ')}`,
+      ].filter(Boolean);
+      const t1 = ws.addRow([`${proyecto} · ${nv(agrupacion)}${enEjecucion ? ` · ${nv(ambito)}` : ''} · Data Date ${fCorta(m.fechaDatos)}${filtros.length ? ` · Filters: ${filtros.join(' · ')}` : ''} · exported ${new Date().toLocaleString('en-GB')}`]);
+      t1.font = { bold: true, size: 10, color: { argb: 'FF312E81' } };
+      if (nCol > 1) ws.mergeCells(1, 1, 1, nCol);
+      const h = ws.addRow(cols.map(c => c.titulo));
+      h.height = 30;
+      h.eachCell((c, k) => {
+        c.font = { bold: true, size: 9, color: { argb: 'FF5A6A74' } };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F8F9' } };
+        c.alignment = { vertical: 'middle', wrapText: true, horizontal: cols[k - 1]?.der ? 'right' : 'left' };
+        c.border = { bottom: { style: 'thin', color: { argb: 'FFD5DEE2' } } };
+      });
+      const poner = (fila: import('exceljs').Row, k: number, nodo: React.ReactNode, base: { bold?: boolean; color?: string; italic?: boolean }) => {
+        const c = cols[k];
+        const { texto, color, cursiva } = textoDeNodo(nodo);
+        const cel = fila.getCell(k + 1);
+        if (c.der) { const x = valorExcel(texto); cel.value = x.v; if (x.fmt) cel.numFmt = x.fmt; cel.alignment = { horizontal: 'right' }; }
+        else cel.value = texto || null;
+        cel.font = { size: 9, bold: base.bold, italic: base.italic || cursiva, color: { argb: argb(color ?? base.color ?? '14212A') } };
+      };
+      let nAct = 0, nBandas = 0;
+      for (const fl of filas) {
+        const fila = ws.addRow([]);
+        fila.outlineLevel = Math.min(7, fl.nivel);
+        if (fl.tipo === 'wbs') {
+          const n = fl.nodo;
+          const [fondo, texto] = (enEjecucion ? paletas.constr : paletas.wbs)[fl.nivel] ?? bandaWbs(fl.nivel);
+          const claro = !esOscuro(fondo);
+          let k = 0;
+          while (k < nCol - 1 && !conTotalBanda(cols[k].id)) k++;
+          if (k === 0) k = Math.min(2, nCol);
+          const etq = `${opcGrupo.codigo && n.codCompleto ? `${n.codCompleto}  ` : ''}${opcGrupo.nombre || !n.codCompleto ? n.nombre : ''} (${filtroEstado === 'soloMaster' ? `${n.nSolo ?? 0} M₃ only` : n.n})${opcGrupo.totales && n.criticas > 0 && filtroEstado !== 'soloMaster' ? ` · ${n.criticas} critical` : ''}`;
+          for (let x = 1; x <= nCol; x++) fila.getCell(x).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(fondo) } };
+          const c0 = fila.getCell(1);
+          c0.value = etq.trim();
+          c0.font = { size: 9, bold: true, color: { argb: argb(texto) } };
+          if (k > 1) ws.mergeCells(fila.number, 1, fila.number, k);
+          for (let x = k; x < nCol; x++) poner(fila, x, totalBanda(cols[x].id, n, claro), { bold: true, color: texto });
+          nBandas++;
+        } else if (fl.tipo === 'master') {
+          const a = fl.a;
+          const ini = minutosDeFecha(a.start ?? a.blStart), fin = minutosDeFecha(a.finish ?? a.blFinish);
+          cols.forEach((c, k) => {
+            const txt = c.id === 'id' ? String(a.activityId ?? '') : c.id === 'nombre' ? `${a.descripcion} (M₃ only · not in T₃)`
+              : c.id === 'ini' || c.id === 'es' ? fCorta(ini) : c.id === 'fin' || c.id === 'ef' ? fCorta(fin) : '';
+            poner(fila, k, txt, { italic: true, color: '7A868D' });
+          });
+        } else {
+          const v = fl.vt;
+          const lbDatos = lbPorAct?.[v.i] ?? null;
+          const varFin = variacionFin(lbDatos?.[1], v.fin);
+          const critica = enRojo(v);
+          cols.forEach((c, k) => poner(fila, k, celdaAct(c, v, fl.nivel, critica, lbDatos, varFin), {}));
+          nAct++;
+        }
+      }
+      ws.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2, column: nCol } };
+      const buf = await wb.xlsx.writeBuffer();
+      const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = `T3_${proyecto || 'schedule'}_table_${new Date().toISOString().slice(0, 10)}.xlsx`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      mostrar(`Table exported as shown: ${nBandas.toLocaleString('en-US')} bands, ${nAct.toLocaleString('en-US')} activities, ${nCol} columns.`);
     } catch (e) {
       mostrar(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
     } finally { setOcupado(''); }
@@ -2154,74 +2318,12 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                           <div className="sticky left-0 z-[5] flex items-center border-r border-[#9AA6AD]" style={{ width: ANCHO_IZQ, background: fondo, color: texto }}>
                             {(() => {
                               // La etiqueta ocupa las columnas iniciales sin total; el resto muestra el total de la banda
-                              const conTotal = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC', `udf:${evUdf}`, 'evPV', 'evEV', 'evAC', 'evSV', 'evCV', 'evSPI', 'evCPI', 'avance', 'pctCost', 'pctSched'].includes(id);
+                              const conTotal = conTotalBanda;
                               let k = 0;
                               while (k < cols.length - 1 && !conTotal(cols[k].id)) k++;
                               if (k === 0) k = Math.min(2, cols.length);
                               const anchoEtq = cols.slice(0, k).reduce((a, c) => a + c.ancho, 0);
-                              const rs = resumenWbs.get(n.id);
-                              const vfDe = (x: Nodo) => { const r2 = resumenWbs.get(x.id); return variacionFin(r2?.lbFin, r2?.fin ?? x.fin); };
-                              const total = (id: string): React.ReactNode => {
-                                if (!opcGrupo.totales) return '';
-                                switch (id) {
-                                  case 'ini': case 'es': return fCorta(rs?.ini ?? n.ini);
-                                  case 'fin': case 'ef': return fCorta(rs?.fin ?? n.fin);
-                                  case 'bls': return fCorta(rs?.lbIni);
-                                  case 'blf': return fCorta(rs?.lbFin);
-                                  case 'cmpIni': return fCorta(rs?.cmpIni);
-                                  case 'cmpFin': return fCorta(rs?.cmpFin);
-                                  case 'varIniCmp': case 'varFinCmp': case 'varDurCmp': {
-                                    // La banda compara su inicio más temprano / fin más tardío con los de la comparación
-                                    const rv = variacionesCmpFechas(rs?.cmpIni, rs?.cmpFin, rs?.ini ?? n.ini, rs?.fin ?? n.fin);
-                                    const vc = id === 'varIniCmp' ? rv.ini : id === 'varFinCmp' ? rv.fin : rv.dur;
-                                    if (vc == null) return '';
-                                    // Negativa en rojo (como la Total Float de la banda); positiva o cero, con el color del texto de la banda
-                                    return <span className={vc < 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{`${vc > 0 ? '+' : ''}${vc}`}</span>;
-                                  }
-                                  case 'varIncCmp': {
-                                    const vf = variacionesCmpFechas(rs?.cmpIni, rs?.cmpFin, rs?.ini ?? n.ini, rs?.fin ?? n.fin).fin;
-                                    if (vf == null || !heredadaBanda.has(n.id)) return '';
-                                    const her = heredadaBanda.get(n.id);
-                                    const vc = vf - (her ?? 0);
-                                    return <span title={`Band Finish Var. (${vf}) − largest delay entering from driving predecessors outside the band (${her ?? 'none → 0'})`} className={vc < 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{`${vc > 0 ? '+' : ''}${vc}`}</span>;
-                                  }
-                                  case 'varFin': {
-                                    // En el proyecto de la vista constructiva: la variación más negativa de sus grupos
-                                    const vf = n.id === RAIZ_CONSTRUCTIVA
-                                      ? n.hijos.map(vfDe).filter((x): x is number => x != null).reduce<number | null>((a, b) => (a == null || b < a ? b : a), null)
-                                      : vfDe(n);
-                                    return vf == null ? '' : dias(vf, 8);
-                                  }
-                                  case 'tf': {
-                                    // La holgura más negativa de sus actividades (en el proyecto, la de sus grupos)
-                                    if (rs?.tf == null) return '';
-                                    return <span className={rs.tf <= 0 ? (claro ? 'text-[#B30000]' : 'text-[#FFD2D2]') : undefined}>{dias(rs.tf, rs.hdTf)}</span>;
-                                  }
-                                  case 'qBud': case 'qAct': case 'qRem': case 'qAtC': {
-                                    if (!rs?.hayQ) return '';
-                                    const q = id === 'qBud' ? rs.qb : id === 'qAct' ? rs.qa : id === 'qRem' ? rs.qr : rs.qa + rs.qr;
-                                    return q.toLocaleString('en-US', { maximumFractionDigits: Math.abs(q) >= 1000 ? 0 : 2 });
-                                  }
-                                  case 'cBud': case 'cAct': case 'cRem': case 'cAtC': {
-                                    if (!rs?.hayQ) return '';
-                                    const c2 = id === 'cBud' ? rs.cb : id === 'cAct' ? rs.ca : id === 'cRem' ? rs.cr : rs.ca + rs.cr;
-                                    return c2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                                  }
-                                  case 'pctCost': return rs?.hayQ ? textoPct(pctCosto(rs.ca, rs.cr)) : '';
-                                  case 'pctSched': return rs?.hayS && rs.sD > 0 ? textoPct(rs.sT / rs.sD * 100) : '';
-                                  case 'avance': return rs && rs.wc > 0.005 ? textoPct(rs.fc / rs.wc) : rs && rs.wd > 0 ? textoPct(rs.fd / rs.wd) : '';
-                                  case 'evPV': case 'evEV': case 'evAC': case 'evSV': case 'evCV': case 'evSPI': case 'evCPI': {
-                                    // Earned Value de la banda: PV / EV / AC sumados de sus actividades que pasan los filtros; índices de los sumados
-                                    if (!rs?.hayVg) return '';
-                                    const r = celdaVg(id, rs.vg, true, claro);
-                                    return <span className={r.clase} title={r.title}>{r.txt}</span>;
-                                  }
-                                  default:
-                                    // Valor ganado del grupo: suma de sus actividades que pasan los filtros
-                                    if (evUdf && id === `udf:${evUdf}` && rs?.hayEv) return rs.ev.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                                    return '';
-                                }
-                              };
+                              const total = (id: string) => totalBanda(id, n, claro);
                               return (
                                 <>
                                   <div className="flex items-center gap-1 min-w-0 shrink-0 pr-1" style={{ paddingLeft: sangriaBanda(fl.nivel), width: anchoEtq }}>
@@ -2468,6 +2570,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               className="w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border border-transparent text-[#312E81] hover:bg-white hover:border-[#8A8FC9]">
               <Download className="w-5 h-5" />
               <span className="text-[8.5px] leading-none text-[#4A4A4A]">Export</span>
+            </button>
+            <button id="p6-exportar-excel" onClick={() => { setVista('actividades'); void exportarTabla(); }} title="Export Excel: the table as you see it —same rows (expanded / collapsed bands, filters, order) and same columns—, without the Gantt bars"
+              className="w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border border-transparent text-[#2B7F52] hover:bg-white hover:border-[#8A8FC9]">
+              <FileSpreadsheet className="w-5 h-5" />
+              <span className="text-[8.5px] leading-none text-[#4A4A4A]">Excel</span>
             </button>
             <div className="w-7 h-px bg-[#C3C3C3] my-1" />
             <button onClick={() => { setVista('actividades'); setVerNivel(true); }} title="Level Crews: rebuild the crew logic of a set of activities (subcontractor / SCAP / phase) to level the monthly workload"
