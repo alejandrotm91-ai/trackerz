@@ -278,7 +278,9 @@ export function MasterXlsSheetView({
   // Status de la actividad = columna «p6» de la pestaña cdo del Master (Completed / In Progress / Not Started / p6),
   // por Activity ID (también el de los rubros de las p6); las partidas de M₃ no lo traen.
   const SIN_STATUS = '(sin status)';
-  const [filterStatus, setFilterStatus] = useState<string>('all');
+  /** Status elegidos (varios a la vez, decisión del 3-dic-2026); vacío = todos. */
+  const [filterStatus, setFilterStatus] = useState<string[]>([]);
+  const [menuStatus, setMenuStatus] = useState(false);
   const statusPorId = useMemo(() => {
     const r = new Map<string, string>();
     for (const a of actividades || []) {
@@ -372,10 +374,11 @@ export function MasterXlsSheetView({
     const pFijas = pColumnas && pTodas ? (n: MasterHierarchyNode) => pColumnas(n) && pTodas(n) : pColumnas ?? pTodas;
     const pSemana = construirPredicado(filtrosCol, columnasFiltro.filter(c => esSemana(c.key)), hojasTodas);
     // Status: la propia partida o, en los rubros, su actividad p6
-    const pStatus = filterStatus === 'all' ? undefined : (n: MasterHierarchyNode) => {
-      if (statusDe(n) === filterStatus) return true;
+    const stSel = new Set(filterStatus);
+    const pStatus = !stSel.size ? undefined : (n: MasterHierarchyNode) => {
+      if (stSel.has(statusDe(n))) return true;
       const padre = n.parentKey ? nodeMap?.get(n.parentKey) : undefined;
-      return !!(padre && !padre.esHoja && padre.activityId && statusDe(padre) === filterStatus);
+      return !!(padre && !padre.esHoja && padre.activityId && stSel.has(statusDe(padre)));
     };
     // Solo partidas con notas de campo pendientes (la propia o la de su actividad p6)
     const pNotas = !soloNotas ? undefined : (n: MasterHierarchyNode) => {
@@ -1495,7 +1498,7 @@ export function MasterXlsSheetView({
               />
             </div>
             {(() => {
-              const hay = !!searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus !== 'all' || filtrosActivos.length > 0 || soloNotas || !!filtroTodas;
+              const hay = !!searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus.length > 0 || filtrosActivos.length > 0 || soloNotas || !!filtroTodas;
               return (
                 <>
                 <button id="m3-buscar" type="button" onClick={abrirBuscador} title="Buscar en la hoja (Ctrl+F): WBS, id.Orig, Activity ID o descripción, también en lo plegado"
@@ -1503,7 +1506,7 @@ export function MasterXlsSheetView({
                   <Search className="w-3.5 h-3.5" />Buscar
                 </button>
                 <button id="m3-quitar-filtros" type="button" disabled={!hay}
-                  onClick={() => { setSearchTerm(''); setFilterSubc('all'); setFilterAvance('all'); setFilterStatus('all'); setFiltrosCol({}); setSoloNotas(false); setFiltroTodas(null); }}
+                  onClick={() => { setSearchTerm(''); setFilterSubc('all'); setFilterAvance('all'); setFilterStatus([]); setFiltrosCol({}); setSoloNotas(false); setFiltroTodas(null); }}
                   title="Quitar todos los filtros: búsqueda, SubC, status, avance y filtros de columna"
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border text-xs font-bold ${hay ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100 cursor-pointer' : 'bg-white border-slate-200 text-slate-300 cursor-default'}`}>
                   <FilterX className="w-3.5 h-3.5" /> Quitar filtros
@@ -1612,18 +1615,34 @@ export function MasterXlsSheetView({
                 )}
                 {/* Status de la actividad (columna «p6» de la pestaña cdo) */}
                 {opcionesStatus.length > 0 && (
-                  <select
-                    id="m3-status"
-                    value={filterStatus}
-                    onChange={e => setFilterStatus(e.target.value)}
-                    title="Status de la actividad: columna «p6» de la pestaña cdo del Master (en los rubros de una p6, el suyo o el de su p6)"
-                    className={`border rounded-xl px-2 py-1 text-xs font-semibold outline-none ${filterStatus !== 'all' ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-700'}`}
-                  >
-                    <option value="all">🏷️ Todos status</option>
-                    {opcionesStatus.map(([st, n]) => (
-                      <option key={st} value={st}>{st} ({n.toLocaleString('es-EC')})</option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <button id="m3-status" type="button" onClick={() => setMenuStatus(v => !v)}
+                      title="Status de la actividad: columna «p6» de la pestaña cdo del Master (en los rubros de una p6, el suyo o el de su p6). Se pueden elegir varios."
+                      className={`border rounded-xl px-2 py-1 text-xs font-semibold outline-none flex items-center gap-1 cursor-pointer max-w-[220px] ${filterStatus.length > 0 ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                      <span className="truncate">🏷️ {filterStatus.length ? filterStatus.join(' + ') : 'Todos status'}</span><ChevronDown className="w-3 h-3 shrink-0" />
+                    </button>
+                    {menuStatus && (
+                      <>
+                        <div className="fixed inset-0 z-[65]" onClick={() => setMenuStatus(false)} />
+                        <div id="m3-status-menu" className="absolute right-0 top-full mt-1 z-[66] w-[220px] bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 text-xs">
+                          <label className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-slate-50 cursor-pointer font-semibold">
+                            <input type="checkbox" checked={filterStatus.length === 0} onChange={() => setFilterStatus([])} /> Todos status
+                          </label>
+                          <div className="border-t border-slate-100 my-1" />
+                          {opcionesStatus.map(([st, n]) => (
+                            <label key={st} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-slate-50 cursor-pointer">
+                              <input type="checkbox" data-status-m3={st} checked={filterStatus.includes(st)}
+                                onChange={() => setFilterStatus(l => {
+                                  const x = l.includes(st) ? l.filter(y => y !== st) : [...l, st];
+                                  return opcionesStatus.map(([k]) => k).filter(k => x.includes(k));
+                                })} />
+                              <span className="flex-1">{st}</span><span className="text-slate-400 tabular-nums">{n.toLocaleString('es-EC')}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
                 )}
                 {/* Avance Filter */}
                 <select
@@ -1864,7 +1883,7 @@ export function MasterXlsSheetView({
                 className="px-1.5 py-1 rounded-md border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer text-[10.5px]">✕ filtro</button>
             )}
             <button type="button" title="Cerrar (Esc)" onClick={cerrarBuscador} className="p-1 rounded hover:bg-slate-100 cursor-pointer"><X className="w-4 h-4" /></button>
-            {textoBuscar && !hallados.length && (filtrosActivos.length > 0 || searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus !== 'all' || filtroTodas) && (
+            {textoBuscar && !hallados.length && (filtrosActivos.length > 0 || searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus.length > 0 || filtroTodas) && (
               <span className="text-[10px] text-amber-700">hay filtros activos</span>
             )}
           </div>

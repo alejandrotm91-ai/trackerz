@@ -95,6 +95,9 @@ interface Nodo {
   tot: { b: number; a: number; r: number; p: number };
 }
 
+/** Status de T₃ para el filtro del Cashflow (varios a la vez). */
+const ESTADOS_CF: [string, string][] = [['TK_NotStart', 'Not Started'], ['TK_Active', 'In Progress'], ['TK_Complete', 'Completed']];
+
 export const VistaCashflow: React.FC<{
   m: ModeloP6;
   version: number;
@@ -329,15 +332,17 @@ export const VistaCashflow: React.FC<{
   const [fId, setFId] = React.useState('');
   const [fVar, setFVar] = React.useState('');
   /** Status de la actividad en T₃ (status_code del XER): TK_NotStart / TK_Active / TK_Complete. */
-  const [fEstado, setFEstado] = React.useState('');
+  /** Status de T₃ elegidos (varios a la vez, decisión del 3-dic-2026); vacío = todos. */
+  const [fEstado, setFEstado] = React.useState<string[]>([]);
+  const [menuEstado, setMenuEstado] = React.useState(false);
   const terminos = (t: string) => t.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
   const tId = React.useMemo(() => terminos(fId), [fId]);
   const tVar = React.useMemo(() => terminos(fVar), [fVar]);
-  const hayFiltroTexto = !!fSubc || tId.length > 0 || tVar.length > 0 || !!fEstado;
+  const hayFiltroTexto = !!fSubc || tId.length > 0 || tVar.length > 0 || fEstado.length > 0;
   const enAmbito = React.useCallback((i: number) => {
     if (revTerminados && !revTerminados.has(i)) return false;
     if (fSubc && (subcDe(i) || '(no SubC)') !== fSubc) return false;
-    if (fEstado && celda(m.task, m.task.filas[i], 'status_code') !== fEstado) return false;
+    if (fEstado.length && !fEstado.includes(celda(m.task, m.task.filas[i], 'status_code'))) return false;
     if (tId.length) { const c = celda(m.task, m.task.filas[i], 'task_code').toLowerCase(); if (!tId.some(t => c.includes(t))) return false; }
     if (tVar.length) { const v = variacionDe(i).toLowerCase(); if (!tVar.some(t => v.includes(t))) return false; }
     if (aj.ambito === 'todo') return true;
@@ -879,18 +884,33 @@ export const VistaCashflow: React.FC<{
             <option value="">All SubC</option>
             {listaSubc.map(x => <option key={x} value={x}>{x}</option>)}
           </select>
-          <select id="p6-cf-f-estado" value={fEstado} onChange={e => setFEstado(e.target.value)} title="Only the activities with this status in T₃"
-            className={`border rounded px-1 py-0.5 ${fEstado ? 'bg-[#FFF2C2] border-[#E3B505] text-[#6B5200] font-semibold' : 'bg-white border-[#C3C3C3]'}`}>
-            <option value="">All status</option>
-            <option value="TK_NotStart">Not Started</option>
-            <option value="TK_Active">In Progress</option>
-            <option value="TK_Complete">Completed</option>
-          </select>
+          <div className="relative">
+            <button id="p6-cf-f-estado" type="button" onClick={() => setMenuEstado(v => !v)} title="Only the activities with these statuses in T₃ (one or more)"
+              className={`border rounded px-1.5 py-0.5 cursor-pointer ${fEstado.length ? 'bg-[#FFF2C2] border-[#E3B505] text-[#6B5200] font-semibold' : 'bg-white border-[#C3C3C3]'}`}>
+              {fEstado.length ? ESTADOS_CF.filter(([k]) => fEstado.includes(k)).map(([, n]) => n).join(' + ') : 'All status'} ▾
+            </button>
+            {menuEstado && (
+              <>
+                <div className="fixed inset-0 z-[60]" onClick={() => setMenuEstado(false)} />
+                <div id="p6-cf-f-estado-menu" className="absolute left-0 top-full mt-1 z-[61] w-[170px] bg-white border border-[#C3C3C3] rounded shadow-lg p-1">
+                  <label className="flex items-center gap-2 px-2 py-1 hover:bg-[#F5F8F9] cursor-pointer font-semibold">
+                    <input type="checkbox" checked={!fEstado.length} onChange={() => setFEstado([])} /> All status
+                  </label>
+                  {ESTADOS_CF.map(([k, n]) => (
+                    <label key={k} className="flex items-center gap-2 px-2 py-1 hover:bg-[#F5F8F9] cursor-pointer">
+                      <input type="checkbox" data-estado-cf={k} checked={fEstado.includes(k)}
+                        onChange={() => setFEstado(l => { const x = l.includes(k) ? l.filter(y => y !== k) : [...l, k]; return ESTADOS_CF.map(([c]) => c).filter(c => x.includes(c)); })} /> {n}
+                    </label>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
           <input id="p6-cf-f-id" value={fId} onChange={e => setFId(e.target.value)} placeholder="Activity ID" title="Activity ID contains (several separated by commas)"
             className={`w-28 border rounded px-1 py-0.5 ${tId.length ? 'bg-[#FFF2C2] border-[#E3B505]' : 'bg-white border-[#C3C3C3]'}`} />
           <input id="p6-cf-f-var" value={fVar} onChange={e => setFVar(e.target.value)} placeholder="32. Variacion" title="«32. Variacion» contains (several separated by commas)"
             className={`w-28 border rounded px-1 py-0.5 ${tVar.length ? 'bg-[#FFF2C2] border-[#E3B505]' : 'bg-white border-[#C3C3C3]'}`} />
-          {hayFiltroTexto && <button id="p6-cf-f-quitar" className="text-[#5A6A74] hover:text-red-600 cursor-pointer px-1" title="Clear the SubC / status / Activity ID / 32. Variacion filters" onClick={() => { setFSubc(''); setFEstado(''); setFId(''); setFVar(''); }}>✕</button>}
+          {hayFiltroTexto && <button id="p6-cf-f-quitar" className="text-[#5A6A74] hover:text-red-600 cursor-pointer px-1" title="Clear the SubC / status / Activity ID / 32. Variacion filters" onClick={() => { setFSubc(''); setFEstado([]); setFId(''); setFVar(''); }}>✕</button>}
         </div>
         <div className="flex items-center gap-1 ml-auto">
           <button className={boton(false)} onClick={() => setAbiertos(new Set())} title="Collapse all (Ctrl −)">Collapse</button>

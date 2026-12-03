@@ -39,16 +39,30 @@ const FILA = 22;
 const ENC = 50;
 const ANCHO_IZQ = 870;
 const MESES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const FILTROS_ESTADO = [
-  ['todas', 'All Activities'],
-  ['noiniciadas', 'Not Started'],
-  ['encurso', 'In Progress'],
-  ['terminadas', 'Completed'],
-  ['pendientes', 'In Progress + Not Started'],
-  ['soloMaster', 'M₃ Only (not yet in T₃)'],
-] as const;
+/**
+ * Filtro de estado (decisión del 3-dic-2026: varios status a la vez): «todas», «criticas», «longest», «soloMaster» o
+ * `estados:<códigos>` con los status elegidos (p. ej. `estados:TK_Active,TK_Complete`). Los valores anteriores de una
+ * sola opción («noiniciadas», «encurso», «terminadas», «pendientes»), que pueden venir de layouts guardados, se leen igual.
+ */
+type FiltroEstado = string;
+const STATUS_T3: [string, string][] = [['TK_NotStart', 'Not Started'], ['TK_Active', 'In Progress'], ['TK_Complete', 'Completed']];
+const ESTADOS_LEGADO: Record<string, string[]> = { noiniciadas: ['TK_NotStart'], encurso: ['TK_Active'], terminadas: ['TK_Complete'], pendientes: ['TK_NotStart', 'TK_Active'] };
+/** Status que deja pasar el filtro (null = no filtra por status). */
+function estadosDeFiltro(f: FiltroEstado): Set<string> | null {
+  if (f.startsWith('estados:')) return new Set(f.slice(8).split(',').filter(Boolean));
+  return ESTADOS_LEGADO[f] ? new Set(ESTADOS_LEGADO[f]) : null;
+}
+/** Filtro a partir de los status marcados (ninguno = sin filtro; los tres marcados dejan pasar todo, pero se ven marcados). */
+function filtroDeEstados(sel: Set<string>): FiltroEstado {
+  const codigos = STATUS_T3.map(([k]) => k).filter(k => sel.has(k));
+  return codigos.length === 0 ? 'todas' : `estados:${codigos.join(',')}`;
+}
 /** Nombre de cada filtro (incluidos Critical y Longest Path, que van en sus botones de la barra lateral). */
-const NOMBRE_FILTRO: Record<string, string> = { ...Object.fromEntries(FILTROS_ESTADO), criticas: 'Critical (Total Float ≤ 0)', longest: 'Longest Path' };
+const NOMBRE_FILTRO: Record<string, string> = { todas: 'All Activities', soloMaster: 'M₃ Only (not yet in T₃)', criticas: 'Critical (Total Float ≤ 0)', longest: 'Longest Path' };
+const nombreFiltro = (f: FiltroEstado) => {
+  const e = estadosDeFiltro(f);
+  return e ? STATUS_T3.filter(([k]) => e.has(k)).map(([, n]) => n).join(' + ') : NOMBRE_FILTRO[f] ?? f;
+};
 const TIPOS_UDF: Record<string, string> = {
   FT_TEXT: 'Text', FT_START_DATE: 'Start Date', FT_END_DATE: 'Finish Date', FT_FLOAT_2_DECIMALS: 'Number',
   FT_INT: 'Integer', FT_MONEY: 'Cost', FT_STATICTYPE: 'Indicator',
@@ -164,7 +178,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const [filtroTmp, setFiltroTmp] = React.useState('');
   // Filtros por campos de usuario (User Defined): condiciones que se combinan con AND
   const [filtrosUdf, setFiltrosUdf] = React.useState<FiltroUdf[]>([]);
-  const [filtroEstado, setFiltroEstado] = React.useState<'todas' | 'pendientes' | 'noiniciadas' | 'terminadas' | 'criticas' | 'longest' | 'encurso' | 'soloMaster'>('todas');
+  const [filtroEstado, setFiltroEstado] = React.useState<FiltroEstado>('todas');
+  const estadosFiltro = React.useMemo(() => estadosDeFiltro(filtroEstado), [filtroEstado]);
   const [vista, setVista] = React.useState<'actividades' | 'wbs' | 'recursos'>('actividades');
   // Orden de las actividades dentro de cada grupo (clic en el encabezado Inicio / Fin)
   const [orden, setOrden] = React.useState<{ col: 'ini' | 'fin'; dir: 1 | -1 } | null>(null);
@@ -718,10 +733,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const pasa = React.useCallback((v: Vt) => {
     if (hayFiltroGlobal && !pasaGlobal(v)) return false;
     if (hayFiltroUdf && !pasaUdf(v)) return false;
-    if (filtroEstado === 'pendientes' && v.estado === 'TK_Complete') return false;
-    if (filtroEstado === 'encurso' && v.estado !== 'TK_Active') return false;
-    if (filtroEstado === 'noiniciadas' && v.estado !== 'TK_NotStart') return false;
-    if (filtroEstado === 'terminadas' && v.estado !== 'TK_Complete') return false;
+    if (estadosFiltro && !estadosFiltro.has(v.estado)) return false;
     if (filtroEstado === 'criticas' && !(v.tf != null && v.tf <= 0)) return false;
     if (filtroEstado === 'longest' && !v.lp) return false;
     if (filtroEstado === 'soloMaster') return false; // solo los rubros del Master que aún no están en P6
@@ -730,7 +742,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       if (!v.cod.toLowerCase().includes(q) && !v.nombre.toLowerCase().includes(q)) return false;
     }
     return true;
-  }, [filtro, filtroEstado, hayFiltroUdf, pasaUdf, hayFiltroGlobal, pasaGlobal]);
+  }, [filtro, filtroEstado, estadosFiltro, hayFiltroUdf, pasaUdf, hayFiltroGlobal, pasaGlobal]);
 
   const filas = React.useMemo<Fila[]>(() => {
     const out: Fila[] = [];
@@ -1785,7 +1797,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             ))}
             <div className="w-7 h-px bg-[#C3C3C3] my-1" />
             <div>
-              <button id="p6-filtro" onClick={e => { setVista('actividades'); if (menuFiltro) setMenuFiltro(false); else { setPosMenu(posJunto(e.currentTarget)); setMenuFiltro(true); } }} title={`Filter · status: ${NOMBRE_FILTRO[filtroEstado] ?? ''}${hayFiltroUdf ? ` · ${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}` : ''}`} aria-pressed={filtroMenuActivo}
+              <button id="p6-filtro" onClick={e => { setVista('actividades'); if (menuFiltro) setMenuFiltro(false); else { setPosMenu(posJunto(e.currentTarget)); setMenuFiltro(true); } }} title={`Filter · status: ${nombreFiltro(filtroEstado)}${hayFiltroUdf ? ` · ${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}` : ''}`} aria-pressed={filtroMenuActivo}
                 className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${filtroMenuActivo || menuFiltro ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#4A4A4A] hover:bg-white/70'}`}>
                 <Filter className={`w-[18px] h-[18px] ${filtroMenuActivo ? 'fill-[#312E81]/25' : ''}`} />
                 <span className="text-[8.5px] leading-none">Filter</span>
@@ -1799,12 +1811,26 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                       <button onClick={() => setMenuFiltro(false)} className="p-0.5 hover:bg-white rounded cursor-pointer"><X className="w-3.5 h-3.5" /></button>
                     </div>
                     <div className="p-2 flex flex-col gap-0.5">
-                      {FILTROS_ESTADO.map(([k, etq]) => (
-                        <label key={k} className={`flex items-center gap-2 px-2 py-1.5 rounded border cursor-pointer ${filtroEstado === k ? 'border-[#8A8FC9] bg-[#EEF0FB] font-semibold' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
-                          <input type="radio" name="filtroEstado" checked={filtroEstado === k} onChange={() => setFiltroEstado(k)} />
-                          {etq}
-                        </label>
-                      ))}
+                      {/* Todas · status (varios a la vez) · M₃ Only */}
+                      <label className={`flex items-center gap-2 px-2 py-1.5 rounded border cursor-pointer ${filtroEstado === 'todas' ? 'border-[#8A8FC9] bg-[#EEF0FB] font-semibold' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
+                        <input type="radio" name="filtroEstado" checked={filtroEstado === 'todas'} onChange={() => setFiltroEstado('todas')} /> All Activities
+                      </label>
+                      <div className="px-2 pt-1 text-[10.5px] text-[#5A6A74]">Status (check one or more)</div>
+                      {STATUS_T3.map(([k, etq]) => {
+                        const on = !!estadosFiltro?.has(k);
+                        return (
+                          <label key={k} className={`flex items-center gap-2 px-2 py-1.5 rounded border cursor-pointer ${on ? 'border-[#8A8FC9] bg-[#EEF0FB] font-semibold' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
+                            <input type="checkbox" data-estado-t3={k} checked={on} onChange={() => {
+                              const sel = new Set(estadosFiltro ?? []);
+                              if (sel.has(k)) sel.delete(k); else sel.add(k);
+                              setFiltroEstado(filtroDeEstados(sel));
+                            }} /> {etq}
+                          </label>
+                        );
+                      })}
+                      <label className={`mt-1 flex items-center gap-2 px-2 py-1.5 rounded border cursor-pointer ${filtroEstado === 'soloMaster' ? 'border-[#8A8FC9] bg-[#EEF0FB] font-semibold' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
+                        <input type="radio" name="filtroEstado" checked={filtroEstado === 'soloMaster'} onChange={() => setFiltroEstado('soloMaster')} /> {NOMBRE_FILTRO.soloMaster}
+                      </label>
                     </div>
                     {/* Filtros por campos de usuario */}
                     <div className="border-t border-[#E2E2E2] p-2">
@@ -1928,7 +1954,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                 if (Array.isArray(a.columnas) && a.columnas.length) setColumnasSel(a.columnas);
                                 if (a.anchos && typeof a.anchos === 'object') setAnchosCol(a.anchos);
                                 if (a.orden !== undefined) setOrden(a.orden);
-                                if (typeof a.filtroEstado === 'string' && (a.filtroEstado in NOMBRE_FILTRO || a.filtroEstado === 'todas')) setFiltroEstado(a.filtroEstado as typeof filtroEstado);
+                                if (typeof a.filtroEstado === 'string' && (a.filtroEstado in NOMBRE_FILTRO || estadosDeFiltro(a.filtroEstado))) setFiltroEstado(a.filtroEstado);
                                 if (Array.isArray(a.filtrosUdf)) setFiltrosUdf(a.filtrosUdf as FiltroUdf[]);
                                 if (typeof a.px === 'number' && a.px > 0) setPx(a.px);
                                 if (typeof a.verUso === 'boolean') setVerUso(a.verUso);
