@@ -51,6 +51,28 @@ const MESES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'O
  * sola opción («noiniciadas», «encurso», «terminadas», «pendientes»), que pueden venir de layouts guardados, se leen igual.
  */
 type FiltroEstado = string;
+/** Intervalo [inicio, fin, rojo (1/0)] en minutos. */
+type Tramo = [number, number, number];
+/** Une los intervalos que se tocan o se solapan (el rojo gana). */
+function unirTramos(t: Tramo[]): Tramo[] {
+  if (t.length < 2) return t.slice();
+  const o = t.slice().sort((x, y) => x[0] - y[0]);
+  const r: Tramo[] = [[...o[0]] as Tramo];
+  for (let k = 1; k < o.length; k++) {
+    const u = r[r.length - 1], c = o[k];
+    if (c[0] <= u[1]) { u[1] = Math.max(u[1], c[1]); u[2] = u[2] || c[2]; } else r.push([...c] as Tramo);
+  }
+  return r;
+}
+/** Tramos en píxeles para la barra de una banda plegada: se juntan los huecos de menos de 3 px (fines de semana…). */
+function tramosPx(t: Tramo[], xDe: (min: number) => number): Tramo[] {
+  const r: Tramo[] = [];
+  for (const [a, b, roja] of t) {
+    const xa = xDe(a), xb = xDe(b), u = r[r.length - 1];
+    if (u && xa - u[1] < 3) { u[1] = Math.max(u[1], xb); u[2] = u[2] || roja; } else r.push([xa, xb, roja]);
+  }
+  return r;
+}
 const STATUS_T3: [string, string][] = [['TK_NotStart', 'Not Started'], ['TK_Active', 'In Progress'], ['TK_Complete', 'Completed']];
 const ESTADOS_LEGADO: Record<string, string[]> = { noiniciadas: ['TK_NotStart'], encurso: ['TK_Active'], terminadas: ['TK_Complete'], pendientes: ['TK_NotStart', 'TK_Active'] };
 /** Status que deja pasar el filtro (null = no filtra por status). */
@@ -1482,7 +1504,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             criticas: opcGrupo.totales && n.criticas > 0 && filtroEstado !== 'soloMaster' ? `${n.criticas} critical` : '',
             colorCriticas: claro ? '#B30000' : '#FFD2D2',
             celdas: cols.slice(k).map(c => textoDeNodo(totalBanda(c.id, n, claro))),
-            resumen: rs ? { ini: rs.ini, fin: rs.fin, realIni: rs.realIni, realFin: rs.realFin, restIni: rs.restIni, restFin: rs.restFin, roja: rs.roja, lbIni: rs.lbIni, lbFin: rs.lbFin } : null,
+            resumen: rs ? { ini: rs.ini, fin: rs.fin, realIni: rs.realIni, realFin: rs.realFin, restIni: rs.restIni, restFin: rs.restFin, roja: rs.roja, lbIni: rs.lbIni, lbFin: rs.lbFin, tramos: rs.tramos } : null,
             etqBarra: rs?.fin != null ? `${fNum(rs.fin)}, ${n.codCompleto ? `${n.codCompleto}  ` : ''}${n.nombre}` : '',
           });
           nBandas++;
@@ -1739,15 +1761,18 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const enRojo = React.useCallback((v: Vt) => (filtroEstado === 'longest' ? v.lp && v.estado !== 'TK_Complete' : v.tf != null && v.tf <= 0), [filtroEstado]);
   // Resumen de cada WBS para su barra (solo las actividades que pasan el filtro)
   const resumenWbs = React.useMemo(() => {
-    type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number; ev: number; hayEv: boolean; vg: ValorGanadoAct; hayVg: boolean; sT: number; sD: number; hayS: boolean; pPv: number; pBac: number; hayP: boolean; fc: number; wc: number; fd: number; wd: number };
+    type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number; ev: number; hayEv: boolean; vg: ValorGanadoAct; hayVg: boolean; sT: number; sD: number; hayS: boolean; pPv: number; pBac: number; hayP: boolean; fc: number; wc: number; fd: number; wd: number;
+      /** Tramos con trabajo (decisión del 4-dic-2026): la barra de la banda plegada deja ver los huecos entre sus actividades. */
+      tramos: Tramo[]; tReal: Tramo[]; tRest: Tramo[] };
     const out = new Map<string, R>();
     if (!m) return out;
     const filtrandoR = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
     const mn = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.min(a, b));
     const mx = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.max(a, b));
     const ver = (n: Nodo): R => {
-      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false, vg: { pv: 0, ev: 0, ac: 0 }, hayVg: false, sT: 0, sD: 0, hayS: false, pPv: 0, pBac: 0, hayP: false, fc: 0, wc: 0, fd: 0, wd: 0 };
+      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false, vg: { pv: 0, ev: 0, ac: 0 }, hayVg: false, sT: 0, sD: 0, hayS: false, pPv: 0, pBac: 0, hayP: false, fc: 0, wc: 0, fd: 0, wd: 0, tramos: [], tReal: [], tRest: [] };
       const juntar = (o: R) => {
+        r.tramos.push(...o.tramos); r.tReal.push(...o.tReal); r.tRest.push(...o.tRest);
         r.ini = mn(r.ini, o.ini); r.fin = mx(r.fin, o.fin);
         r.realIni = mn(r.realIni, o.realIni); r.realFin = mx(r.realFin, o.realFin);
         r.restIni = mn(r.restIni, o.restIni); r.restFin = mx(r.restFin, o.restFin);
@@ -1789,18 +1814,25 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         if (pb) { r.pPv += pb.pv; r.pBac += pb.bac; r.hayP = true; }
         if (q && Math.abs(q.cb) > 0.005) { r.fc += q.cb * v.avance; r.wc += q.cb; }
         else if (v.durO > 0) { r.fd += v.durO * v.avance; r.wd += v.durO; }
+        // Tramos de la barra resumen: hitos como punto; las LOE no (cubrirían los huecos)
+        if (v.ini != null && v.fin != null && v.tipo !== 'TT_LOE' && v.tipo !== 'TT_WBS') r.tramos.push([v.ini, v.fin, 0]);
         // Las barras de trabajo resumen solo tareas (no hitos ni LOE), como P6
         if (v.tipo === 'TT_Mile' || v.tipo === 'TT_FinMile' || v.tipo === 'TT_LOE' || v.tipo === 'TT_WBS') continue;
         if (v.iniA && v.ini != null) {
+          const fr = v.estado === 'TK_Complete' ? v.fin : m.fechaDatos;
           r.realIni = mn(r.realIni, v.ini);
-          r.realFin = mx(r.realFin, v.estado === 'TK_Complete' ? v.fin : m.fechaDatos);
+          r.realFin = mx(r.realFin, fr);
+          if (fr != null) r.tReal.push([v.ini, Math.max(v.ini, fr), 0]);
         }
         if (v.estado !== 'TK_Complete') {
           r.restIni = mn(r.restIni, v.resto ?? v.ini);
           r.restFin = mx(r.restFin, v.fin);
           if (enRojo(v)) r.roja = true;
+          const ri = v.resto ?? v.ini;
+          if (ri != null && v.fin != null) r.tRest.push([Math.min(ri, v.fin), v.fin, enRojo(v) ? 1 : 0]);
         }
       }
+      r.tramos = unirTramos(r.tramos); r.tReal = unirTramos(r.tReal); r.tRest = unirTramos(r.tRest);
       out.set(n.id, r);
       return r;
     };
@@ -2547,16 +2579,18 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                   <div className="absolute h-[3px] bg-[#E3B505]" style={{ left: ANCHO_IZQ + xDe(rs.lbIni), width: Math.max(2, xDe(rs.lbFin) - xDe(rs.lbIni)), top: 17 }}
                                     title={`Baseline: ${fCorta(rs.lbIni)} → ${fCorta(rs.lbFin)}`} />
                                 )}
-                                {/* Barra resumen del WBS (negra, con puntas) */}
-                                <div className="absolute h-1 bg-[#14212A]" style={{ left: x0, width: Math.max(2, x1 - x0), top: 7 }} />
+                                {/* Barra resumen del WBS (negra, con puntas); plegada, solo donde hay actividades: deja ver los huecos */}
+                                {abierto
+                                  ? <div className="absolute h-1 bg-[#14212A]" style={{ left: x0, width: Math.max(2, x1 - x0), top: 7 }} />
+                                  : tramosPx(rs.tramos, xDe).map(([a, b]) => <div key={`t${a}`} data-tramo-banda className="absolute h-1 bg-[#14212A]" style={{ left: ANCHO_IZQ + a, width: Math.max(2, b - a), top: 7 }} />)}
                                 {tri(x0)}{tri(x1)}
-                                {/* Contraído: trabajo real (azul) y restante (rojo si es crítico o del longest path) */}
-                                {!abierto && rs.realIni != null && rs.realFin != null && (
-                                  <div className="absolute h-2.5 bg-[#1F4FE0]" style={{ left: ANCHO_IZQ + xDe(rs.realIni), width: Math.max(2, xDe(rs.realFin) - xDe(rs.realIni)), top: 6 }} />
-                                )}
-                                {!abierto && rs.restIni != null && rs.restFin != null && (
-                                  <div className={`absolute h-2.5 ${rs.roja ? 'bg-[#E8211B]' : 'bg-[#2B7F52]'}`} style={{ left: ANCHO_IZQ + xDe(rs.restIni), width: Math.max(2, xDe(rs.restFin) - xDe(rs.restIni)), top: 6 }} />
-                                )}
+                                {/* Contraído: trabajo real (azul) y restante (rojo si es crítico o del longest path), por tramos */}
+                                {!abierto && tramosPx(rs.tReal, xDe).map(([a, b]) => (
+                                  <div key={`r${a}`} className="absolute h-2.5 bg-[#1F4FE0]" style={{ left: ANCHO_IZQ + a, width: Math.max(2, b - a), top: 6 }} />
+                                ))}
+                                {!abierto && tramosPx(rs.tRest, xDe).map(([a, b, roja]) => (
+                                  <div key={`s${a}`} className={`absolute h-2.5 ${roja ? 'bg-[#E8211B]' : 'bg-[#2B7F52]'}`} style={{ left: ANCHO_IZQ + a, width: Math.max(2, b - a), top: 6 }} />
+                                ))}
                                 {!abierto && (
                                   <div className="absolute whitespace-nowrap text-[10.5px] font-normal text-[#14212A] pointer-events-none" style={{ left: xFinBarra + 8, top: 3 }}>
                                     {fNum(rs.fin)}, {n.codCompleto ? <>{n.codCompleto}&nbsp;&nbsp;</> : null}{n.nombre}

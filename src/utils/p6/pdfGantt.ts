@@ -18,7 +18,9 @@ import { jsPDF } from 'jspdf';
 
 export interface CeldaPdf { texto: string; color: string | null; cursiva: boolean }
 export interface ColPdf { titulo: string; ancho: number; der: boolean }
-export interface ResumenPdf { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null }
+export interface ResumenPdf { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null;
+  /** Tramos [inicio, fin, …] con actividades: con la banda plegada la barra deja ver los huecos. */
+  tramos?: number[][] }
 
 export type FilaPdf =
   | { tipo: 'banda'; nivel: number; fondo: string; texto: string; etiqueta: string; criticas: string; colorCriticas: string; desdeCol: number; celdas: CeldaPdf[]; sangria: number; resumen: ResumenPdf | null; abierta: boolean; etqBarra: string }
@@ -379,7 +381,17 @@ export function generarPdfGantt(o: OpcPdf): number {
         if (!r || r.ini == null || r.fin == null) continue;
         if (o.lineaBase && r.lbIni != null && r.lbFin != null) barra(r.lbIni, r.lbFin, y + h * 0.66, h * 0.13, C_LB, false);
         const x0 = xDe(r.ini), x1 = xDe(r.fin), grosor = Math.max(0.45, h * 0.26), yb = y + h * 0.5 - grosor / 2 - 0.15, t = grosor * 0.95;
-        fill('#000000'); doc.rect(x0, yb, Math.max(0.35, x1 - x0), grosor, 'F');
+        fill('#000000');
+        if (!fl.abierta && r.tramos?.length) {
+          // Plegada: solo donde hay actividades (huecos de menos de 0,5 mm se juntan)
+          let ua = -1, ub = -1;
+          const tramo = () => { if (ua >= 0) doc.rect(ua, yb, Math.max(0.35, ub - ua), grosor, 'F'); };
+          for (const [a, b] of r.tramos) {
+            const xa = xDe(a), xb = xDe(b);
+            if (ua >= 0 && xa - ub < 0.5) ub = Math.max(ub, xb); else { tramo(); ua = xa; ub = xb; }
+          }
+          tramo();
+        } else doc.rect(x0, yb, Math.max(0.35, x1 - x0), grosor, 'F');
         doc.triangle(x0 - t * 0.6, yb, x0 + t * 0.6, yb, x0, yb + grosor + t * 0.7, 'F');
         doc.triangle(x1 - t * 0.6, yb, x1 + t * 0.6, yb, x1, yb + grosor + t * 0.7, 'F');
         if (fl.etqBarra) etiqueta(fl.etqBarra, x0 - t, x1 + t, yTxt);
