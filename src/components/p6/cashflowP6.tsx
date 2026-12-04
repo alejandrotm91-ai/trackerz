@@ -625,7 +625,7 @@ export const VistaCashflow: React.FC<{
         if (!conImporte) continue;
         const tags = esNodo || !aj.regla ? [] : [
           fletesFam.has(fl.i) ? '80 %' : '', flujo?.instalaciones.has(fl.i) ? `${PI}/${PF}` : '',
-          aj.remCert && certPorAct.has(fl.i) ? `cert ${Math.round((certPorAct.get(fl.i) || 0) * 100)} %` : '', flujo?.familias.has(fl.i) ? '→ freight' : '',
+          aj.remCert && certPorAct.has(fl.i) ? `cert ${((certPorAct.get(fl.i) || 0) * 100).toFixed(2)} %` : '', flujo?.familias.has(fl.i) ? '→ freight' : '',
         ].filter(Boolean);
         const nombre = (esNodo ? fl.n.label : etqAct(fl.i)) + (tags.length ? `  [${tags.join(' · ')}]` : '');
         const fondo = !esNodo ? '#FFFFFF' : nivel < 0 ? '#14212A' : nivel === 0 ? '#DCE6F0' : nivel === 1 ? '#EEF3F8' : '#F7F9FB';
@@ -704,7 +704,7 @@ export const VistaCashflow: React.FC<{
       [...resumen].map(([k, r]) => [k, r.n, r.a, r.b]));
     hoja('Certification not in T3', [['Sábana code', 14], ['Type', 6], ['H (PARTIDA)', 16], ['Description', 50], ['Unit', 7], ['Contract', 15, true], ['Certified', 15, true], ['% certified', 10],
       ['Qty contract', 12, true], ['Qty certified', 12, true], ['Reason', 60], ['Master Activity ID', 22], ['Master description', 45], ['Master p6 activity', 18], ['In T₃', 7], ['SubC (Master)', 16], ['Venta (Master)', 15, true]],
-      sinCruce.certificacion.map(x => [x.cod, x.tipoG, x.partida, x.desc, x.unidad, x.contrato, x.certificado, x.contrato ? `${Math.round((x.certificado / x.contrato) * 1000) / 10} %` : '',
+      sinCruce.certificacion.map(x => [x.cod, x.tipoG, x.partida, x.desc, x.unidad, x.contrato, x.certificado, x.contrato ? `${((x.certificado / x.contrato) * 100).toFixed(2)} %` : '',
         x.qContrato, x.qAcum, x.motivo, x.master.map(y => y.activityId).join(' | '), [...new Set(x.master.map(y => y.desc))].join(' | '), [...new Set(x.master.map(y => y.p6).filter(Boolean))].join(' | '),
         x.master.length ? (x.master.some(y => y.enT3) ? 'Yes' : 'No') : '', [...new Set(x.master.map(y => y.subc).filter(Boolean))].join(' | '), x.master.length ? x.master.reduce((s2, y) => s2 + y.venta, 0) : null]));
     hoja('T3 families without cert', [['Activity ID (base)', 16], ['Name (.D)', 55], ['SubC', 14], ['32. Variacion', 16], ['Status .D / .E / .F', 34], ['Budgeted', 15, true], ['Actual', 15, true], ['Remaining', 15, true], ['Reason', 55]],
@@ -1068,7 +1068,7 @@ export const VistaCashflow: React.FC<{
                               <span className={`truncate ${esNodo ? 'font-semibold' : ''}`} title={etiqueta}>{etiqueta}</span>
                               {!esNodo && aj.regla && fletesFam.has(fl.i) && <span className="ml-1 text-[9px] px-1 rounded bg-[#FFF2C2] text-[#8A6D00] shrink-0" title="Freight row: bills its own 20 % plus the purchase (.D) 60 % on the day the freight starts">80 %</span>}
                               {!esNodo && aj.regla && flujo?.instalaciones.has(fl.i) && <span className="ml-1 text-[9px] px-1 rounded bg-[#E3F1EA] text-[#2B7F52] shrink-0" title={`Equipment installation: ${PI} % billed on the start day, ${PF} % on the finish day`}>{PI}/{PF}</span>}
-                              {!esNodo && aj.regla && aj.remCert && certPorAct.has(fl.i) && <span className="ml-1 text-[9px] px-1 rounded bg-[#E0E3F5] text-[#312E81] shrink-0" title="Certified so far in the Planillas (cumulative ÷ contract); the Remaining is what is not yet certified">cert {Math.round((certPorAct.get(fl.i) || 0) * 100)} %</span>}
+                              {!esNodo && aj.regla && aj.remCert && certPorAct.has(fl.i) && <span className="ml-1 text-[9px] px-1 rounded bg-[#E0E3F5] text-[#312E81] shrink-0" title="Certified so far in the Planillas (cumulative ÷ contract); the Remaining is what is not yet certified">cert {((certPorAct.get(fl.i) || 0) * 100).toFixed(2)} %</span>}
                               {!esNodo && aj.regla && flujo?.familias.has(fl.i) && <span className="ml-1 text-[9px] px-1 rounded bg-[#EEF0F2] text-[#5A6A74] shrink-0" title="Purchase: billed in its freight (.E) row">→ freight</span>}
                             </>
                           )}

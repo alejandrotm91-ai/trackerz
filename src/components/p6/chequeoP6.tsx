@@ -69,7 +69,7 @@ export const DialogoChequeo: React.FC<{
     ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     ws.getRow(1).eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } }; });
     for (const h of res.hallazgos) ws.addRow([NOMBRE_CHEQUEO[h.tipo], h.subc, h.familia, h.cod, h.nombre, h.paquete, h.estado, h.orig, h.rem, h.fisico / 100, h.inicioReal, h.inicioRestante, h.finTemprano, h.holgura, h.detalle, h.propuestaH == null ? null : Math.round(h.propuestaH / h.hd * 10) / 10, h.otras.join(', ')]);
-    ws.getColumn(10).numFmt = '0.0%';
+    ws.getColumn(10).numFmt = '0.00%';
     [30, 14, 14, 16, 50, 12, 12, 10, 10, 9, 11, 11, 11, 10, 90, 10, 24].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cab.length } };
     const buf = await wb.xlsx.writeBuffer();
@@ -133,7 +133,7 @@ export const DialogoChequeo: React.FC<{
                         <td className={td}>{h.estado}</td>
                         <td className={`${td} text-right`}>{h.orig}</td>
                         <td className={`${td} text-right font-semibold ${tab === 'restante' || tab === 'hh' ? 'text-[#B30000]' : ''}`}>{h.rem}</td>
-                        <td className={`${td} text-right`}>{h.fisico} %</td>
+                        <td className={`${td} text-right`}>{Number(h.fisico).toFixed(2)} %</td>
                         <td className={td}>{h.inicioReal}</td><td className={td}>{h.inicioRestante}</td><td className={td}>{h.finTemprano}</td>
                         <td className={`${td} text-right ${h.holgura != null && h.holgura < 0 ? 'text-[#B30000]' : ''}`}>{h.holgura ?? ''}</td>
                         {conAccion && <td className={`${td} text-right font-bold text-[#312E81]`}>{h.propuestaH == null ? '' : Math.round(h.propuestaH / h.hd * 10) / 10}</td>}

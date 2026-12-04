@@ -62,11 +62,11 @@ function libroCorte(iniciar: FilaCorte[], cerrar: FilaCorte[], semana0: string |
   ), 'NotStarted');
   XLSX.utils.book_append_sheet(wb, hoja(
     ['Fila', 'WBS', 'Activity ID', 'Paquete', 'Activity Name', 'SubC', 'Status P6', '% Ex (AP)', 'Venta Ex', 'Start P6', 'Finish P6', 'Última semana ejec.', 'Fecha Fin +4d'],
-    cerrar.map(f => [f.filaExcel, f.wbs, f.cod, f.paquete, f.nombre, f.subc, f.estadoMaster, { n: f.pctEx, z: '0.0%' }, { n: f.ventaEx, z: '#,##0.00' }, d(f.startP6), d(f.finishP6), d(f.ultima), d(f.finReal, FECHA_HORA)]),
+    cerrar.map(f => [f.filaExcel, f.wbs, f.cod, f.paquete, f.nombre, f.subc, f.estadoMaster, { n: f.pctEx, z: '0.00%' }, { n: f.ventaEx, z: '#,##0.00' }, d(f.startP6), d(f.finishP6), d(f.ultima), d(f.finReal, FECHA_HORA)]),
   ), 'DEF_100');
   if (estancadas.length) XLSX.utils.book_append_sheet(wb, hoja(
     ['CAP', 'Fila', 'WBS', 'Activity ID', 'Activity Name', 'SubC', 'Status P6', '% Ex (AP)', 'Venta Ex', 'Start P6', 'Finish P6', 'Última semana ejec.', 'Semanas sin avance', 'Fecha Fin +4d', 'Cerrar', 'Nota'],
-    [...estancadas].sort((x, y) => (x.cap || '~').localeCompare(y.cap || '~', 'es', { numeric: true })).map(f => [f.cap, f.filaExcel, f.wbs, f.cod, f.nombre, f.subc, f.estadoMaster, { n: f.pctEx, z: '0.0%' }, { n: f.ventaEx, z: '#,##0.00' }, d(f.startP6), d(f.finishP6), d(f.ultima), f.semanasSin ?? null, d(f.finReal, FECHA_HORA), f.ok ? 'Sí' : 'No', f.motivo]),
+    [...estancadas].sort((x, y) => (x.cap || '~').localeCompare(y.cap || '~', 'es', { numeric: true })).map(f => [f.cap, f.filaExcel, f.wbs, f.cod, f.nombre, f.subc, f.estadoMaster, { n: f.pctEx, z: '0.00%' }, { n: f.ventaEx, z: '#,##0.00' }, d(f.startP6), d(f.finishP6), d(f.ultima), f.semanasSin ?? null, d(f.finReal, FECHA_HORA), f.ok ? 'Sí' : 'No', f.motivo]),
   ), 'Sin avance');
   // SheetJS no inmoviliza paneles: se añade el panel congelado (fila 1) al XML de cada hoja
   const zip = XLSX.CFB.read(new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })), { type: 'array' });
@@ -153,13 +153,13 @@ export const DialogoCorte: React.FC<{
                   <td className={td}>{f.estadoMaster || '—'}</td>
                   <td className={td}>{ESTADO[f.estadoXer] ?? '—'}</td>
                   <td className={`${td} text-right`}>{f.ventaEx.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
-                  <td className={`${td} text-right ${f.pctEx != null && f.pctEx > 1.005 ? 'text-[#C9701E] font-semibold' : ''}`} title={f.pctEx != null && f.pctEx > 1.005 ? 'Over 100 %: check the quantity in the Master' : undefined}>{f.pctEx == null ? '—' : `${(f.pctEx * 100).toFixed(1)} %`}</td>
+                  <td className={`${td} text-right ${f.pctEx != null && f.pctEx > 1.005 ? 'text-[#C9701E] font-semibold' : ''}`} title={f.pctEx != null && f.pctEx > 1.005 ? 'Over 100 %: check the quantity in the Master' : undefined}>{f.pctEx == null ? '—' : `${(f.pctEx * 100).toFixed(2)} %`}</td>
                   <td className={td}>{fP6(f.primera)}</td><td className={td}>{fP6(f.ultima)}</td>
                   {tab === 'estancadas' && <td className={`${td} text-right font-semibold`}>{f.semanasSin}</td>}
                   <td className={`${td} font-semibold`}>{fP6(tab === 'iniciar' ? f.inicioReal : f.finReal)}</td>
                   {tab === 'iniciar' && <td className={`${td} text-right`}>{f.originalH != null && f.restanteH != null ? `${+(f.originalH / f.horasDia).toFixed(1)} → ${+(f.restanteH / f.horasDia).toFixed(1)}` : ''}</td>}
                   {tab === 'iniciar' && <td className={td}>{f.finReal ? fP6(f.finReal) : ''}</td>}
-                  {(tab === 'cerrar' || tab === 'estancadas') && <td className={`${td} text-right`}>{f.avance == null ? '' : `${f.avance.toFixed(1)} %`}</td>}
+                  {(tab === 'cerrar' || tab === 'estancadas') && <td className={`${td} text-right`}>{f.avance == null ? '' : `${f.avance.toFixed(2)} %`}</td>}
                   <td className={`${td} ${f.ok ? '' : 'text-[#C9701E]'}`}>{f.motivo}</td>
                 </tr>
   );

@@ -1062,7 +1062,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       }
       case 'tf': txt = v.tf == null ? '' : dias(v.tf, v.hd); clase = critica ? 'text-red-600 font-semibold' : ''; break;
       case 'ff': txt = v.ff == null ? '' : dias(v.ff, v.hd); break;
-      case 'avance': txt = v.avance ? `${Math.round(v.avance * 10) / 10}%` : ''; break;
+      case 'avance': txt = v.avance ? textoPct(v.avance) : ''; break;
       case 'pctCost': {
         const u = unidadesRsrc.get(v.id);
         const p = u ? pctCosto(u.ca, u.cr) : null;

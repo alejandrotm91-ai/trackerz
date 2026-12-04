@@ -101,7 +101,7 @@ export function chequearEquipos(m: ModeloP6, campo: (i: number, etiqueta: string
       i, cod: g(i, 'task_code'), nombre: g(i, 'task_name'), familia, paquete: PAQ[letra], hd: horasDia(i),
       subc: campo(i, '11.SubC') || (fam.get(familia)?.D !== undefined ? campo(fam.get(familia)!.D!, '11.SubC') : ''),
       estado: ({ TK_NotStart: 'Not Started', TK_Active: 'In Progress', TK_Complete: 'Completed' } as Record<string, string>)[est(i)] ?? est(i),
-      orig: dias(i, orig), rem: est(i) === 'TK_Complete' ? 0 : dias(i, rem), fisico: Math.round((Number(g(i, 'phys_complete_pct')) || 0) * 10) / 10,
+      orig: dias(i, orig), rem: est(i) === 'TK_Complete' ? 0 : dias(i, rem), fisico: Math.round((Number(g(i, 'phys_complete_pct')) || 0) * 100) / 100,
       inicioReal: fecha(g(i, 'act_start_date')), inicioRestante: fecha(g(i, 'early_start_date')), finTemprano: fecha(est(i) === 'TK_Complete' ? g(i, 'act_end_date') : g(i, 'early_end_date')),
       holgura: g(i, 'total_float_hr_cnt') === '' || est(i) === 'TK_Complete' ? null : dias(i, Number(g(i, 'total_float_hr_cnt'))),
     };

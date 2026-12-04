@@ -34,8 +34,8 @@ export function pctProgramado(cal: Calendario | undefined, blIni: number | null 
   return { pct: Math.min(100, Math.max(0, (trans / dur) * 100)), trans, dur };
 }
 
-/** Texto de un porcentaje con un decimal (vacío si no hay valor). */
-export const textoPct = (x: number | null | undefined) => (x == null ? '' : `${Math.round(x * 10) / 10}%`);
+/** Texto de un porcentaje con 2 decimales, 74.20% (vacío si no hay valor; decisión del 4-dic-2026). */
+export const textoPct = (x: number | null | undefined) => (x == null ? '' : `${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`);
 
 /** Un cambio de «Physical % ← Cost %». */
 export interface CambioFisico { i: number; cod: string; antes: number; despues: number; tipo: string; deltaEv: number }
