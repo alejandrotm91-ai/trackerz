@@ -56,6 +56,7 @@ const COLUMNAS_BASE: ColumnaP6[] = [
   { id: 'avance', titulo: 'Physical % Complete', grupo: 'Percent Completes', ancho: 62, der: true },
   { id: 'pctCost', titulo: 'Cost % Complete', grupo: 'Percent Completes', ancho: 62, der: true },
   { id: 'pctSched', titulo: 'Schedule % Complete', grupo: 'Percent Completes', ancho: 66, der: true },
+  { id: 'pctPlan', titulo: 'Planned % Complete', grupo: 'Percent Completes', ancho: 66, der: true },
   // Variance
   { id: 'varFin', titulo: 'BL Finish Var.', grupo: 'Variance', ancho: 60, der: true },
   { id: 'varIni', titulo: 'BL Start Var.', grupo: 'Variance', ancho: 60, der: true },

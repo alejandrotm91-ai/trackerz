@@ -34,7 +34,7 @@ import { estimarCuadrillas, POR_DEFECTO } from '../../utils/p6/cuadrillas';
 import { CUADRILLA_DISCIPLINA, FACTOR_LOCAL, esPrecomEq, rendimientoDe, type Disciplina } from '../../utils/p6/rendimientos';
 import { aplicarNivelacion } from '../../utils/p6/nivelacion';
 import { ValorUdf } from './valorUdf';
-import { actualizarValorGanado, udfEvId, valoresGanados, valorGanadoPorTarea, indices, compararPlannedValue, aplicarPlannedValue, type ValorGanadoAct } from '../../utils/p6/valorGanado';
+import { actualizarValorGanado, udfEvId, udfPvId, valoresNumUdf, bacPorTarea, valoresGanados, valorGanadoPorTarea, indices, compararPlannedValue, aplicarPlannedValue, type ValorGanadoAct } from '../../utils/p6/valorGanado';
 import { planAFechaPorId, type HojaPG004 } from '../../utils/pg004';
 import { fisicoDesdeCosto, pctCosto, pctProgramado, textoPct } from '../../utils/p6/porcentajes';
 import { textoDeNodo, valorExcel } from '../../utils/p6/excelTabla';
@@ -404,6 +404,15 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m, lbPorAct, cols, version]);
+  // Planned % Complete por task_id = «17.Planned Value» ÷ Budgeted Total Cost (solo con la columna visible)
+  const pvBacPorTarea = React.useMemo(() => {
+    if (!m || !cols.some(c => c.id === 'pctPlan')) return null;
+    const pv = valoresNumUdf(m, udfPvId(m)), bac = bacPorTarea(m);
+    const out = new Map<string, { pv: number; bac: number }>();
+    for (const id of new Set([...pv.keys(), ...bac.keys()])) out.set(id, { pv: pv.get(id) ?? 0, bac: bac.get(id) ?? 0 });
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m, cols, version]);
   const cmpPorAct = React.useMemo(() => {
     if (!m || !cmpGuardada) return null;
     return m.task.filas.map(f => cmpGuardada.act[celda(m.task, f, 'task_code')] ?? null);
@@ -935,7 +944,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     }
   };
   /** Columnas cuyo total muestra la banda (la etiqueta ocupa las columnas iniciales sin total). */
-  const conTotalBanda = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC', `udf:${evUdf}`, 'evPV', 'evEV', 'evAC', 'evSV', 'evCV', 'evSPI', 'evCPI', 'avance', 'pctCost', 'pctSched'].includes(id);
+  const conTotalBanda = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC', `udf:${evUdf}`, 'evPV', 'evEV', 'evAC', 'evSV', 'evCV', 'evSPI', 'evCPI', 'avance', 'pctCost', 'pctSched', 'pctPlan'].includes(id);
   /** Total de una banda en una columna (pantalla y Export Excel de la tabla). */
   const totalBanda = (id: string, n: Nodo, claro: boolean): React.ReactNode => {
     const rs = resumenWbs.get(n.id);
@@ -988,6 +997,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         }
         case 'pctCost': return rs?.hayQ ? textoPct(pctCosto(rs.ca, rs.cr)) : '';
         case 'pctSched': return rs?.hayS && rs.sD > 0 ? textoPct(rs.sT / rs.sD * 100) : '';
+        case 'pctPlan': return rs?.hayP && Math.abs(rs.pBac) > 0.005 ? textoPct(rs.pPv / rs.pBac * 100) : '';
         case 'avance': return rs && rs.wc > 0.005 ? textoPct(rs.fc / rs.wc) : rs && rs.wd > 0 ? textoPct(rs.fd / rs.wd) : '';
         case 'evPV': case 'evEV': case 'evAC': case 'evSV': case 'evCV': case 'evSPI': case 'evCPI': {
           // Earned Value de la banda: PV / EV / AC sumados de sus actividades que pasan los filtros; índices de los sumados
@@ -1064,6 +1074,12 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         const r = pctSchedPorAct?.[v.i];
         txt = textoPct(r?.pct);
         title = r ? `Schedule % Complete: baseline ${fCorta(lbDatos?.[0])} → ${fCorta(lbDatos?.[1])} at the Data Date ${fCorta(m!.fechaDatos)}` : 'No baseline';
+        break;
+      }
+      case 'pctPlan': {
+        const x = pvBacPorTarea?.get(v.id);
+        txt = x && Math.abs(x.bac) > 0.005 ? textoPct(x.pv / x.bac * 100) : '';
+        title = x ? `Planned % Complete = Planned Value ${x.pv.toLocaleString('en-US', { maximumFractionDigits: 2 })} ÷ Budgeted Total Cost ${x.bac.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : 'No Planned Value / Budgeted Cost';
         break;
       }
       case 'varFin': txt = varFin == null ? '' : dias(varFin, v.hd); clase = varFin != null && varFin < 0 ? 'text-red-600' : varFin ? 'text-[#2B7F52]' : ''; title = lbDatos ? `Baseline ${fCorta(lbDatos[0])} → ${fCorta(lbDatos[1])}` : 'No baseline'; break;
@@ -1607,14 +1623,14 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const enRojo = React.useCallback((v: Vt) => (filtroEstado === 'longest' ? v.lp && v.estado !== 'TK_Complete' : v.tf != null && v.tf <= 0), [filtroEstado]);
   // Resumen de cada WBS para su barra (solo las actividades que pasan el filtro)
   const resumenWbs = React.useMemo(() => {
-    type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number; ev: number; hayEv: boolean; vg: ValorGanadoAct; hayVg: boolean; sT: number; sD: number; hayS: boolean; fc: number; wc: number; fd: number; wd: number };
+    type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number; ev: number; hayEv: boolean; vg: ValorGanadoAct; hayVg: boolean; sT: number; sD: number; hayS: boolean; pPv: number; pBac: number; hayP: boolean; fc: number; wc: number; fd: number; wd: number };
     const out = new Map<string, R>();
     if (!m) return out;
     const filtrandoR = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
     const mn = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.min(a, b));
     const mx = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.max(a, b));
     const ver = (n: Nodo): R => {
-      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false, vg: { pv: 0, ev: 0, ac: 0 }, hayVg: false, sT: 0, sD: 0, hayS: false, fc: 0, wc: 0, fd: 0, wd: 0 };
+      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false, vg: { pv: 0, ev: 0, ac: 0 }, hayVg: false, sT: 0, sD: 0, hayS: false, pPv: 0, pBac: 0, hayP: false, fc: 0, wc: 0, fd: 0, wd: 0 };
       const juntar = (o: R) => {
         r.ini = mn(r.ini, o.ini); r.fin = mx(r.fin, o.fin);
         r.realIni = mn(r.realIni, o.realIni); r.realFin = mx(r.realFin, o.realFin);
@@ -1625,7 +1641,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         r.qb += o.qb; r.qa += o.qa; r.qr += o.qr; r.cb += o.cb; r.ca += o.ca; r.cr += o.cr; r.hayQ ||= o.hayQ;
         r.ev += o.ev; r.hayEv ||= o.hayEv;
         r.vg.pv += o.vg.pv; r.vg.ev += o.vg.ev; r.vg.ac += o.vg.ac; r.hayVg ||= o.hayVg;
-        r.sT += o.sT; r.sD += o.sD; r.hayS ||= o.hayS; r.fc += o.fc; r.wc += o.wc; r.fd += o.fd; r.wd += o.wd;
+        r.sT += o.sT; r.sD += o.sD; r.hayS ||= o.hayS; r.pPv += o.pPv; r.pBac += o.pBac; r.hayP ||= o.hayP; r.fc += o.fc; r.wc += o.wc; r.fd += o.fd; r.wd += o.wd;
         if (o.tf != null && (r.tf == null || o.tf < r.tf)) { r.tf = o.tf; r.hdTf = o.hdTf; }
       };
       for (const h of n.hijos) juntar(ver(h));
@@ -1653,6 +1669,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         // Schedule % (Σ transcurrido ÷ Σ duración de línea base) y Physical % ponderado por Budgeted Cost (o duración)
         const ps = pctSchedPorAct?.[v.i];
         if (ps) { r.sT += ps.trans; r.sD += ps.dur; r.hayS = true; }
+        const pb = pvBacPorTarea?.get(v.id);
+        if (pb) { r.pPv += pb.pv; r.pBac += pb.bac; r.hayP = true; }
         if (q && Math.abs(q.cb) > 0.005) { r.fc += q.cb * v.avance; r.wc += q.cb; }
         else if (v.durO > 0) { r.fd += v.durO * v.avance; r.wd += v.durO; }
         // Las barras de trabajo resumen solo tareas (no hitos ni LOE), como P6
@@ -1672,7 +1690,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     };
     arbol.raices.forEach(ver);
     return out;
-  }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc, evVivo, vgVivo, pctSchedPorAct]);
+  }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc, evVivo, vgVivo, pctSchedPorAct, pvBacPorTarea]);
   /**
    * «Cmp. Incr. Var.» de las bandas (decisión del 2-dic-2026): lo que añade el grupo a la desviación que le entra =
    * Cmp. Finish Var. de la banda (su fin más tardío contra el de la comparación, como las otras columnas) − la mayor

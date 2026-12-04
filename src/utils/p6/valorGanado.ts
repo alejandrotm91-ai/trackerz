@@ -78,7 +78,7 @@ export function valoresGanados(m: ModeloP6): Map<string, number> {
 }
 
 /** Valor numérico guardado de un campo de usuario por task_id. */
-function valoresNumUdf(m: ModeloP6, udf: string | null): Map<string, number> {
+export function valoresNumUdf(m: ModeloP6, udf: string | null): Map<string, number> {
   const out = new Map<string, number>();
   const v = m.xer.tablas.get('UDFVALUE');
   if (!udf || !v) return out;
