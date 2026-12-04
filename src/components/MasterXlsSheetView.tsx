@@ -47,6 +47,7 @@ import { MasterCdoItem, MasterCdoWeek, MasterCdoTotals } from '../types/masterCd
 import { SelectorSemana, semanasDeSeleccion } from './SelectorSemana';
 import { HojaR } from './HojaR';
 import { HojaPG004 as VistaPG004 } from './HojaPG004';
+import { apiFetch } from '../utils/api';
 import { planAFechaPorId, plannedPorPartida, ultimaSemanaConAvance, semanaPG004Hasta, type HojaPG004 } from '../utils/pg004';
 import { BotonFiltroColumna, ColumnaFiltrable, FiltroCol, construirPredicado, filtroActivo, resumenFiltro } from './FiltroColumnaM3';
 import { Actividad } from '../types';
@@ -275,8 +276,30 @@ export function MasterXlsSheetView({
   // se reparten el G de su p6 por Venta (`plannedPorPartida`). Los niveles suman sus partidas (con filtros, solo las que pasan).
   // Acumulado hasta la última semana con avance del cdo, no hasta la semana de corte de G (decisión del 4-dic-2026):
   // p. ej. avance hasta Sem 25-Oct-2026 → plan de pg-004 sumado hasta su columna del 25-oct, aunque G llegue al 22-nov.
+  // La semana la puede elegir el usuario en la hoja pg-004 (decisión del 4-dic-2026; desplegable año › mes › semana):
+  // se guarda por usuario (`/api/prefs/m3_pg004_corte`, copia en localStorage `m3.pg004.corte`); sin elegir, automática.
   const corteAvance = useMemo(() => ultimaSemanaConAvance(items || [], semanas || []), [items, semanas]);
-  const semanaPlanned = useMemo(() => semanaPG004Hasta(hojaPG004, corteAvance), [hojaPG004, corteAvance]);
+  const semanaAutoPG = useMemo(() => semanaPG004Hasta(hojaPG004, corteAvance), [hojaPG004, corteAvance]);
+  const [cortePG, setCortePG] = useState<string | null>(() => { try { return localStorage.getItem('m3.pg004.corte') || null; } catch { return null; } });
+  useEffect(() => {
+    let vivo = true;
+    apiFetch('/api/prefs/m3_pg004_corte', { cache: 'no-store' }, [404]).then(async res => {
+      if (!vivo || res.status === 404) return;
+      const d = await res.json().catch(() => null);
+      const f = d && typeof d.semana === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.semana) ? d.semana : null;
+      setCortePG(f);
+      try { if (f) localStorage.setItem('m3.pg004.corte', f); else localStorage.removeItem('m3.pg004.corte'); } catch { /* sin almacenamiento */ }
+    }).catch(() => { /* sin conexión: la copia local */ });
+    return () => { vivo = false; };
+  }, []);
+  const elegirCortePG = useCallback((f: string | null) => {
+    setCortePG(f);
+    try { if (f) localStorage.setItem('m3.pg004.corte', f); else localStorage.removeItem('m3.pg004.corte'); } catch { /* sin almacenamiento */ }
+    apiFetch('/api/prefs/m3_pg004_corte', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ semana: f }) }).catch(() => { /* se reintenta al volver a elegir */ });
+  }, []);
+  // Semana elegida (si el Master cargado la tiene) o la automática
+  const semanaElegidaPG = cortePG && hojaPG004 ? (() => { const k = hojaPG004.semanas.indexOf(cortePG); return k >= 0 ? k : null; })() : null;
+  const semanaPlanned = semanaElegidaPG ?? semanaAutoPG;
   const fechaPlanned = hojaPG004 ? hojaPG004.semanas[semanaPlanned ?? hojaPG004.hasta] : undefined;
   const textoFechaPlanned = fechaPlanned ? new Date(`${fechaPlanned}T00:00:00Z`).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: '2-digit', timeZone: 'UTC' }).replace(/\./g, '') : '';
   const plannedItem = useMemo(() => plannedPorPartida(items || [], planAFechaPorId(hojaPG004, semanaPlanned)), [items, hojaPG004, semanaPlanned]);
@@ -1719,7 +1742,7 @@ export function MasterXlsSheetView({
         {hoja === 'r' ? (
           <HojaR items={items} semanas={semanas} actividades={actividades} />
         ) : hoja === 'pg004' ? (
-          <VistaPG004 hoja={hojaPG004 ?? null} semanaAvance={semanaPlanned} />
+          <VistaPG004 hoja={hojaPG004 ?? null} semanaAvance={semanaPlanned} semanaAuto={semanaAutoPG} semanaElegida={semanaElegidaPG} onElegirSemana={elegirCortePG} />
         ) : (<>
         {/* 3. EXCEL FORMULA BAR (Authentic Excel Formula Input & Copy/Paste Controls) */}
         <div className="bg-[#f8fafc] border-b border-slate-300 px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 font-sans shadow-2xs">
@@ -2075,7 +2098,7 @@ export function MasterXlsSheetView({
                   {cabeceraFiltro('pctAvance', '% Av.', 'centro')}
                 </th>
                 <th className="py-1.5 px-2.5 border-r border-b border-slate-300 text-right min-w-[95px] bg-[#EEF0FB] text-[#312E81]"
-                  title={hojaPG004 ? `Planned = venta planificada de la hoja pg-004 acumulada hasta la última semana con avance del cdo (${textoFechaPlanned}${semanaPlanned == null ? ', sin avance: la semana de corte de G' : ''}), por Activity ID; los rubros de una p6 se reparten el de su p6 según su Venta` : 'Planned: el Master cargado no trae la hoja pg-004 (cargar y publicar el Master)'}>
+                  title={hojaPG004 ? `Planned = venta planificada de la hoja pg-004 acumulada hasta ${semanaElegidaPG != null ? 'la semana elegida en la hoja pg-004' : 'la última semana con avance del cdo (automático; se puede elegir otra en la hoja pg-004)'} (${textoFechaPlanned}${semanaPlanned == null ? ', sin avance: la semana de corte de G' : ''}), por Activity ID; los rubros de una p6 se reparten el de su p6 según su Venta` : 'Planned: el Master cargado no trae la hoja pg-004 (cargar y publicar el Master)'}>
                   {cabeceraFiltro('planned', 'Planned', 'der')}
                   {hojaPG004 && textoFechaPlanned && <div id="m3-planned-corte" className="text-[9px] font-normal leading-none text-[#5B63B7] text-right mt-0.5">al {textoFechaPlanned}</div>}
                 </th>
