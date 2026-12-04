@@ -60,14 +60,26 @@ cloudRoutes.post("/:kind/:planId/commit", requireAdmin, async (c) => {
   const meta = await c.req.text();
   if (!meta || meta.length > MAX_CHUNK_CHARS) return c.json({ error: "Metadatos vacíos o demasiado grandes." }, 413);
   const now = new Date().toISOString();
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      "INSERT OR REPLACE INTO cloud_plans (id, kind, meta, updated_at) VALUES (?, ?, ?, ?)"
-    ).bind(planId, kind, meta, now),
-    c.env.DB.prepare("DELETE FROM cloud_chunks WHERE kind = ? AND plan_id != ?").bind(kind, planId),
-    c.env.DB.prepare("DELETE FROM cloud_plans WHERE kind = ? AND id != ?").bind(kind, planId),
-  ]);
-  return c.json({ ok: true, planId });
+  // 1) El plan nuevo pasa a ser el vigente (una sola sentencia pequeña).
+  await c.env.DB.prepare(
+    "INSERT OR REPLACE INTO cloud_plans (id, kind, meta, updated_at) VALUES (?, ?, ?, ?)"
+  ).bind(planId, kind, meta, now).run();
+  // 2) Limpieza de los anteriores, plan por plan y trozo por trozo (el XER son filas de ~0,9 MB): si falla, el guardado
+  //    ya está hecho (el vigente es el más reciente) y lo que quede se borra en el siguiente guardado.
+  const avisos: string[] = [];
+  try {
+    const { results } = await c.env.DB.prepare(
+      "SELECT plan_id, section, idx FROM cloud_chunks WHERE kind = ? AND plan_id != ?"
+    ).bind(kind, planId).all<{ plan_id: string; section: string; idx: number }>();
+    for (const r of results) {
+      try {
+        await c.env.DB.prepare("DELETE FROM cloud_chunks WHERE plan_id = ? AND section = ? AND idx = ?").bind(r.plan_id, r.section, r.idx).run();
+      } catch (e) { avisos.push(`chunk ${r.plan_id}/${r.section}/${r.idx}: ${(e as Error).message}`); }
+    }
+    await c.env.DB.prepare("DELETE FROM cloud_plans WHERE kind = ? AND id != ?").bind(kind, planId).run();
+  } catch (e) { avisos.push((e as Error).message); }
+  if (avisos.length) console.error(`commit ${kind}/${planId}: cleanup`, avisos.join(" | "));
+  return c.json({ ok: true, planId, ...(avisos.length ? { cleanup: avisos.length } : {}) });
 });
 
 // Documentos sueltos (reportes de IA).

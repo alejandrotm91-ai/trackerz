@@ -11,6 +11,12 @@ const app = new Hono<AppEnv>();
 
 app.get("/api/health", (c) => c.json({ status: "ok" }));
 
+// Errores no controlados: se registran (wrangler tail) y se devuelve su mensaje, así el aviso del navegador dice la causa.
+app.onError((err, c) => {
+  console.error(`${c.req.method} ${c.req.path}:`, err?.stack || err);
+  return c.json({ error: err?.message || "Error interno." }, 500);
+});
+
 app.route("/api/auth", authRoutes);
 app.route("/api/cloud", cloudRoutes);
 app.route("/api/docs", docRoutes);
