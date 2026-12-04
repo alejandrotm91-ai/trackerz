@@ -2071,6 +2071,23 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             setVerCorte(false);
             mostrar(`Actual Cost updated from M₃ in ${n} activities${errores.length ? ` (${errores.length} with problems)` : ''}. Review and press Save.`);
           }}
+          onBorrarActividades={filasB => {
+            const mm = modelo.current;
+            if (!mm || !editable || !filasB.length) return;
+            const total = filasB.reduce((a, f) => a + f.actualT3, 0);
+            const nRel = filasB.reduce((a, f) => a + f.relaciones, 0);
+            const lista = filasB.slice(0, 12).map(f => `  ${f.cod} · ${f.nombre}`).join('\n') + (filasB.length > 12 ? `\n  … and ${filasB.length - 12} more` : '');
+            if (!window.confirm(`Delete ${filasB.length} activit${filasB.length === 1 ? 'y' : 'ies'} of T₃ that are not in M₃ (Actual Cost ${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})?\n\n${lista}\n\nTheir ${nRel} relationships, resource assignments, codes and user defined fields will also be removed. Unsaved changes: review and press Save.`)) return;
+            const log = [...cambios];
+            // De la última a la primera: borrar una fila desplaza las de después; se comprueba el código por si cambió el índice
+            const t = mm.task;
+            const indices = filasB.map(f => (celda(t, t.filas[f.i] ?? [], 'task_code') === f.cod ? f.i : t.filas.findIndex(fl => celda(t, fl, 'task_code') === f.cod)))
+              .filter(i => i >= 0).sort((a, b) => b - a);
+            for (const i of indices) eliminarActividad(mm, i, log);
+            setSel(null);
+            marcarCambio(log);
+            mostrar(`${indices.length} activities not in M₃ deleted (Actual Cost ${total.toLocaleString('en-US', { maximumFractionDigits: 0 })}). Press «Schedule (F9)» and Save.`);
+          }}
           proyecto={celda(m.xer.tablas.get('PROJECT')!, m.xer.tablas.get('PROJECT')!.filas[0], 'proj_short_name')}
           onIr={i => { setVerCorte(false); setVista('actividades'); irAActividad(i); }} onCerrar={() => setVerCorte(false)}
           onAplicar={(filas, fechaDatos) => {

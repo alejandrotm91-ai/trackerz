@@ -12,7 +12,7 @@ import type { Actividad } from '../../types';
 import type { ModeloP6 } from '../../utils/p6/modelo';
 import type { Clasificacion } from '../../utils/p6/vistaEjecucion';
 import { calcularCorte, type FilaCorte } from '../../utils/p6/corte';
-import { calcularCostos, type FilaCosto } from '../../utils/p6/costoReal';
+import { calcularCostos, type FilaCosto, type FilaSinM3 } from '../../utils/p6/costoReal';
 import type { MasterCdoItem } from '../../types/masterCdo';
 
 const MES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -88,7 +88,9 @@ export const DialogoCorte: React.FC<{
   /** Partidas de M₃ (Avance = Venta Ex por semana) y de dónde salen, para la pestaña «Actual Cost». */
   itemsM3: MasterCdoItem[]; fuenteM3: string; cargandoM3: boolean;
   onAplicarCostos: (filas: FilaCosto[]) => void;
-}> = ({ m, master, clasif, editable, version, proyecto, onAplicar, onIr, onCerrar, itemsM3, fuenteM3, cargandoM3, onAplicarCostos }) => {
+  /** Borra las actividades de T₃ con Actual Cost que no están en M₃ (lista «In T₃, not in M₃»). */
+  onBorrarActividades: (filas: FilaSinM3[]) => void;
+}> = ({ m, master, clasif, editable, version, proyecto, onAplicar, onIr, onCerrar, itemsM3, fuenteM3, cargandoM3, onAplicarCostos, onBorrarActividades }) => {
   const sugerida = React.useMemo(() => calcularCorte(m, master, clasif).fechaDatosSugerida, [m, master, clasif, version]);
   const [fecha, setFecha] = React.useState<string>(() => (sugerida ?? '').replace(' ', 'T'));
   const fechaDatos = fecha ? fecha.replace('T', ' ').slice(0, 16) : null;
@@ -105,6 +107,11 @@ export const DialogoCorte: React.FC<{
   const [quitadosCosto, setQuitadosCosto] = React.useState<Set<string>>(new Set());
   const costosOk = costos.cambios.filter(f => f.ok);
   const costosElegidos = costosOk.filter(f => !quitadosCosto.has(f.cod));
+  // «In T₃, not in M₃»: actividades con Actual Cost que M₃ no tiene; sin marcar por defecto (decisión del 4-dic-2026)
+  const [subCosto, setSubCosto] = React.useState<'dif' | 'sinM3'>('dif');
+  const [borrarSel, setBorrarSel] = React.useState<Set<string>>(new Set());
+  const sinM3Elegidas = costos.sinM3.filter(f => borrarSel.has(f.cod));
+  const totalSinM3 = costos.sinM3.reduce((a, f) => a + f.actualT3, 0);
   const dinero = (v: number | null) => (v == null ? '—' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const [quitadas, setQuitadas] = React.useState<Set<string>>(new Set());
   const clave = (f: FilaCorte) => `${f.accion}:${f.cod}`;
@@ -189,7 +196,7 @@ export const DialogoCorte: React.FC<{
           ))}
           <span className="ml-3 text-[#5A6A74]">
             {tab === 'costo'
-              ? `Actual Cost of the sales resource (V) ← Avance (Venta Ex) of M₃ by Activity ID; «p6» activities = SUMIF by column A (sum of their items). Source: ${cargandoM3 ? 'loading M₃…' : fuenteM3 || '—'} · M₃ total ${dinero(costos.totalM3)} · T₃ total ${dinero(costos.totalT3)} · equal ${costos.iguales} · not in M₃ ${costos.noEnM3} (untouched). Does not move the Data Date.`
+              ? `Actual Cost of the sales resource (V) ← Avance (Venta Ex) of M₃ by Activity ID; «p6» activities = SUMIF by column A (sum of their items). Source: ${cargandoM3 ? 'loading M₃…' : fuenteM3 || '—'} · M₃ total ${dinero(costos.totalM3)} · T₃ total ${dinero(costos.totalT3)} · equal ${costos.iguales} · not in M₃ ${costos.noEnM3} (untouched; ${costos.sinM3.length} of them with Actual Cost). Does not move the Data Date.`
               : tab === 'iniciar'
               ? 'Venta Ex > 0 and Not Started in T₃ → Actual Start = 1st week with execution + 1 day 08:00 (Physical % untouched); Remaining Duration = Original − working time from the Actual Start to the new Data Date (at least 1 day). If the 1st execution is not this year, also Actual Finish = last week + 4 days 16:00 with % = % Ex.'
               : tab === 'estancadas'
@@ -210,7 +217,46 @@ export const DialogoCorte: React.FC<{
             </span>
           </div>
         )}
-        {tab === 'costo' ? (
+        {tab === 'costo' && (
+          <div className="mx-4 px-3 py-1.5 flex items-center gap-2 flex-wrap bg-[#F5F8F9] border border-b-0 border-[#D5DEE2] text-[11px]">
+            <button id="p6-corte-costo-dif" onClick={() => setSubCosto('dif')}
+              className={`px-2 py-0.5 rounded border cursor-pointer ${subCosto === 'dif' ? 'bg-[#312E81] text-white border-[#312E81] font-semibold' : 'bg-white border-[#D5DEE2]'}`}>
+              Differences with M₃ · {costos.cambios.length}</button>
+            <button id="p6-corte-sin-m3" onClick={() => setSubCosto('sinM3')}
+              className={`px-2 py-0.5 rounded border cursor-pointer ${subCosto === 'sinM3' ? 'bg-[#312E81] text-white border-[#312E81] font-semibold' : costos.sinM3.length ? 'bg-[#FFF8E1] border-[#E8C76A]' : 'bg-white border-[#D5DEE2]'}`}
+              title="Activities of T₃ with Actual Cost (sales resource V) whose Activity ID is not in M₃ (neither as an item nor as a «p6»)">
+              In T₃, not in M₃, with Actual Cost · {costos.sinM3.length} · {dinero(totalSinM3)}</button>
+            {subCosto === 'sinM3' && <span className="text-[#5A6A74]">Their Actual Cost adds to T₃ but has no source in M₃ (e.g. created by mistake). Tick the ones to delete: the activity, its relationships, assignments, codes and user defined fields are removed as unsaved changes → review and Save.</span>}
+          </div>
+        )}
+        {tab === 'costo' && subCosto === 'sinM3' ? (
+        <div className="mx-4 border border-[#D5DEE2] rounded-b-lg overflow-auto flex-1 min-h-[200px]">
+          <table className="w-full border-collapse">
+            <thead><tr>
+              <th className={th}><input type="checkbox" id="p6-corte-sin-m3-todas" checked={costos.sinM3.length > 0 && costos.sinM3.every(f => borrarSel.has(f.cod))}
+                onChange={e => setBorrarSel(e.target.checked ? new Set(costos.sinM3.map(f => f.cod)) : new Set())} /></th>
+              <th className={th}>Activity ID</th><th className={th}>Activity Name</th><th className={th}>WBS</th><th className={th}>T₃</th>
+              <th className={`${th} text-right`}>Actual Cost T₃</th><th className={`${th} text-right`}>Budgeted Cost</th><th className={`${th} text-right`}>Relationships</th>
+            </tr></thead>
+            <tbody>
+              {costos.sinM3.map(f => (
+                <tr key={f.cod} data-sin-m3={f.cod} className={borrarSel.has(f.cod) ? 'bg-[#FDECEA]' : ''}>
+                  <td className={td}><input type="checkbox" checked={borrarSel.has(f.cod)}
+                    onChange={() => setBorrarSel(q => { const n = new Set(q); if (n.has(f.cod)) n.delete(f.cod); else n.add(f.cod); return n; })} /></td>
+                  <td className={`${td} font-mono max-w-[420px] truncate`} title={f.cod}><button onClick={() => onIr(f.i)} className="text-[#312E81] hover:underline cursor-pointer" title="Go to the activity">{f.cod}</button></td>
+                  <td className={`${td} max-w-[260px] truncate`} title={f.nombre}>{f.nombre}</td>
+                  <td className={`${td} font-mono`}>{f.wbs}</td>
+                  <td className={td}>{ESTADO[f.estado] ?? f.estado}</td>
+                  <td className={`${td} text-right font-semibold`}>{dinero(f.actualT3)}</td>
+                  <td className={`${td} text-right`}>{dinero(f.presupuesto)}</td>
+                  <td className={`${td} text-right ${f.relaciones ? 'text-[#C9701E] font-semibold' : ''}`} title={f.relaciones ? 'Deleting it also removes these relationships' : undefined}>{f.relaciones}</td>
+                </tr>
+              ))}
+              {!costos.sinM3.length && <tr><td colSpan={8} className="px-3 py-6 text-center text-[#5A6A74]">{cargandoM3 ? 'Loading M₃…' : 'Every activity of T₃ with Actual Cost is in M₃.'}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        ) : tab === 'costo' ? (
         <div className="mx-4 border border-[#D5DEE2] rounded-b-lg rounded-tr-lg overflow-auto flex-1 min-h-[200px]">
           <table className="w-full border-collapse">
             <thead><tr>
@@ -292,7 +338,14 @@ export const DialogoCorte: React.FC<{
           <span className="text-[#5A6A74]">Then: Save → Export XER → Primavera → «p6» tab of the Master → reload the Master.</span>
           <button onClick={exportar} className="ml-auto px-3 py-1.5 border border-[#D5DEE2] rounded-lg hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-1"
             title="Excel with the NotStarted and DEF_100 sheets of the specification"><Download className="w-3.5 h-3.5" /> Export Excel</button>
-          {editable && tab === 'costo' && (
+          {editable && tab === 'costo' && subCosto === 'sinM3' && (
+            <button id="p6-corte-borrar-sin-m3" disabled={!sinM3Elegidas.length} onClick={() => { onBorrarActividades(sinM3Elegidas); setBorrarSel(new Set()); }}
+              className="px-3 py-1.5 rounded-lg bg-[#B42318] text-white font-bold cursor-pointer disabled:opacity-50"
+              title="Delete the selected activities as unsaved changes. Review and press Save.">
+              Delete {sinM3Elegidas.length} activit{sinM3Elegidas.length === 1 ? 'y' : 'ies'}{sinM3Elegidas.length ? ` · ${dinero(sinM3Elegidas.reduce((a, f) => a + f.actualT3, 0))}` : ''}
+            </button>
+          )}
+          {editable && tab === 'costo' && subCosto === 'dif' && (
             <button id="p6-corte-costos" disabled={!costosElegidos.length} onClick={() => onAplicarCostos(costosElegidos)}
               className="px-3 py-1.5 rounded-lg bg-[#312E81] text-white font-bold cursor-pointer disabled:opacity-50"
               title="Set the Actual Cost of the selected activities as unsaved changes (the Data Date does not move). Review and press Save.">
