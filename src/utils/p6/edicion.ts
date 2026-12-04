@@ -710,3 +710,47 @@ export function ponerCostoReal(m: ModeloP6, i: number, costo: number, log: Cambi
   registrar(log, celda(t, fa, 'task_code'), 'Actual Cost (V)', antes, costo.toFixed(2));
   return null;
 }
+
+/** Un WBS de la lista para elegir destino: código completo (con el del proyecto delante), nombre y nivel. */
+export interface OpcionWbs { id: string; codigo: string; nombre: string; nivel: number; proyecto: boolean }
+
+/** Todos los WBS del XER en el orden del árbol (seq_num), con su código completo. */
+export function listaWbs(m: ModeloP6): OpcionWbs[] {
+  const w = m.xer.tablas.get('PROJWBS');
+  if (!w) return [];
+  const hijos = new Map<string, string[][]>();
+  const ids = new Set(w.filas.map(f => celda(w, f, 'wbs_id')));
+  for (const f of w.filas) {
+    const p = celda(w, f, 'parent_wbs_id');
+    (hijos.get(p) || hijos.set(p, []).get(p)!).push(f);
+  }
+  for (const l of hijos.values()) l.sort((a, b) => (Number(celda(w, a, 'seq_num')) || 0) - (Number(celda(w, b, 'seq_num')) || 0));
+  const out: OpcionWbs[] = [];
+  const visitar = (f: string[], cod: string, nivel: number) => {
+    const id = celda(w, f, 'wbs_id');
+    out.push({ id, codigo: cod, nombre: celda(w, f, 'wbs_name'), nivel, proyecto: celda(w, f, 'proj_node_flag') === 'Y' });
+    for (const h of hijos.get(id) || []) visitar(h, `${cod}.${celda(w, h, 'wbs_short_name')}`, nivel + 1);
+  };
+  for (const f of w.filas) if (!ids.has(celda(w, f, 'parent_wbs_id'))) visitar(f, celda(w, f, 'wbs_short_name'), 0);
+  return out;
+}
+
+/**
+ * Cambia el WBS de una actividad (pestaña General del panel; decisión del 4-dic-2026), p. ej. para enviarla a la
+ * partida D (pendientes de confirmar por el Ingeniero). Solo cambia TASK.wbs_id: relaciones, recursos, calendario
+ * y campos de usuario siguen igual. Devuelve un error o null.
+ */
+export function moverActividadWbs(m: ModeloP6, i: number, wbsId: string, log: Cambio[]): string | null {
+  const t = m.task;
+  const f = t.filas[i];
+  if (!f) return 'That activity does not exist.';
+  const destino = m.xer.tablas.get('PROJWBS') ? filaWbs(m, wbsId) : undefined;
+  if (!destino) return 'Choose a valid WBS.';
+  const antes = celda(t, f, 'wbs_id');
+  if (antes === wbsId) return null;
+  const op = new Map(listaWbs(m).map(o => [o.id, o]));
+  const txt = (id: string) => { const o = op.get(id); return o ? `${o.codigo} · ${o.nombre}` : id; };
+  ponerCelda(t, f, 'wbs_id', wbsId);
+  registrar(log, celda(t, f, 'task_code'), 'WBS', txt(antes), txt(wbsId));
+  return null;
+}

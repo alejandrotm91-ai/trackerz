@@ -15,7 +15,7 @@ import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } fro
 import { predecesorasConductoras } from '../../utils/p6/conductoras';
 import { holguraRelacion, type TipoRel } from '../../utils/p6/cpm';
 import { aMinutos, aTexto } from '../../utils/p6/calendario';
-import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
+import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, listaWbs, moverActividadWbs, type OpcionWbs, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
 import { guardarXerEnNube, leerXerDeNube, type MetaXer } from '../../utils/p6/xerNube';
 import { calcularUso, compacto, faseDe, periodosDeEscala, sumarTramo, type FaseUso, type LineaBaseFilas, type MedidaUso, type SerieUso } from '../../utils/p6/uso';
 import { DialogoNivelacion } from './nivelacionP6';
@@ -2704,7 +2704,6 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               )}
               {sel != null && sel < vts.length && (
                 <PanelActividad m={m} i={sel} editable={editable} cambios={cambios} version={version} onCambio={marcarCambio} onCerrar={() => setSel(null)} onProgramar={() => setTimeout(programar, 0)}
-                  nombreWbs={(() => { const n = arbolWbs.nodos.get(vts[sel]?.wbs ?? ''); return n ? `${n.codCompleto} · ${n.nombre}` : ''; })()}
                   onIr={irAActividad}
                   onNavegar={dir => {
                     // ▲▼ como en P6: pasa a la actividad anterior/siguiente de la tabla y la deja a la vista
@@ -3673,12 +3672,96 @@ const NuevaActividadDialog: React.FC<{
   );
 };
 
+/**
+ * Selector del WBS de la actividad (pestaña General; decisión del 4-dic-2026): muestra el WBS actual con su código
+ * completo y, al admin, una lista con búsqueda (código o nombre) de todos los WBS del XER para moverla, p. ej. a la
+ * partida D. La lista se dibuja con posición fija junto al campo (el panel tiene scroll y la recortaría).
+ */
+const SelectorWbs: React.FC<{ opciones: OpcionWbs[]; actual: string; editable: boolean; onElegir: (id: string) => void; clase: string }> = ({ opciones, actual, editable, onElegir, clase }) => {
+  const [abierto, setAbierto] = React.useState(false);
+  const [busca, setBusca] = React.useState('');
+  const [pos, setPos] = React.useState<{ left: number; top?: number; bottom?: number; width: number }>({ left: 0, width: 420 });
+  const [act, setAct] = React.useState(0);
+  const boton = React.useRef<HTMLButtonElement>(null);
+  const lista = React.useRef<HTMLDivElement>(null);
+  const caja = React.useRef<HTMLDivElement>(null);
+  const op = opciones.find(o => o.id === actual);
+  const texto = op ? `${op.codigo} · ${op.nombre}` : '—';
+  const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const visibles = React.useMemo(() => {
+    const q = norm(busca.trim());
+    return q ? opciones.filter(o => norm(o.codigo).includes(q) || norm(o.nombre).includes(q)) : opciones;
+  }, [opciones, busca]);
+  React.useEffect(() => {
+    if (!abierto) return;
+    const fuera = (e: MouseEvent) => { if (!caja.current?.contains(e.target as Node) && !boton.current?.contains(e.target as Node)) setAbierto(false); };
+    document.addEventListener('mousedown', fuera);
+    return () => document.removeEventListener('mousedown', fuera);
+  }, [abierto]);
+  React.useEffect(() => { // al abrir, la lista se sitúa en el WBS actual
+    if (!abierto) return;
+    const k = Math.max(0, opciones.findIndex(o => o.id === actual));
+    setAct(k);
+    requestAnimationFrame(() => lista.current?.querySelector(`[data-wbs-opcion="${actual}"]`)?.scrollIntoView({ block: 'center' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [abierto]);
+  const abrir = () => {
+    const r = boton.current!.getBoundingClientRect();
+    const width = Math.max(r.width, 440);
+    const left = Math.min(r.left, window.innerWidth - width - 8);
+    setPos(r.top > window.innerHeight - r.bottom ? { left, bottom: window.innerHeight - r.top + 2, width } : { left, top: r.bottom + 2, width });
+    setBusca('');
+    setAbierto(true);
+  };
+  const elegir = (id: string) => { setAbierto(false); if (id !== actual) onElegir(id); };
+  return (
+    <>
+      <button ref={boton} id="p6-act-wbs" type="button" disabled={!editable} onClick={() => (abierto ? setAbierto(false) : abrir())}
+        title={editable ? `${texto}\nClick to move the activity to another WBS` : texto}
+        className={`${clase} !flex items-center gap-1 text-left ${editable ? 'cursor-pointer hover:border-[#3C7DE0]' : ''}`}>
+        <span className="truncate flex-1">{texto}</span>{editable && <span className="text-[9px] text-[#5A6A74]">▾</span>}
+      </button>
+      {abierto && (
+        <div ref={caja} id="p6-act-wbs-menu" className="fixed z-[80] bg-white border border-[#A9A9A9] shadow-xl rounded-sm flex flex-col text-[11px]"
+          style={{ left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width, maxHeight: 360 }}>
+          <input autoFocus value={busca} placeholder="Find WBS by code or name…" id="p6-act-wbs-buscar"
+            onChange={e => { setBusca(e.target.value); setAct(0); }}
+            onKeyDown={e => {
+              if (e.key === 'Escape') setAbierto(false);
+              else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const k = Math.min(visibles.length - 1, Math.max(0, act + (e.key === 'ArrowDown' ? 1 : -1)));
+                setAct(k);
+                lista.current?.children[k]?.scrollIntoView({ block: 'nearest' });
+              } else if (e.key === 'Enter' && visibles[act]) elegir(visibles[act].id);
+            }}
+            className="m-1.5 h-[24px] border border-[#A9A9A9] px-1.5 outline-none focus:border-[#3C7DE0]" />
+          <div ref={lista} className="overflow-auto flex-1 border-t border-[#E0E0E0]">
+            {visibles.map((o, k) => (
+              <div key={o.id} data-wbs-opcion={o.id} onMouseDown={e => { e.preventDefault(); elegir(o.id); }} onMouseEnter={() => setAct(k)}
+                title={`${o.codigo} · ${o.nombre}`}
+                className={`flex items-center gap-2 h-[21px] pr-2 cursor-pointer border-b border-[#F2F2F2] ${k === act ? 'bg-[#EEF0FB]' : ''} ${o.id === actual ? 'font-bold text-[#312E81]' : 'text-[#1A1A1A]'}`}
+                style={{ paddingLeft: 6 + (busca.trim() ? 0 : o.nivel * 10) }}>
+                <span className="font-mono text-[10.5px] text-[#3A3A3A] shrink-0">{busca.trim() ? o.codigo : o.codigo.split('.').pop()}</span>
+                <span className="truncate">{o.nombre}</span>
+                {o.id === actual && <span className="ml-auto text-[9.5px] shrink-0">current</span>}
+              </div>
+            ))}
+            {!visibles.length && <div className="px-2 py-2 text-[#5A6A74]">No WBS matches.</div>}
+          </div>
+          <div className="px-2 py-1 border-t border-[#E0E0E0] text-[10px] text-[#5A6A74]">{visibles.length} of {opciones.length} WBS · ↑/↓ + Enter · Esc · the change stays unsaved until «Save»</div>
+        </div>
+      )}
+    </>
+  );
+};
+
 /** Panel inferior con los detalles de la actividad (como el de P6). */
 const PanelActividad: React.FC<{
   m: ModeloP6; i: number; editable: boolean; cambios: Cambio[]; version: number;
   onCambio: (log: Cambio[]) => void; onCerrar: () => void; onEliminar: () => void; onNavegar: (dir: 1 | -1) => void;
-  nombreWbs: string; onIr: (i: number) => void; onProgramar?: () => void;
-}> = ({ m, i, editable, cambios, version, onCambio, onCerrar, onEliminar, onNavegar, nombreWbs, onIr, onProgramar }) => {
+  onIr: (i: number) => void; onProgramar?: () => void;
+}> = ({ m, i, editable, cambios, version, onCambio, onCerrar, onEliminar, onNavegar, onIr, onProgramar }) => {
   const [pest, setPest] = React.useState<'general' | 'estado' | 'recursos' | 'relaciones' | 'notas' | 'cambios' | 'udf'>('estado');
   const [udfBusca, setUdfBusca] = React.useState('');
   const [udfSoloConValor, setUdfSoloConValor] = React.useState(false);
@@ -3766,6 +3849,11 @@ const PanelActividad: React.FC<{
     return (tm?.filas || []).filter(fr => celda(tm!, fr, 'task_id') === g('task_id')).map(fr => ({ tipo: tipos.get(celda(tm!, fr, 'memo_type_id')) || 'Note', texto: limpiar(celda(tm!, fr, 'task_memo')) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m, i, version]);
+  const opcionesWbs = React.useMemo(() => listaWbs(m),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [m, version]);
+  // Partida D: WBS de primer nivel «D» (pendientes de confirmar por el Ingeniero), atajo para enviar la actividad allí
+  const wbsD = React.useMemo(() => opcionesWbs.find(o => o.nivel === 1 && o.codigo.split('.').pop()?.toUpperCase() === 'D'), [opcionesWbs]);
   const udfs = React.useMemo(() => udfsDeActividad(m, i),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [m, i, version]);
@@ -3916,7 +4004,14 @@ const PanelActividad: React.FC<{
               <Fila etq="Calendar"><div className={soloLectura} title={cal?.nombre}>{cal?.nombre || '—'}</div></Fila>
             </Caja>
             <Caja titulo="WBS">
-              <Fila etq="WBS"><div className={soloLectura} title={nombreWbs}>{nombreWbs}</div></Fila>
+              <Fila etq="WBS"><SelectorWbs opciones={opcionesWbs} actual={g('wbs_id')} editable={editable} clase={editable ? caja : soloLectura}
+                onElegir={id => { const l = log(); const err = moverActividadWbs(m, i, id, l); if (err) window.alert(err); else onCambio(l); }} /></Fila>
+              {editable && wbsD && g('wbs_id') !== wbsD.id && (
+                <Fila etq=""><button id="p6-act-wbs-d" type="button" className="h-[20px] px-2 border border-[#A9A9A9] bg-[#FFF7D6] hover:bg-[#FFEFA8] text-[10.5px] text-left truncate cursor-pointer"
+                  title={`Move this activity to ${wbsD.codigo} · ${wbsD.nombre}`}
+                  onClick={() => { const l = log(); const err = moverActividadWbs(m, i, wbsD.id, l); if (err) window.alert(err); else onCambio(l); }}>
+                  → Send to {wbsD.codigo} · {wbsD.nombre}</button></Fila>
+              )}
               <Fila etq="Critical"><div className={soloLectura}>{g('driving_path_flag') === 'Y' ? 'On the Longest Path' : (g('total_float_hr_cnt') !== '' && num('total_float_hr_cnt') <= 0 && estado !== 'TK_Complete') ? 'Critical (Total Float ≤ 0)' : 'Not critical'}</div></Fila>
               <Fila etq="Added"><div className={soloLectura}>{fNum(aMinutos(g('create_date')))}{g('create_user') ? ` · ${g('create_user')}` : ''}</div></Fila>
               <Fila etq="Last Modified"><div className={soloLectura}>{fNum(aMinutos(g('update_date')))}{g('update_user') ? ` · ${g('update_user')}` : ''}</div></Fila>
