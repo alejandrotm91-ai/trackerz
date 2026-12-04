@@ -3852,8 +3852,6 @@ const PanelActividad: React.FC<{
   const opcionesWbs = React.useMemo(() => listaWbs(m),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [m, version]);
-  // Partida D: WBS de primer nivel «D» (pendientes de confirmar por el Ingeniero), atajo para enviar la actividad allí
-  const wbsD = React.useMemo(() => opcionesWbs.find(o => o.nivel === 1 && o.codigo.split('.').pop()?.toUpperCase() === 'D'), [opcionesWbs]);
   const udfs = React.useMemo(() => udfsDeActividad(m, i),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [m, i, version]);
@@ -4006,12 +4004,6 @@ const PanelActividad: React.FC<{
             <Caja titulo="WBS">
               <Fila etq="WBS"><SelectorWbs opciones={opcionesWbs} actual={g('wbs_id')} editable={editable} clase={editable ? caja : soloLectura}
                 onElegir={id => { const l = log(); const err = moverActividadWbs(m, i, id, l); if (err) window.alert(err); else onCambio(l); }} /></Fila>
-              {editable && wbsD && g('wbs_id') !== wbsD.id && (
-                <Fila etq=""><button id="p6-act-wbs-d" type="button" className="h-[20px] px-2 border border-[#A9A9A9] bg-[#FFF7D6] hover:bg-[#FFEFA8] text-[10.5px] text-left truncate cursor-pointer"
-                  title={`Move this activity to ${wbsD.codigo} · ${wbsD.nombre}`}
-                  onClick={() => { const l = log(); const err = moverActividadWbs(m, i, wbsD.id, l); if (err) window.alert(err); else onCambio(l); }}>
-                  → Send to {wbsD.codigo} · {wbsD.nombre}</button></Fila>
-              )}
               <Fila etq="Critical"><div className={soloLectura}>{g('driving_path_flag') === 'Y' ? 'On the Longest Path' : (g('total_float_hr_cnt') !== '' && num('total_float_hr_cnt') <= 0 && estado !== 'TK_Complete') ? 'Critical (Total Float ≤ 0)' : 'Not critical'}</div></Fila>
               <Fila etq="Added"><div className={soloLectura}>{fNum(aMinutos(g('create_date')))}{g('create_user') ? ` · ${g('create_user')}` : ''}</div></Fila>
               <Fila etq="Last Modified"><div className={soloLectura}>{fNum(aMinutos(g('update_date')))}{g('update_user') ? ` · ${g('update_user')}` : ''}</div></Fila>
