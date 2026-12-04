@@ -997,7 +997,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           const c2 = id === 'cBud' ? rs.cb : id === 'cAct' ? rs.ca : id === 'cRem' ? rs.cr : rs.ca + rs.cr;
           return c2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         }
-        case 'pctCost': return rs?.hayQ ? textoPct(pctCosto(rs.ca, rs.cr)) : '';
+        case 'pctCost': return rs?.hayQ ? textoPct(pctCosto(rs.ca, rs.cb)) : '';
         case 'pctSched': return rs?.hayS && rs.sD > 0 ? textoPct(rs.sT / rs.sD * 100) : '';
         case 'pctPlan': return rs?.hayP && Math.abs(rs.pBac) > 0.005 ? textoPct(rs.pPv / rs.pBac * 100) : '';
         case 'avance': return rs && rs.wc > 0.005 ? textoPct(rs.fc / rs.wc) : rs && rs.wd > 0 ? textoPct(rs.fd / rs.wd) : '';
@@ -1067,9 +1067,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       case 'avance': txt = v.avance ? textoPct(v.avance) : ''; break;
       case 'pctCost': {
         const u = unidadesRsrc.get(v.id);
-        const p = u ? pctCosto(u.ca, u.cr) : null;
+        const p = u ? pctCosto(u.ca, u.cb) : null;
         txt = textoPct(p);
-        if (u) title = `Cost % Complete = Actual ${u.ca.toLocaleString('en-US', { maximumFractionDigits: 2 })} ÷ At Completion ${(u.ca + u.cr).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+        if (u) title = `Cost % Complete = Actual Total Cost ${u.ca.toLocaleString('en-US', { maximumFractionDigits: 2 })} ÷ Budgeted Total Cost ${u.cb.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
         break;
       }
       case 'pctSched': {
@@ -1548,7 +1548,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     const suben = r.cambios.filter(c => c.despues > c.antes).length;
     const ej = [...r.cambios].sort((a, b) => Math.abs(b.despues - b.antes) - Math.abs(a.despues - a.antes)).slice(0, 8)
       .map(c => `   ${c.cod}: ${c.antes.toFixed(2)}% → ${c.despues.toFixed(2)}%`).join('\n');
-    if (!window.confirm(`Physical % Complete ← Cost % Complete (Actual Total Cost ÷ At Completion Total Cost)\n\n`
+    if (!window.confirm(`Physical % Complete ← Actual Total Cost ÷ At Completion Total Cost (Actual + Remaining)\n\n`
       + `Scope: ${ambitoTxt}, started (In Progress / Completed), with cost.\n\n`
       + `• ${nf(r.cambios.length)} activities change (${nf(suben)} up, ${nf(r.cambios.length - suben)} down)\n`
       + `• ${nf(r.iguales)} already match\n`
@@ -2359,7 +2359,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                 )}
                 {editable && (
                   <button id="p6-fisico-costo" onClick={fisicoDeCosto} className="px-2 py-1.5 border border-[#D5DEE2] rounded-lg hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-1"
-                    title="Physical % Complete ← Cost % Complete: set the Physical % of the started activities of the table (current filters) to Actual Total Cost ÷ At Completion Total Cost — the % used for the Earned Value. Asks before applying; unsaved changes (F9 / Save)">
+                    title="Physical % Complete ← Cost % Complete: set the Physical % of the started activities of the table (current filters) to Actual Total Cost ÷ At Completion Total Cost (Actual + Remaining) — the % used for the Earned Value. Asks before applying; unsaved changes (F9 / Save)">
                     % Physical ← Cost
                   </button>
                 )}

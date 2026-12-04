@@ -2,22 +2,23 @@
  * Porcentajes de avance de la categoría «Percent Completes» del catálogo de columnas (decisión del 3-dic-2026),
  * con las definiciones de Primavera P6:
  *  - Physical % Complete: el campo phys_complete_pct de la actividad (lo que se registra a mano).
- *  - Cost % Complete = Actual Total Cost ÷ At Completion Total Cost (Actual + Remaining) × 100.
+ *  - Cost % Complete = Actual Total Cost ÷ Budgeted Total Cost × 100 (decisión del 4-dic-2026; P6 divide por el At
+ *    Completion = Actual + Remaining, pero en T₃ las terminadas quedan con Remaining 0 y Actual (Venta Ex) distinto de su
+ *    Budgeted (Venta), así el At Completion no es la Venta: con el XER del 3-dic 230,08 M frente a 233,20 M).
  *  - Schedule % Complete = parte de la duración de línea base que debería estar hecha a la fecha de datos:
  *    tiempo laborable (calendario de la actividad) entre el inicio de línea base y la fecha de datos ÷ duración de
  *    línea base × 100; 0 antes del inicio, 100 desde el fin; un hito (inicio = fin) es 0 o 100.
- * Las bandas suman: Cost % = Σ Actual ÷ Σ At Completion; Schedule % = Σ tiempo transcurrido ÷ Σ duración de línea
+ * Las bandas suman: Cost % = Σ Actual ÷ Σ Budgeted; Schedule % = Σ tiempo transcurrido ÷ Σ duración de línea
  * base; Physical % = media ponderada por el Budgeted Total Cost (sin costo en la banda, por la Original Duration).
  */
 import type { Calendario } from './calendario';
 import type { ModeloP6 } from './modelo';
 import { celda } from './xer';
 
-/** Cost % Complete (0–100) o null si no tiene costo a terminación. */
-export function pctCosto(actual: number, restante: number): number | null {
-  const tot = actual + restante;
-  if (Math.abs(tot) < 0.005) return null;
-  return (actual / tot) * 100;
+/** Cost % Complete = Actual ÷ Budgeted Total Cost × 100 (puede pasar de 100 si el real supera lo presupuestado), o null sin presupuesto. */
+export function pctCosto(actual: number, presupuesto: number): number | null {
+  if (Math.abs(presupuesto) < 0.005) return null;
+  return (actual / presupuesto) * 100;
 }
 
 /**
@@ -42,7 +43,9 @@ export interface CambioFisico { i: number; cod: string; antes: number; despues: 
 
 /**
  * «Physical % ← Cost %» (decisión del 3-dic-2026): propone poner el Physical % Complete de cada actividad igual a su
- * Cost % Complete (Actual Total Cost ÷ At Completion Total Cost, 2 decimales), que es el % con el que se calcula el
+ * % de costo a terminación (Actual Total Cost ÷ At Completion Total Cost = Actual + Remaining, 2 decimales; la definición de
+ * P6 del Cost % Complete; la columna Cost % Complete de T₃ divide por el Budgeted desde el 4-dic-2026 y este botón no
+ * cambia para no bajar de 100 % las terminadas con Actual < Budgeted), que es el % con el que se calcula el
  * Earned Value en las actividades de tipo Physical (`pctDesempeno`). Solo actividades iniciadas (In Progress o
  * Completed; las Not Started no llevan % físico) con costo a terminación, que cumplan `incluir` (los filtros de la
  * tabla) y cuyo % cambie más de 0,005; las que tienen avance y Actual Cost 0 no se tocan (`sinCostoReal`: el costo real
@@ -64,7 +67,7 @@ export function fisicoDesdeCosto(m: ModeloP6, incluir: (i: number) => boolean): 
     const tipoAct = celda(t, f, 'task_type');
     if (tipoAct === 'TT_Mile' || tipoAct === 'TT_FinMile' || tipoAct === 'TT_LOE' || tipoAct === 'TT_WBS') return;
     const c = costo.get(celda(t, f, 'task_id'));
-    const p = c ? pctCosto(c.a, c.r) : null;
+    const p = c ? pctCosto(c.a, c.a + c.r) : null;
     if (p == null) { sinCosto++; return; }
     const despues = Math.round(Math.max(0, Math.min(100, p)) * 100) / 100;
     if (celda(t, f, 'status_code') === 'TK_NotStart') { if (despues > 0) sinIniciar++; return; }
