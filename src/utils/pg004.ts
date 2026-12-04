@@ -111,17 +111,54 @@ export function leerHojaPG004(ws: XLSX.WorkSheet): HojaPG004 | null {
 }
 
 /**
+ * Última semana con avance del cdo de M₃ (decisión del 4-dic-2026): la fecha (aaaa-mm-dd) de la semana más reciente
+ * con alguna cantidad o venta ≠ 0 en las partidas; null si no hay avance.
+ */
+export function ultimaSemanaConAvance(
+  items: { esItemHoja?: boolean; cantidadesSemanales?: Record<string, number>; ventasSemanales?: Record<string, number> }[],
+  semanas: { id: string; fecha?: string }[],
+): string | null {
+  const fechaDe = new Map(semanas.map(w => [w.id, (w.fecha || w.id || '').slice(0, 10)]));
+  let ult: string | null = null;
+  const ver = (rec?: Record<string, number>) => {
+    for (const [w, v] of Object.entries(rec || {})) {
+      if (!Number(v)) continue;
+      const f = fechaDe.get(w) ?? w.slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(f) && (!ult || f > ult)) ult = f;
+    }
+  };
+  for (const it of items) {
+    if (it.esItemHoja === false) continue;
+    ver(it.cantidadesSemanales); ver(it.ventasSemanales);
+  }
+  return ult;
+}
+
+/**
+ * Índice de la semana de pg-004 hasta la que se acumula el plan para una semana de avance del cdo (aaaa-mm-dd): la
+ * última columna semanal de pg-004 con fecha ≤ esa semana (las dos van de domingo a sábado). null = sin dato.
+ */
+export function semanaPG004Hasta(hoja: HojaPG004 | null | undefined, fecha: string | null | undefined): number | null {
+  if (!hoja || !fecha) return null;
+  let k = -1;
+  for (let i = 0; i < hoja.semanas.length; i++) if (hoja.semanas[i] <= fecha) k = i;
+  return k >= 0 ? k : null;
+}
+
+/**
  * «Plan a la fecha» por Activity ID (decisión del 3-dic-2026): la columna G de pg-004 = Σ de la venta planificada de
  * las semanas `desde`…`hasta` de cada actividad (los Activity ID repetidos en la hoja se suman). Es el Planned Value
- * (PV) de la columna «Planned» de M₃ y del campo «17.Planned Value» de T₃.
+ * (PV) del campo «17.Planned Value» de T₃. Con `hastaSemana` acumula hasta esa semana en vez de la de G: la columna
+ * «Planned» de M₃ acumula hasta la última semana con avance del cdo (decisión del 4-dic-2026, `ultimaSemanaConAvance`).
  */
-export function planAFechaPorId(hoja: HojaPG004 | null | undefined): Map<string, number> {
+export function planAFechaPorId(hoja: HojaPG004 | null | undefined, hastaSemana?: number | null): Map<string, number> {
   const out = new Map<string, number>();
   if (!hoja) return out;
+  const hasta = hastaSemana ?? hoja.hasta;
   for (const f of hoja.filas) {
     if (f.t !== 'a' || !f.id) continue;
     let s = 0;
-    for (let k = 0; k < f.v.length; k += 2) if (f.v[k] >= hoja.desde && f.v[k] <= hoja.hasta) s += f.v[k + 1];
+    for (let k = 0; k < f.v.length; k += 2) if (f.v[k] >= hoja.desde && f.v[k] <= hasta) s += f.v[k + 1];
     const id = f.id.trim();
     out.set(id, r2((out.get(id) ?? 0) + s));
   }

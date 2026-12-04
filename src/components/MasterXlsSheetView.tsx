@@ -47,7 +47,7 @@ import { MasterCdoItem, MasterCdoWeek, MasterCdoTotals } from '../types/masterCd
 import { SelectorSemana, semanasDeSeleccion } from './SelectorSemana';
 import { HojaR } from './HojaR';
 import { HojaPG004 as VistaPG004 } from './HojaPG004';
-import { planAFechaPorId, plannedPorPartida, type HojaPG004 } from '../utils/pg004';
+import { planAFechaPorId, plannedPorPartida, ultimaSemanaConAvance, semanaPG004Hasta, type HojaPG004 } from '../utils/pg004';
 import { BotonFiltroColumna, ColumnaFiltrable, FiltroCol, construirPredicado, filtroActivo, resumenFiltro } from './FiltroColumnaM3';
 import { Actividad } from '../types';
 import { NotaCampoPopup, type PartidaNota } from './NotaCampoM3';
@@ -273,7 +273,13 @@ export function MasterXlsSheetView({
   // Columnas semanales filtrables (numéricas): cantidad «wq_<semana>» y venta «wv_<semana>» de las semanas visibles
   // «Planned» (decisión del 3-dic-2026) = «Plan a la fecha» de pg-004 (su columna G) por Activity ID; los rubros de las p6
   // se reparten el G de su p6 por Venta (`plannedPorPartida`). Los niveles suman sus partidas (con filtros, solo las que pasan).
-  const plannedItem = useMemo(() => plannedPorPartida(items || [], planAFechaPorId(hojaPG004)), [items, hojaPG004]);
+  // Acumulado hasta la última semana con avance del cdo, no hasta la semana de corte de G (decisión del 4-dic-2026):
+  // p. ej. avance hasta Sem 25-Oct-2026 → plan de pg-004 sumado hasta su columna del 25-oct, aunque G llegue al 22-nov.
+  const corteAvance = useMemo(() => ultimaSemanaConAvance(items || [], semanas || []), [items, semanas]);
+  const semanaPlanned = useMemo(() => semanaPG004Hasta(hojaPG004, corteAvance), [hojaPG004, corteAvance]);
+  const fechaPlanned = hojaPG004 ? hojaPG004.semanas[semanaPlanned ?? hojaPG004.hasta] : undefined;
+  const textoFechaPlanned = fechaPlanned ? new Date(`${fechaPlanned}T00:00:00Z`).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: '2-digit', timeZone: 'UTC' }).replace(/\./g, '') : '';
+  const plannedItem = useMemo(() => plannedPorPartida(items || [], planAFechaPorId(hojaPG004, semanaPlanned)), [items, hojaPG004, semanaPlanned]);
   const plannedNodoTodo = useMemo(() => {
     const m = new Map<string, number>();
     if (!nodeMap || !plannedItem.size) return m;
@@ -1713,7 +1719,7 @@ export function MasterXlsSheetView({
         {hoja === 'r' ? (
           <HojaR items={items} semanas={semanas} actividades={actividades} />
         ) : hoja === 'pg004' ? (
-          <VistaPG004 hoja={hojaPG004 ?? null} />
+          <VistaPG004 hoja={hojaPG004 ?? null} semanaAvance={semanaPlanned} />
         ) : (<>
         {/* 3. EXCEL FORMULA BAR (Authentic Excel Formula Input & Copy/Paste Controls) */}
         <div className="bg-[#f8fafc] border-b border-slate-300 px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 font-sans shadow-2xs">
@@ -2069,8 +2075,9 @@ export function MasterXlsSheetView({
                   {cabeceraFiltro('pctAvance', '% Av.', 'centro')}
                 </th>
                 <th className="py-1.5 px-2.5 border-r border-b border-slate-300 text-right min-w-[95px] bg-[#EEF0FB] text-[#312E81]"
-                  title={hojaPG004 ? 'Planned = «Plan a la fecha» de la hoja pg-004 (columna G: venta planificada acumulada hasta la semana de corte), por Activity ID; los rubros de una p6 se reparten el de su p6 según su Venta' : 'Planned: el Master cargado no trae la hoja pg-004 (cargar y publicar el Master)'}>
+                  title={hojaPG004 ? `Planned = venta planificada de la hoja pg-004 acumulada hasta la última semana con avance del cdo (${textoFechaPlanned}${semanaPlanned == null ? ', sin avance: la semana de corte de G' : ''}), por Activity ID; los rubros de una p6 se reparten el de su p6 según su Venta` : 'Planned: el Master cargado no trae la hoja pg-004 (cargar y publicar el Master)'}>
                   {cabeceraFiltro('planned', 'Planned', 'der')}
+                  {hojaPG004 && textoFechaPlanned && <div id="m3-planned-corte" className="text-[9px] font-normal leading-none text-[#5B63B7] text-right mt-0.5">al {textoFechaPlanned}</div>}
                 </th>
                 <th className="py-1.5 px-2.5 border-r border-b border-slate-300 text-right min-w-[85px] bg-indigo-50/70 text-indigo-900">
                   {cabeceraFiltro('cantAcum', 'Cant. Acum.', 'der')}

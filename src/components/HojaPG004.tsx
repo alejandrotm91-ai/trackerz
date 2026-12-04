@@ -28,7 +28,7 @@ function fecha(v: string): string {
 
 interface Periodo { clave: string; titulo: string; sub?: string; semanas: number[] }
 
-export const HojaPG004: React.FC<{ hoja: Hoja | null }> = ({ hoja }) => {
+export const HojaPG004: React.FC<{ hoja: Hoja | null; semanaAvance?: number | null }> = ({ hoja, semanaAvance }) => {
   const [escala, setEscala] = React.useState<Escala>(() => {
     try { const v = localStorage.getItem('m3.pg004.escala'); return v === 'semanas' || v === 'anios' ? v : 'meses'; } catch { return 'meses'; }
   });
@@ -64,8 +64,10 @@ export const HojaPG004: React.FC<{ hoja: Hoja | null }> = ({ hoja }) => {
     });
     const total = sem.map(m => { let s = 0; m.forEach(x => { s += x; }); return s; });
     const alCorte = sem.map(m => { let s = 0; m.forEach((x, w) => { if (w >= hoja.desde && w <= hoja.hasta) s += x; }); return s; });
-    return { filas, padre, hijos, sem, total, alCorte };
-  }, [hoja]);
+    // Acumulado hasta la última semana con avance del cdo (lo que usa la columna «Planned» de M₃; decisión del 4-dic-2026)
+    const alAvance = semanaAvance == null ? null : sem.map(m => { let s = 0; m.forEach((x, w) => { if (w >= hoja.desde && w <= semanaAvance) s += x; }); return s; });
+    return { filas, padre, hijos, sem, total, alCorte, alAvance };
+  }, [hoja, semanaAvance]);
 
   // ── Períodos (columnas) según la escala y el año ──
   const anios = React.useMemo(() => (hoja ? [...new Set(hoja.semanas.map(s => s.slice(0, 4)))] : []), [hoja]);
@@ -171,6 +173,7 @@ export const HojaPG004: React.FC<{ hoja: Hoja | null }> = ({ hoja }) => {
   const proyecto = datos.filas.findIndex(f => f.t === 'p');
   const bac = proyecto >= 0 ? (datos.filas[proyecto].f ?? datos.total[proyecto]) : datos.total.reduce((a, b) => a + b, 0);
   const planCorte = proyecto >= 0 ? datos.alCorte[proyecto] : 0;
+  const planAvance = proyecto >= 0 && datos.alAvance ? datos.alAvance[proyecto] : null;
   const ini = Math.max(0, Math.floor(vp.top / ALTO) - 10);
   const fin = Math.min(visibles.length, Math.ceil((vp.top + vp.alto) / ALTO) + 10);
 
@@ -192,6 +195,11 @@ export const HojaPG004: React.FC<{ hoja: Hoja | null }> = ({ hoja }) => {
         <span className="text-slate-600" id="m3-pg004-resumen" title="Columna G del Excel (=SUM(I:II)) y G1 = G2 / F2">
           Plan a la fecha ({fecha(hoja.semanas[hoja.hasta])}): <b>{num(planCorte, 2)}</b> de <b>{num(bac, 2)}</b> ({num(bac ? (planCorte / bac) * 100 : 0, 2)} %)
         </span>
+        {planAvance != null && semanaAvance != null && semanaAvance !== hoja.hasta && (
+          <span id="m3-pg004-avance" className="text-[#312E81] bg-[#EEF0FB] border border-[#C9CDEB] rounded px-1.5" title="Lo que usa la columna «Planned» del cdo: el plan acumulado hasta la última semana con avance de M₃">
+            Planned en cdo (última semana con avance, {fecha(hoja.semanas[semanaAvance])}): <b>{num(planAvance, 2)}</b> ({num(bac ? (planAvance / bac) * 100 : 0, 2)} %)
+          </span>
+        )}
         <span className="mx-1 text-slate-300">|</span>
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
