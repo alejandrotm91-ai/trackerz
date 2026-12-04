@@ -175,7 +175,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const [aviso, setAviso] = React.useState('');
   const [ocupado, setOcupado] = React.useState('');
   // Panel del Export PDF A3 (tabla + Gantt): orientación, escala de tiempo (meses AAAA-MM) y barras de línea base
-  const [pdfPanel, setPdfPanel] = React.useState<{ top: number; desde: string; hasta: string; horizontal: boolean; lb: boolean } | null>(null);
+  const [pdfPanel, setPdfPanel] = React.useState<{ top: number; desde: string; hasta: string; horizontal: boolean; lb: boolean; rel: boolean; p6: boolean } | null>(null);
   const [sel, setSel] = React.useState<number | null>(null);
   const [wbsSel, setWbsSel] = React.useState<string | null>(null);
   const [creando, setCreando] = React.useState(false);
@@ -1442,10 +1442,10 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     if (pdfPanel) { setPdfPanel(null); return; }
     const r = rangoFilas();
     const top = Math.min(window.innerHeight - 260, (e.currentTarget as HTMLElement).getBoundingClientRect().top);
-    // Por defecto: del mes de la primera fecha al mes siguiente a la última (deja sitio a las etiquetas de las bandas)
+    // Por defecto: del mes de la primera fecha a 3 meses después de la última (deja sitio a las etiquetas de las barras)
     const hasta = r ? new Date(r.b * 60000) : new Date();
-    hasta.setUTCMonth(hasta.getUTCMonth() + 1);
-    setPdfPanel({ top, desde: r ? mesTexto(r.a) : mesTexto(Date.now() / 60000), hasta: hasta.toISOString().slice(0, 7), horizontal: true, lb: verLB });
+    hasta.setUTCMonth(hasta.getUTCMonth() + 3);
+    setPdfPanel({ top, desde: r ? mesTexto(r.a) : mesTexto(Date.now() / 60000), hasta: hasta.toISOString().slice(0, 7), horizontal: true, lb: verLB, rel: true, p6: true });
   };
 
   /**
@@ -1464,6 +1464,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       type FilaPdf = import('../../utils/p6/pdfGantt').FilaPdf;
       const nCol = cols.length;
       const filasPdf: FilaPdf[] = [];
+      const filaPdfDe = new Map<number, number>(); // actividad → fila del PDF (relaciones)
       let nAct = 0, nBandas = 0;
       for (const fl of filas) {
         if (fl.tipo === 'wbs') {
@@ -1489,7 +1490,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           const a = fl.a;
           const ini = minutosDeFecha(a.start ?? a.blStart), fin = minutosDeFecha(a.finish ?? a.blFinish);
           filasPdf.push({
-            tipo: 'master', ini, fin,
+            tipo: 'master', nivel: fl.nivel, etq: String(a.descripcion ?? ''), ini, fin,
             celdas: cols.map(c => ({ texto: c.id === 'id' ? String(a.activityId ?? '') : c.id === 'nombre' ? `${a.descripcion} (M₃ only · not in T₃)` : c.id === 'ini' || c.id === 'es' ? fCorta(ini) : c.id === 'fin' || c.id === 'ef' ? fCorta(fin) : '', color: null, cursiva: true })),
           });
         } else {
@@ -1497,8 +1498,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           const lbDatos = lbPorAct?.[v.i] ?? null;
           const varFin = variacionFin(lbDatos?.[1], v.fin);
           const critica = enRojo(v);
+          filaPdfDe.set(v.i, filasPdf.length);
           filasPdf.push({
-            tipo: 'act', celdas: cols.map(c => textoDeNodo(celdaAct(c, v, fl.nivel, critica, lbDatos, varFin))),
+            tipo: 'act', nivel: fl.nivel, etq: v.nombre, celdas: cols.map(c => textoDeNodo(celdaAct(c, v, fl.nivel, critica, lbDatos, varFin))),
             hito: v.tipo === 'TT_Mile' || v.tipo === 'TT_FinMile', hitoFin: esHitoFinTipo(v.tipo), completa: v.estado === 'TK_Complete',
             iniA: !!v.iniA, ini: v.ini ?? null, fin: v.fin ?? null, resto: v.resto ?? null, critica,
             lb: lbDatos && lbDatos[0] != null && lbDatos[1] != null ? [lbDatos[0], lbDatos[1]] : null,
@@ -1506,6 +1508,15 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           nAct++;
         }
       }
+      // Relaciones entre actividades de la tabla (rojas si unen dos críticas)
+      const relaciones: import('../../utils/p6/pdfGantt').RelPdf[] = [];
+      if (pdfPanel.rel) for (const [i, de] of filaPdfDe) for (const r of relsGantt.succs[i]) {
+        const a = filaPdfDe.get(r.s);
+        if (a !== undefined) relaciones.push({ de, a, tipo: r.tipo, critica: enRojo(vts[i]) && enRojo(vts[r.s]) });
+      }
+      const pw = m.xer.tablas.get('PROJWBS');
+      const raizW = pw?.filas.find(f => celda(pw, f, 'proj_node_flag') === 'Y');
+      const nombreProy = raizW ? celda(pw!, raizW, 'wbs_name') : '';
       const filtros = [
         filtro && `search «${filtro}»`,
         filtroEstado !== 'todas' && `status ${nombreFiltro(filtroEstado)}`,
@@ -1514,11 +1525,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         ubicG.length && `location ${ubicG.join(', ')}`,
       ].filter(Boolean);
       const paginas = generarPdfGantt({
-        titulo: `T₃ Schedule · ${proyecto}`,
-        subtitulo: `Group by: ${nv(agrupacion)}${enEjecucion ? ` · ${nv(ambito)}` : ''} · Data Date ${fCorta(m.fechaDatos)}${m.finProyecto != null ? ` · Must Finish By ${fCorta(m.finProyecto)}` : ''}${filtros.length ? ` · Filters: ${filtros.join(' · ')}` : ''} · ${nBandas.toLocaleString('en-US')} bands, ${nAct.toLocaleString('en-US')} activities`,
+        titulo: nombreProy || proyecto || 'T₃ Schedule',
+        subtitulo: `${proyecto ? `${proyecto} · ` : ''}Layout: ${nv(agrupacion)}${enEjecucion ? ` · ${nv(ambito)}` : ''} · Filter: ${filtros.length ? filtros.join(' · ') : 'All Activities'} · ${nBandas.toLocaleString('en-US')} bands, ${nAct.toLocaleString('en-US')} activities`,
         cols: cols.map(c => ({ titulo: c.titulo, ancho: c.ancho, der: !!c.der })),
         filas: filasPdf, desde, hasta, fechaDatos: m.fechaDatos, finProyecto: m.finProyecto ?? null,
-        lineaBase: pdfPanel.lb, horizontal: pdfPanel.horizontal,
+        lineaBase: pdfPanel.lb, horizontal: pdfPanel.horizontal, relaciones: pdfPanel.rel ? relaciones : null, coloresP6: pdfPanel.p6,
         archivo: `T3_${proyecto || 'schedule'}_A3_${new Date().toISOString().slice(0, 10)}.pdf`,
       });
       setPdfPanel(null);
@@ -2766,9 +2777,17 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   <span className="text-[#7A868D]">→</span>
                   <input id="p6-pdf-hasta" type="month" value={pdfPanel.hasta} onChange={e => setPdfPanel(p => p && { ...p, hasta: e.target.value })} className="flex-1 min-w-0 border border-[#D5DEE2] rounded px-1 py-0.5 text-[11px]" />
                 </div>
-                <label className="flex items-center gap-1.5 mb-3 cursor-pointer">
+                <label className="flex items-center gap-1.5 mb-1 cursor-pointer">
                   <input id="p6-pdf-lb" type="checkbox" checked={pdfPanel.lb} onChange={e => setPdfPanel(p => p && { ...p, lb: e.target.checked })} />
                   Baseline bars
+                </label>
+                <label className="flex items-center gap-1.5 mb-1 cursor-pointer">
+                  <input id="p6-pdf-rel" type="checkbox" checked={pdfPanel.rel} onChange={e => setPdfPanel(p => p && { ...p, rel: e.target.checked })} />
+                  Relationship lines
+                </label>
+                <label className="flex items-center gap-1.5 mb-3 cursor-pointer" title="Band colors of the Primavera P6 print (blue / green / yellow by level); unchecked: the Group & Sort colors of the screen">
+                  <input id="p6-pdf-colores" type="checkbox" checked={pdfPanel.p6} onChange={e => setPdfPanel(p => p && { ...p, p6: e.target.checked })} />
+                  P6 print band colors
                 </label>
                 <button id="p6-pdf-exportar" onClick={() => void exportarPdf()} disabled={!!ocupado}
                   className="w-full py-1.5 rounded bg-[#312E81] text-white font-semibold hover:bg-[#1E1B4B] cursor-pointer disabled:opacity-50">Export PDF</button>
