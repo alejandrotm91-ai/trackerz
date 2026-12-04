@@ -5,7 +5,7 @@
  * Todos consultan; solo el administrador edita, programa y guarda.
  */
 import React from 'react';
-import { ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet, FileText } from 'lucide-react';
 import { leerXer, escribirXer, codificarXer, decodificarXer, celda } from '../../utils/p6/xer';
 import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import type { Actividad, PlanillaItem } from '../../types';
@@ -174,6 +174,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const [pendienteF9, setPendienteF9] = React.useState(false);
   const [aviso, setAviso] = React.useState('');
   const [ocupado, setOcupado] = React.useState('');
+  // Panel del Export PDF A3 (tabla + Gantt): orientación, escala de tiempo (meses AAAA-MM) y barras de línea base
+  const [pdfPanel, setPdfPanel] = React.useState<{ top: number; desde: string; hasta: string; horizontal: boolean; lb: boolean } | null>(null);
   const [sel, setSel] = React.useState<number | null>(null);
   const [wbsSel, setWbsSel] = React.useState<string | null>(null);
   const [creando, setCreando] = React.useState(false);
@@ -1423,6 +1425,109 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     } finally { setOcupado(''); }
   };
 
+  /** Rango de fechas (minutos) de las filas de la tabla: barras, resúmenes y línea base. */
+  const rangoFilas = () => {
+    let a = Infinity, b = -Infinity;
+    const ver = (x: number | null | undefined) => { if (x != null) { if (x < a) a = x; if (x > b) b = x; } };
+    for (const fl of filas) {
+      if (fl.tipo === 'wbs') { const r = resumenWbs.get(fl.nodo.id); if (r) { ver(r.ini); ver(r.fin); ver(r.restFin); if (verLB) { ver(r.lbIni); ver(r.lbFin); } } }
+      else if (fl.tipo === 'act') { ver(fl.vt.ini); ver(fl.vt.fin); const lb = verLB ? lbPorAct?.[fl.vt.i] : null; if (lb) { ver(lb[0]); ver(lb[1]); } }
+      else { ver(minutosDeFecha(fl.a.start ?? fl.a.blStart)); ver(minutosDeFecha(fl.a.finish ?? fl.a.blFinish)); }
+    }
+    if (m) ver(m.fechaDatos);
+    return isFinite(a) ? { a, b } : null;
+  };
+  const mesTexto = (t: number) => new Date(t * 60000).toISOString().slice(0, 7);
+  const abrirPdf = (e: React.MouseEvent) => {
+    if (pdfPanel) { setPdfPanel(null); return; }
+    const r = rangoFilas();
+    const top = Math.min(window.innerHeight - 260, (e.currentTarget as HTMLElement).getBoundingClientRect().top);
+    // Por defecto: del mes de la primera fecha al mes siguiente a la última (deja sitio a las etiquetas de las bandas)
+    const hasta = r ? new Date(r.b * 60000) : new Date();
+    hasta.setUTCMonth(hasta.getUTCMonth() + 1);
+    setPdfPanel({ top, desde: r ? mesTexto(r.a) : mesTexto(Date.now() / 60000), hasta: hasta.toISOString().slice(0, 7), horizontal: true, lb: verLB });
+  };
+
+  /**
+   * Export PDF A3 (decisión del 4-dic-2026; `utils/p6/pdfGantt.ts`): la tabla como se ve —mismas filas y columnas,
+   * mismo texto que la pantalla— y el Gantt en vectores, paginado en A3 con cabecera y escala en cada página.
+   */
+  const exportarPdf = async () => {
+    if (!m || !pdfPanel) return;
+    const [ya, ma] = pdfPanel.desde.split('-').map(Number), [yb, mb] = pdfPanel.hasta.split('-').map(Number);
+    if (!ya || !yb) { mostrar('Choose the timescale months.'); return; }
+    const desde = Date.UTC(ya, ma - 1, 1) / 60000, hasta = Date.UTC(yb, mb, 1) / 60000;
+    if (hasta <= desde) { mostrar('The timescale «To» must be after «From».'); return; }
+    setOcupado('Exporting the PDF…');
+    try {
+      const { generarPdfGantt } = await import('../../utils/p6/pdfGantt');
+      type FilaPdf = import('../../utils/p6/pdfGantt').FilaPdf;
+      const nCol = cols.length;
+      const filasPdf: FilaPdf[] = [];
+      let nAct = 0, nBandas = 0;
+      for (const fl of filas) {
+        if (fl.tipo === 'wbs') {
+          const n = fl.nodo;
+          const [fondo, texto] = (enEjecucion ? paletas.constr : paletas.wbs)[fl.nivel] ?? bandaWbs(fl.nivel);
+          const claro = !esOscuro(fondo);
+          let k = 0;
+          while (k < nCol - 1 && !conTotalBanda(cols[k].id)) k++;
+          if (k === 0) k = Math.min(2, nCol);
+          const rs = resumenWbs.get(n.id);
+          const abierta = filtrando ? !cerradosF.has(n.id) : abiertos.has(n.id);
+          filasPdf.push({
+            tipo: 'banda', nivel: fl.nivel, fondo, texto, desdeCol: k, sangria: sangriaBanda(fl.nivel), abierta,
+            etiqueta: `${opcGrupo.codigo && n.codCompleto ? `${n.codCompleto}  ` : ''}${opcGrupo.nombre || !n.codCompleto ? n.nombre : ''} (${filtroEstado === 'soloMaster' ? `${n.nSolo ?? 0} M₃ only` : n.n})`.trim(),
+            criticas: opcGrupo.totales && n.criticas > 0 && filtroEstado !== 'soloMaster' ? `${n.criticas} critical` : '',
+            colorCriticas: claro ? '#B30000' : '#FFD2D2',
+            celdas: cols.slice(k).map(c => textoDeNodo(totalBanda(c.id, n, claro))),
+            resumen: rs ? { ini: rs.ini, fin: rs.fin, realIni: rs.realIni, realFin: rs.realFin, restIni: rs.restIni, restFin: rs.restFin, roja: rs.roja, lbIni: rs.lbIni, lbFin: rs.lbFin } : null,
+            etqBarra: rs?.fin != null ? `${fNum(rs.fin)}, ${n.codCompleto ? `${n.codCompleto}  ` : ''}${n.nombre}` : '',
+          });
+          nBandas++;
+        } else if (fl.tipo === 'master') {
+          const a = fl.a;
+          const ini = minutosDeFecha(a.start ?? a.blStart), fin = minutosDeFecha(a.finish ?? a.blFinish);
+          filasPdf.push({
+            tipo: 'master', ini, fin,
+            celdas: cols.map(c => ({ texto: c.id === 'id' ? String(a.activityId ?? '') : c.id === 'nombre' ? `${a.descripcion} (M₃ only · not in T₃)` : c.id === 'ini' || c.id === 'es' ? fCorta(ini) : c.id === 'fin' || c.id === 'ef' ? fCorta(fin) : '', color: null, cursiva: true })),
+          });
+        } else {
+          const v = fl.vt;
+          const lbDatos = lbPorAct?.[v.i] ?? null;
+          const varFin = variacionFin(lbDatos?.[1], v.fin);
+          const critica = enRojo(v);
+          filasPdf.push({
+            tipo: 'act', celdas: cols.map(c => textoDeNodo(celdaAct(c, v, fl.nivel, critica, lbDatos, varFin))),
+            hito: v.tipo === 'TT_Mile' || v.tipo === 'TT_FinMile', hitoFin: esHitoFinTipo(v.tipo), completa: v.estado === 'TK_Complete',
+            iniA: !!v.iniA, ini: v.ini ?? null, fin: v.fin ?? null, resto: v.resto ?? null, critica,
+            lb: lbDatos && lbDatos[0] != null && lbDatos[1] != null ? [lbDatos[0], lbDatos[1]] : null,
+          });
+          nAct++;
+        }
+      }
+      const filtros = [
+        filtro && `search «${filtro}»`,
+        filtroEstado !== 'todas' && `status ${nombreFiltro(filtroEstado)}`,
+        hayFiltroUdf && `${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}`,
+        fasesG.length && `phase ${fasesG.join(', ')}`,
+        ubicG.length && `location ${ubicG.join(', ')}`,
+      ].filter(Boolean);
+      const paginas = generarPdfGantt({
+        titulo: `T₃ Schedule · ${proyecto}`,
+        subtitulo: `Group by: ${nv(agrupacion)}${enEjecucion ? ` · ${nv(ambito)}` : ''} · Data Date ${fCorta(m.fechaDatos)}${m.finProyecto != null ? ` · Must Finish By ${fCorta(m.finProyecto)}` : ''}${filtros.length ? ` · Filters: ${filtros.join(' · ')}` : ''} · ${nBandas.toLocaleString('en-US')} bands, ${nAct.toLocaleString('en-US')} activities`,
+        cols: cols.map(c => ({ titulo: c.titulo, ancho: c.ancho, der: !!c.der })),
+        filas: filasPdf, desde, hasta, fechaDatos: m.fechaDatos, finProyecto: m.finProyecto ?? null,
+        lineaBase: pdfPanel.lb, horizontal: pdfPanel.horizontal,
+        archivo: `T3_${proyecto || 'schedule'}_A3_${new Date().toISOString().slice(0, 10)}.pdf`,
+      });
+      setPdfPanel(null);
+      mostrar(`PDF A3 exported as shown: ${nBandas.toLocaleString('en-US')} bands, ${nAct.toLocaleString('en-US')} activities, ${nCol} columns, ${paginas} page${paginas > 1 ? 's' : ''}.`);
+    } catch (e) {
+      mostrar(`Could not export the PDF: ${e instanceof Error ? e.message : String(e)}`);
+    } finally { setOcupado(''); }
+  };
+
   /**
    * «Physical % ← Cost %» (decisión del 3-dic-2026; `fisicoDesdeCosto`): el Physical % Complete de las actividades
    * iniciadas pasa a ser su Cost % Complete, el % con el que se calcula el Earned Value (tipo Physical). Ámbito: las
@@ -2636,6 +2741,39 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               <FileSpreadsheet className="w-5 h-5" />
               <span className="text-[8.5px] leading-none text-[#4A4A4A]">Excel</span>
             </button>
+            <button id="p6-exportar-pdf" onClick={e => { setVista('actividades'); abrirPdf(e); }} title="Export PDF A3: the table as you see it (same rows and columns) and the Gantt chart, paginated"
+              className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${pdfPanel ? 'bg-white border-[#8A8FC9] shadow-sm' : 'border-transparent hover:bg-white hover:border-[#8A8FC9]'} text-[#B30000]`}>
+              <FileText className="w-5 h-5" />
+              <span className="text-[8.5px] leading-none text-[#4A4A4A]">PDF</span>
+            </button>
+            {pdfPanel && (
+              <div id="p6-pdf-panel" className="fixed z-50 w-[250px] bg-white border border-[#C9CDEB] rounded-md shadow-xl p-3 text-[11px] text-[#14212A]" style={{ right: 60, top: pdfPanel.top }}>
+                <div className="flex items-center mb-2">
+                  <b className="text-[12px] text-[#312E81]">Export PDF · A3</b>
+                  <button onClick={() => setPdfPanel(null)} className="ml-auto text-[#7A868D] hover:text-[#14212A] cursor-pointer" title="Close"><X className="w-3.5 h-3.5" /></button>
+                </div>
+                <div className="text-[10px] text-[#5A6A74] mb-2">The table as you see it (rows, bands, filters, columns) and the Gantt chart.</div>
+                <div className="text-[9.5px] font-semibold tracking-wide text-[#7A868D] uppercase mb-1">Orientation</div>
+                <div className="flex gap-1 mb-2">
+                  {([[true, 'Landscape'], [false, 'Portrait']] as const).map(([h, t]) => (
+                    <button key={t} id={`p6-pdf-${h ? 'horizontal' : 'vertical'}`} onClick={() => setPdfPanel(p => p && { ...p, horizontal: h })}
+                      className={`flex-1 py-1 rounded border cursor-pointer ${pdfPanel.horizontal === h ? 'bg-[#EEF0FB] border-[#312E81] text-[#312E81] font-semibold' : 'border-[#D5DEE2] hover:bg-[#F5F8F9]'}`}>{t}</button>
+                  ))}
+                </div>
+                <div className="text-[9.5px] font-semibold tracking-wide text-[#7A868D] uppercase mb-1">Timescale</div>
+                <div className="flex items-center gap-1 mb-2">
+                  <input id="p6-pdf-desde" type="month" value={pdfPanel.desde} onChange={e => setPdfPanel(p => p && { ...p, desde: e.target.value })} className="flex-1 min-w-0 border border-[#D5DEE2] rounded px-1 py-0.5 text-[11px]" />
+                  <span className="text-[#7A868D]">→</span>
+                  <input id="p6-pdf-hasta" type="month" value={pdfPanel.hasta} onChange={e => setPdfPanel(p => p && { ...p, hasta: e.target.value })} className="flex-1 min-w-0 border border-[#D5DEE2] rounded px-1 py-0.5 text-[11px]" />
+                </div>
+                <label className="flex items-center gap-1.5 mb-3 cursor-pointer">
+                  <input id="p6-pdf-lb" type="checkbox" checked={pdfPanel.lb} onChange={e => setPdfPanel(p => p && { ...p, lb: e.target.checked })} />
+                  Baseline bars
+                </label>
+                <button id="p6-pdf-exportar" onClick={() => void exportarPdf()} disabled={!!ocupado}
+                  className="w-full py-1.5 rounded bg-[#312E81] text-white font-semibold hover:bg-[#1E1B4B] cursor-pointer disabled:opacity-50">Export PDF</button>
+              </div>
+            )}
             <div className="w-7 h-px bg-[#C3C3C3] my-1" />
             <button onClick={() => { setVista('actividades'); setVerNivel(true); }} title="Level Crews: rebuild the crew logic of a set of activities (subcontractor / SCAP / phase) to level the monthly workload"
               className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verNivel ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#4A4A4A] hover:bg-white/70'}`}>
