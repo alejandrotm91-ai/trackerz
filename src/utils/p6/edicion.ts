@@ -712,7 +712,13 @@ export function ponerCostoReal(m: ModeloP6, i: number, costo: number, log: Cambi
 }
 
 /** Un WBS de la lista para elegir destino: código completo (con el del proyecto delante), nombre y nivel. */
-export interface OpcionWbs { id: string; codigo: string; nombre: string; nivel: number; proyecto: boolean }
+export interface OpcionWbs {
+  id: string; codigo: string; nombre: string; nivel: number; proyecto: boolean;
+  /** Código dentro del proyecto, sin el del nodo raíz (p. ej. «3.6»; el nodo raíz conserva el suyo). */
+  rel: string;
+  /** WBS padre ('' en la raíz) y nº de WBS hijos. */
+  padre: string; hijos: number;
+}
 
 /** Todos los WBS del XER en el orden del árbol (seq_num), con su código completo. */
 export function listaWbs(m: ModeloP6): OpcionWbs[] {
@@ -726,12 +732,13 @@ export function listaWbs(m: ModeloP6): OpcionWbs[] {
   }
   for (const l of hijos.values()) l.sort((a, b) => (Number(celda(w, a, 'seq_num')) || 0) - (Number(celda(w, b, 'seq_num')) || 0));
   const out: OpcionWbs[] = [];
-  const visitar = (f: string[], cod: string, nivel: number) => {
+  const visitar = (f: string[], cod: string, rel: string, nivel: number, padre: string) => {
     const id = celda(w, f, 'wbs_id');
-    out.push({ id, codigo: cod, nombre: celda(w, f, 'wbs_name'), nivel, proyecto: celda(w, f, 'proj_node_flag') === 'Y' });
-    for (const h of hijos.get(id) || []) visitar(h, `${cod}.${celda(w, h, 'wbs_short_name')}`, nivel + 1);
+    const hs = hijos.get(id) || [];
+    out.push({ id, codigo: cod, rel, nombre: celda(w, f, 'wbs_name'), nivel, proyecto: celda(w, f, 'proj_node_flag') === 'Y', padre, hijos: hs.length });
+    for (const h of hs) { const c = celda(w, h, 'wbs_short_name'); visitar(h, `${cod}.${c}`, nivel === 0 ? c : `${rel}.${c}`, nivel + 1, id); }
   };
-  for (const f of w.filas) if (!ids.has(celda(w, f, 'parent_wbs_id'))) visitar(f, celda(w, f, 'wbs_short_name'), 0);
+  for (const f of w.filas) if (!ids.has(celda(w, f, 'parent_wbs_id'))) { const c = celda(w, f, 'wbs_short_name'); visitar(f, c, c, 0, ''); }
   return out;
 }
 
