@@ -2,10 +2,11 @@
  * «Layouts» de T₃ (como los de Primavera): cada usuario guarda vistas con nombre —agrupación y niveles,
  * Group and Sort, colores, columnas, orden, filtros, ámbito, escala y paneles— y elige una
  * predeterminada que se aplica al abrir T₃. Se guardan en el servidor por usuario (`/api/prefs/p6_vistas`),
- * así que siguen al usuario en cualquier equipo.
+ * así que siguen al usuario en cualquier equipo. En el menú se separan por agrupación (T₃ WBS / Construction) y se
+ * reordenan arrastrando el asa de cada fila dentro de su sección (decisión del 5-dic-2026; el orden se guarda).
  */
 import React from 'react';
-import { Check, Star, Trash2, X, Save, Share2, Users, ChevronDown } from 'lucide-react';
+import { Check, Star, Trash2, X, Save, Share2, Users, ChevronDown, GripVertical } from 'lucide-react';
 import { apiFetch } from '../../utils/api';
 import { NOMBRES_VISTA_DEF, type ClaveVista } from './nombresVistas';
 
@@ -159,6 +160,28 @@ export const MenuVistas: React.FC<{
     cambiarCompartidas(compartida(n) ? compartidas.filter(x => x.nombre !== n) : [...compartidas, v],
       compartida(n) ? `«${n}» is no longer shared.` : `«${n}» is now shared with everyone (they see it under «Shared by admin»).`);
   };
+  /** Sección del menú: los layouts de la agrupación WBS y los de la Constructiva van separados. */
+  const grupoDe = (v: VistaGuardada): 'wbs' | 'ejecucion' => (v.ajustes.agrupacion === 'ejecucion' ? 'ejecucion' : 'wbs');
+  const tituloGrupo = (g: 'wbs' | 'ejecucion') => (nombreVista ? nombreVista(g) : NOMBRES_VISTA_DEF[g]);
+  // Reordenar arrastrando el asa (solo dentro de la misma sección; el orden se guarda en el servidor)
+  const [arrastrada, setArrastrada] = React.useState<string | null>(null);
+  const [destino, setDestino] = React.useState<{ nombre: string; antes: boolean } | null>(null);
+  const mover = async (n: string, a: string, antes: boolean) => {
+    if (!doc || n === a) return;
+    const v = doc.vistas.find(x => x.nombre === n), t = doc.vistas.find(x => x.nombre === a);
+    if (!v || !t || grupoDe(v) !== grupoDe(t)) return;
+    const resto = doc.vistas.filter(x => x.nombre !== n);
+    const k = resto.findIndex(x => x.nombre === a) + (antes ? 0 : 1);
+    const vistas = [...resto.slice(0, k), v, ...resto.slice(k)];
+    if (vistas.every((x, i) => x === doc.vistas[i])) return;
+    await persistir({ ...doc, vistas }, `Layout «${n}» moved.`);
+    // Las compartidas siguen el mismo orden que las del admin
+    if (esAdmin && compartidas.length > 1) {
+      const pos = new Map(vistas.map((x, i) => [x.nombre, i]));
+      const orden = [...compartidas].sort((x, y) => (pos.get(x.nombre) ?? 1e9) - (pos.get(y.nombre) ?? 1e9));
+      if (orden.some((x, i) => x !== compartidas[i])) await cambiarCompartidas(orden);
+    }
+  };
   const aplicar = (v: VistaGuardada) => { onAplicar(v.ajustes); setActiva(v.nombre); setAbierto(false); mostrar(`Layout «${v.nombre}» applied.`); };
   // Vistas que comparte el admin y que este usuario no tiene como propias (para el admin, ninguna: ya son suyas)
   const deOtros = esAdmin ? [] : compartidas;
@@ -185,31 +208,70 @@ export const MenuVistas: React.FC<{
               <b>Layouts</b>
               <button onClick={() => setAbierto(false)} className="p-0.5 hover:bg-white rounded cursor-pointer"><X className="w-3.5 h-3.5" /></button>
             </div>
-            <div className="p-2 flex flex-col gap-0.5 max-h-[320px] overflow-auto">
+            <div className="p-2 flex flex-col gap-0.5 max-h-[380px] overflow-auto">
               {!doc && <div className="text-[#5A6A74] px-2 py-1.5">Loading…</div>}
               {doc && !doc.vistas.length && <div className="text-[#5A6A74] px-2 py-1.5">No saved layouts yet. Set the view as you like it and save it below.</div>}
-              {doc?.vistas.map(v => (
-                <div key={v.nombre} className={`flex items-center gap-1 px-2 py-1.5 rounded border ${activa === v.nombre ? 'border-[#8A8FC9] bg-[#EEF0FB]' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
-                  <button onClick={() => aplicar(v)} className="flex-1 min-w-0 text-left cursor-pointer" title="Apply this layout">
-                    <div className="font-semibold truncate">{v.nombre}{doc.porDefecto === v.nombre && <span className="ml-1.5 text-[10px] font-normal text-[#7A5B00] bg-[#FFF3C4] rounded px-1">default</span>}{esAdmin && compartida(v.nombre) && <span className="ml-1.5 text-[10px] font-normal text-[#2B7F52] bg-[#E3F4EA] rounded px-1">shared</span>}</div>
-                    <div className="text-[10.5px] text-[#5A6A74] truncate" title={detalle(v.ajustes)}>{resumen(v.ajustes, nombreVista, tituloColumna)}</div>
-                  </button>
-                  {esAdmin && (
-                    <button onClick={() => alternarCompartir(v.nombre)} disabled={guardando} title={compartida(v.nombre) ? 'Stop sharing this layout' : 'Share this layout with the visitor (and everyone)'} className="p-1 rounded hover:bg-white cursor-pointer">
-                      <Share2 className={`w-3.5 h-3.5 ${compartida(v.nombre) ? 'text-[#2B7F52]' : 'text-[#9AA6AD]'}`} />
-                    </button>
-                  )}
-                  <button onClick={() => predeterminar(v.nombre, v.nombre)} disabled={guardando} title={doc.porDefecto === v.nombre ? 'Stop opening this layout by default' : 'Open this layout by default'} className="p-1 rounded hover:bg-white cursor-pointer">
-                    <Star className={`w-3.5 h-3.5 ${doc.porDefecto === v.nombre ? 'fill-[#E3B505] text-[#C99F00]' : 'text-[#9AA6AD]'}`} />
-                  </button>
-                  <button onClick={() => actualizar(v.nombre)} disabled={guardando} title="Update this layout with the current view" className="p-1 rounded hover:bg-white cursor-pointer"><Check className="w-3.5 h-3.5 text-[#2B7F52]" /></button>
-                  <button onClick={() => borrar(v.nombre)} disabled={guardando} title="Delete this layout" className="p-1 rounded hover:bg-white cursor-pointer"><Trash2 className="w-3.5 h-3.5 text-[#5A6A74] hover:text-red-600" /></button>
-                </div>
-              ))}
+              {doc && (['wbs', 'ejecucion'] as const).map(g => {
+                const delGrupo = doc.vistas.filter(v => grupoDe(v) === g);
+                if (!delGrupo.length) return null;
+                return (
+                  <div key={g} data-grupo-layout={g} className="flex flex-col gap-0.5">
+                    <div className="flex items-center gap-2 px-2 pt-1.5 pb-0.5 text-[10px] font-semibold text-[#5A6A74] uppercase tracking-wide">
+                      <span>{tituloGrupo(g)}</span><span className="font-normal normal-case tracking-normal">· {delGrupo.length}</span>
+                      <span className="flex-1 border-t border-[#D5DEE2]" />
+                    </div>
+                    {delGrupo.map(v => {
+                      const marca = destino?.nombre === v.nombre && arrastrada && arrastrada !== v.nombre;
+                      return (
+                        <div key={v.nombre} data-layout={v.nombre}
+                          onDragOver={e => {
+                            const o = arrastrada ? doc.vistas.find(x => x.nombre === arrastrada) : null;
+                            if (!o || grupoDe(o) !== g) return; // solo dentro de la misma sección
+                            e.preventDefault();
+                            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                            const antes = e.clientY < r.top + r.height / 2;
+                            if (destino?.nombre !== v.nombre || destino.antes !== antes) setDestino({ nombre: v.nombre, antes });
+                          }}
+                          onDrop={e => { e.preventDefault(); if (arrastrada && destino) mover(arrastrada, destino.nombre, destino.antes); setArrastrada(null); setDestino(null); }}
+                          className={`relative flex items-center gap-1 pl-0.5 pr-2 py-1.5 rounded border ${arrastrada === v.nombre ? 'opacity-40' : ''} ${activa === v.nombre ? 'border-[#8A8FC9] bg-[#EEF0FB]' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
+                          {marca && <div className={`absolute left-1 right-1 h-[2px] bg-[#312E81] rounded ${destino!.antes ? '-top-[2px]' : '-bottom-[2px]'}`} />}
+                          <span draggable={!guardando} data-layout-asa={v.nombre} title="Drag to reorder (within this section)"
+                            onDragStart={e => {
+                              setArrastrada(v.nombre);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', v.nombre);
+                              const fila = (e.currentTarget as HTMLElement).parentElement;
+                              if (fila) e.dataTransfer.setDragImage(fila, 12, 12);
+                            }}
+                            onDragEnd={() => { setArrastrada(null); setDestino(null); }}
+                            className="p-0.5 shrink-0 cursor-grab active:cursor-grabbing text-[#9AA6AD] hover:text-[#312E81]"><GripVertical className="w-3.5 h-3.5" /></span>
+                          <button onClick={() => aplicar(v)} className="flex-1 min-w-0 text-left cursor-pointer" title="Apply this layout">
+                            <div className="font-semibold truncate">{v.nombre}{doc.porDefecto === v.nombre && <span className="ml-1.5 text-[10px] font-normal text-[#7A5B00] bg-[#FFF3C4] rounded px-1">default</span>}{esAdmin && compartida(v.nombre) && <span className="ml-1.5 text-[10px] font-normal text-[#2B7F52] bg-[#E3F4EA] rounded px-1">shared</span>}</div>
+                            <div className="text-[10.5px] text-[#5A6A74] truncate" title={detalle(v.ajustes)}>{resumen(v.ajustes, nombreVista, tituloColumna)}</div>
+                          </button>
+                          {esAdmin && (
+                            <button onClick={() => alternarCompartir(v.nombre)} disabled={guardando} title={compartida(v.nombre) ? 'Stop sharing this layout' : 'Share this layout with the visitor (and everyone)'} className="p-1 rounded hover:bg-white cursor-pointer">
+                              <Share2 className={`w-3.5 h-3.5 ${compartida(v.nombre) ? 'text-[#2B7F52]' : 'text-[#9AA6AD]'}`} />
+                            </button>
+                          )}
+                          <button onClick={() => predeterminar(v.nombre, v.nombre)} disabled={guardando} title={doc.porDefecto === v.nombre ? 'Stop opening this layout by default' : 'Open this layout by default'} className="p-1 rounded hover:bg-white cursor-pointer">
+                            <Star className={`w-3.5 h-3.5 ${doc.porDefecto === v.nombre ? 'fill-[#E3B505] text-[#C99F00]' : 'text-[#9AA6AD]'}`} />
+                          </button>
+                          <button onClick={() => actualizar(v.nombre)} disabled={guardando} title="Update this layout with the current view" className="p-1 rounded hover:bg-white cursor-pointer"><Check className="w-3.5 h-3.5 text-[#2B7F52]" /></button>
+                          <button onClick={() => borrar(v.nombre)} disabled={guardando} title="Delete this layout" className="p-1 rounded hover:bg-white cursor-pointer"><Trash2 className="w-3.5 h-3.5 text-[#5A6A74] hover:text-red-600" /></button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
               {doc && deOtros.length > 0 && (
                 <>
                   <div className="flex items-center gap-1.5 px-2 pt-2 pb-0.5 text-[10.5px] font-semibold text-[#5A6A74] uppercase tracking-wide"><Users className="w-3.5 h-3.5" /> Shared by admin</div>
-                  {deOtros.map(v => {
+                  {(['wbs', 'ejecucion'] as const).flatMap(g => {
+                    const delGrupo = deOtros.filter(v => grupoDe(v) === g);
+                    if (!delGrupo.length) return [];
+                    return [<div key={`t-${g}`} data-grupo-layout-compartido={g} className="flex items-center gap-2 px-2 pt-1 text-[10px] text-[#5A6A74] uppercase tracking-wide"><span>{tituloGrupo(g)}</span><span className="flex-1 border-t border-[#E2E6EA]" /></div>, ...delGrupo.map(v => {
                     const clave = PREF_COMP + v.nombre;
                     return (
                       <div key={clave} className={`flex items-center gap-1 px-2 py-1.5 rounded border ${activa === v.nombre ? 'border-[#8A8FC9] bg-[#EEF0FB]' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
@@ -222,6 +284,7 @@ export const MenuVistas: React.FC<{
                         </button>
                       </div>
                     );
+                  })];
                   })}
                 </>
               )}
@@ -231,7 +294,7 @@ export const MenuVistas: React.FC<{
                 placeholder="Name for the current view…" className="flex-1 min-w-0 border border-[#D5DEE2] rounded px-2 py-1" />
               <button onClick={guardarComo} disabled={!nombre.trim() || guardando || !doc} className="px-2 py-1 rounded bg-[#312E81] text-white font-semibold cursor-pointer disabled:opacity-50">Save layout</button>
             </div>
-            <div className="px-3 pb-2 text-[10.5px] text-[#5A6A74]">Saved for your user on the server: grouping and levels, Group and Sort, colors, columns (which ones, their order and widths), sort, status and User Defined filters, scope, timescale, the Relations / Baseline panels and the Activity Usage panel (Units / Cost / Resources, Personnel / Crews, series, cumulative, phase buttons and height).{esAdmin ? ' Use the share icon to make a layout available to the visitor.' : ''} To change a saved layout, set the view and press ✓ on it (or save with the same name).</div>
+            <div className="px-3 pb-2 text-[10.5px] text-[#5A6A74]">Saved for your user on the server: grouping and levels, Group and Sort, colors, columns (which ones, their order and widths), sort, status and User Defined filters, scope, timescale, the Relations / Baseline panels and the Activity Usage panel (Units / Cost / Resources, Personnel / Crews, series, cumulative, phase buttons and height).{esAdmin ? ' Use the share icon to make a layout available to the visitor.' : ''} To change a saved layout, set the view and press ✓ on it (or save with the same name). Drag the ⋮⋮ handle to reorder layouts within their section ({nombreVista ? nombreVista('wbs') : NOMBRES_VISTA_DEF.wbs} / {nombreVista ? nombreVista('ejecucion') : NOMBRES_VISTA_DEF.ejecucion}).</div>
           </div>
         </>
       )}
