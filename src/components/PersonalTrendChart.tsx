@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useId } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -50,6 +50,10 @@ interface PersonalTrendChartProps {
   hideBottomSelectors?: boolean;
   defaultGranularity?: 'mensual' | 'semanal' | 'diario';
 }
+
+/** Colores corporativos de la curva de personal (decisión del 3-dic-2026): Directo azul marino, Indirecto lila claro. */
+const COLOR_DIRECTO = '#312E81';
+const COLOR_INDIRECTO = '#A5B4FC';
 
 export interface MonthlyTrendDataPoint {
   mesKey: string;
@@ -181,7 +185,12 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
   // Visible lines toggles
   const [showDirecto, setShowDirecto] = useState<boolean>(true);
   const [showIndirecto, setShowIndirecto] = useState<boolean>(true);
+  // Ids propios del SVG: Resumen y Personal muestran este gráfico a la vez y, con ids repetidos,
+  // el gráfico visible tomaba el brillo y los rellenos del oculto y no dibujaba la línea del total.
+  const svgId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [showTotal, setShowTotal] = useState<boolean>(true);
+  /** Serie elegida en el gráfico (los botones la filtran): ambas apiladas, solo Directo o solo Indirecto. */
+  const serieSel: 'total' | 'directo' | 'indirecto' = tipoFilter === 'Directo' || (showDirecto && !showIndirecto) ? 'directo' : tipoFilter === 'Indirecto' || (!showDirecto && showIndirecto) ? 'indirecto' : 'total';
   // Hovered Point index for Tooltip
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -721,16 +730,14 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
       const valTotal = metricMode === 'promedio' ? d.promTotal : d.totalPersonal;
       const valDir = metricMode === 'promedio' ? d.promDirecto : d.directoTotal;
       const valInd = metricMode === 'promedio' ? d.promIndirecto : d.indirectoTotal;
-      max = Math.max(max, valTotal, valDir, valInd);
+      max = Math.max(max, valTotal, valDir + valInd);
     });
     return Math.ceil((max * 1.15) / 10) * 10 || 50;
   }, [activeSeries, metricMode]);
 
   // Coordinates Mapping Helpers
-  const getX = (idx: number, totalPoints: number) => {
-    if (totalPoints <= 1) return padding.left + graphWidth / 2;
-    return padding.left + (idx / (totalPoints - 1)) * graphWidth;
-  };
+  // Barras: cada período ocupa una franja del mismo ancho y la barra va centrada en ella
+  const getX = (idx: number, totalPoints: number) => padding.left + ((idx + 0.5) / Math.max(1, totalPoints)) * graphWidth;
 
   const getY = (val: number) => {
     return padding.top + graphHeight - (val / maxY) * graphHeight;
@@ -809,22 +816,22 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map(f => Math.round(maxY * f));
 
   return (
-    <div className="bg-white border border-[#D5DEE2] rounded-xl p-5 sm:p-6 shadow-xs space-y-5" id="personal-trend-chart-card">
+    <div className="ht-card bg-white border border-[#D5DEE2] rounded-xl p-5 sm:p-6 shadow-xs space-y-5" id="personal-trend-chart-card">
       {/* Header Bar: Title, Context Badges & Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#D5DEE2] pb-4">
+      <div className="ht-card-title flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#D5DEE2] pb-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#EEECFB] border border-[#C5BDF7] flex items-center justify-center text-[#442dd7] shadow-xs">
+            <div className="hidden w-9 h-9 rounded-xl bg-[#EEF0FB] border border-[#C5BDF7] items-center justify-center text-[#312E81] shadow-xs">
               <TrendingUp className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-base font-bold text-[#14212A] tracking-tight flex items-center gap-2">
-                <span className="font-['Barlow_Condensed'] text-lg">Curva de Tendencia de Personal</span>
-                <span className="text-[10px] bg-[#EEECFB] text-[#442dd7] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider">
+                <span className="ht-title">Curva de Tendencia de Personal</span>
+                <span className="text-[10px] bg-[#EEF0FB] text-[#312E81] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider">
                   Directo vs Indirecto
                 </span>
               </h3>
-              <p className="text-xs text-[#5A6A74] font-medium">
+              <p className="ht-sub">
                 Comportamiento y evolución mensual o semanal de la dotación en obra.
               </p>
             </div>
@@ -842,7 +849,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               }}
               className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                 granularity === 'mensual'
-                  ? 'bg-white text-[#442dd7] shadow-xs font-bold'
+                  ? 'bg-white text-[#312E81] shadow-xs font-bold'
                   : 'text-[#5A6A74] hover:text-[#14212A]'
               }`}
               title="Ver tendencia mensual (Mes a mes)"
@@ -857,7 +864,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               }}
               className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                 granularity === 'semanal'
-                  ? 'bg-white text-[#442dd7] shadow-xs font-bold'
+                  ? 'bg-white text-[#312E81] shadow-xs font-bold'
                   : 'text-[#5A6A74] hover:text-[#14212A]'
               }`}
               title="Ver tendencia semanal (Semana a semana)"
@@ -872,7 +879,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               onClick={() => setMetricMode('promedio')}
               className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
                 metricMode === 'promedio'
-                  ? 'bg-white text-[#442dd7] shadow-xs font-bold'
+                  ? 'bg-white text-[#312E81] shadow-xs font-bold'
                   : 'text-[#5A6A74] hover:text-[#14212A]'
               }`}
               title="Promedio de personas por día activo en el periodo (Métrica recomendada)"
@@ -883,7 +890,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               onClick={() => setMetricMode('acumulado')}
               className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
                 metricMode === 'acumulado'
-                  ? 'bg-white text-[#442dd7] shadow-xs font-bold'
+                  ? 'bg-white text-[#312E81] shadow-xs font-bold'
                   : 'text-[#5A6A74] hover:text-[#14212A]'
               }`}
               title="Suma total acumulada de asistencias en el periodo"
@@ -899,7 +906,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
         <div className="bg-[#F5F8F9] border border-[#D5DEE2] rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-bold text-[#14212A] flex items-center gap-1">
-              <Filter className="w-3.5 h-3.5 text-[#442dd7]" />
+              <Filter className="w-3.5 h-3.5 text-[#312E81]" />
               <span>Curva ajustada por:</span>
             </span>
 
@@ -909,16 +916,16 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               </span>
             )}
             {empresaFilter !== 'all' && (
-              <span className="bg-[#EEECFB] border border-[#C5BDF7] text-[#442dd7] px-2 py-0.5 rounded-lg font-semibold flex items-center gap-1">
+              <span className="bg-[#EEF0FB] border border-[#C5BDF7] text-[#312E81] px-2 py-0.5 rounded-lg font-semibold flex items-center gap-1">
                 <Building2 className="w-3 h-3" />
                 <span>{empresaFilter}</span>
               </span>
             )}
             {tipoFilter !== 'all' && (
               <span className={`px-2 py-0.5 rounded-lg font-semibold border ${
-                tipoFilter === 'Directo' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'
+                tipoFilter === 'Directo' ? 'bg-[#EEF0FB] text-[#312E81] border-[#C9CDEB]' : 'bg-slate-50 text-[#5B63B7] border-[#C9CDEB]'
               }`}>
-                {tipoFilter === 'Directo' ? '🟢 Solo Directo' : '🟡 Solo Indirecto'}
+                {tipoFilter === 'Directo' ? 'Solo Directo' : 'Solo Indirecto'}
               </span>
             )}
             {generoFilter !== 'all' && (
@@ -937,7 +944,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               </span>
             )}
             {hasMesFilterActive && (
-              <span className="bg-[#442dd7] text-white px-2 py-0.5 rounded-lg font-semibold flex items-center gap-1 shadow-xs">
+              <span className="bg-[#312E81] text-white px-2 py-0.5 rounded-lg font-semibold flex items-center gap-1 shadow-xs">
                 <Calendar className="w-3 h-3" />
                 <span>
                   Mes: {
@@ -949,7 +956,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               </span>
             )}
             {hasSemanaFilterActive && (
-              <span className="bg-[#3722b5] text-white px-2 py-0.5 rounded-lg font-semibold flex items-center gap-1 shadow-xs">
+              <span className="bg-[#1E1B4B] text-white px-2 py-0.5 rounded-lg font-semibold flex items-center gap-1 shadow-xs">
                 <span>
                   Semana: {
                     semanaFilter instanceof Set
@@ -980,7 +987,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
             </div>
           </div>
           <div className="text-right shrink-0">
-            <span className="text-base font-semibold font-['Barlow_Condensed'] text-[#442dd7]">
+            <span className="text-base font-semibold font-['Barlow_Condensed'] text-[#312E81]">
               {summaryKpis.picoValor ? summaryKpis.picoValor.toFixed(1) : '-'}
             </span>
             <span className="text-[10px] text-[#5A6A74] block font-medium leading-none">pers./d</span>
@@ -1016,11 +1023,11 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            <span className="text-xs font-semibold text-emerald-800 bg-emerald-100/80 px-1.5 py-0.5 rounded leading-none">
-              🟢 {summaryKpis.promRatioDirecto.toFixed(0)}%
+            <span className="text-xs font-semibold text-[#312E81] bg-[#E3E5F6]/80 px-1.5 py-0.5 rounded leading-none">
+              <span className="inline-block w-2 h-2 rounded-sm bg-[#312E81] mr-1" />{summaryKpis.promRatioDirecto.toFixed(0)}%
             </span>
-            <span className="text-xs font-semibold text-amber-800 bg-amber-100/80 px-1.5 py-0.5 rounded leading-none">
-              🟡 {(100 - summaryKpis.promRatioDirecto).toFixed(0)}%
+            <span className="text-xs font-semibold text-[#5B63B7] bg-slate-100/80 px-1.5 py-0.5 rounded leading-none">
+              <span className="inline-block w-2 h-2 rounded-sm bg-[#A5B4FC] mr-1" />{(100 - summaryKpis.promRatioDirecto).toFixed(0)}%
             </span>
           </div>
         </div>
@@ -1039,12 +1046,12 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
             {summaryKpis.ultimoDelta !== null && summaryKpis.ultimoDelta !== undefined ? (
               <>
                 {summaryKpis.ultimoDelta >= 0 ? (
-                  <ArrowUpRight className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <ArrowUpRight className="w-4 h-4 text-[#312E81] shrink-0" />
                 ) : (
                   <ArrowDownRight className="w-4 h-4 text-rose-600 shrink-0" />
                 )}
                 <span className={`text-base font-semibold font-['Barlow_Condensed'] ${
-                  summaryKpis.ultimoDelta >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  summaryKpis.ultimoDelta >= 0 ? 'text-[#312E81]' : 'text-rose-700'
                 }`}>
                   {summaryKpis.ultimoDelta >= 0 ? `+${summaryKpis.ultimoDelta.toFixed(1)}%` : `${summaryKpis.ultimoDelta.toFixed(1)}%`}
                 </span>
@@ -1059,71 +1066,37 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
       {/* Interactive Legend & Series Toggles */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-1">
         <div className="flex flex-wrap items-center gap-3">
-          {/* Total Line Toggle */}
-          <button
-            onClick={() => setShowTotal(!showTotal)}
-            className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-all cursor-pointer font-semibold ${
-              showTotal
-                ? 'bg-[#EEECFB] border-[#C5BDF7] text-[#442dd7] shadow-2xs'
-                : 'bg-[#F5F8F9] border-[#D5DEE2] text-[#5A6A74] opacity-60'
-            }`}
-            title="Activar / Desactivar línea de Personal Total"
-          >
-            <div className="w-3 h-3 rounded-full bg-[#442dd7] flex items-center justify-center">
-              {showTotal && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-            </div>
-            <span>Personal Total</span>
-          </button>
-
-          {/* Directo Line Toggle */}
-          <button
-            onClick={() => {
-              if (tipoFilter === 'Indirecto') {
-                setTipoFilter('all');
-                setShowDirecto(true);
-              } else {
-                setShowDirecto(!showDirecto);
-              }
-            }}
-            className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-all cursor-pointer font-semibold ${
-              showDirecto && tipoFilter !== 'Indirecto'
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-950 shadow-2xs'
-                : 'bg-[#F5F8F9] border-[#D5DEE2] text-[#5A6A74] opacity-60'
-            }`}
-            title="Activar / Desactivar línea de Personal Directo (Obra y Campo)"
-          >
-            <div className="w-3 h-3 rounded-full bg-emerald-500 flex items-center justify-center">
-              {showDirecto && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-            </div>
-            <span>Personal Directo</span>
-          </button>
-
-          {/* Indirecto Line Toggle */}
-          <button
-            onClick={() => {
-              if (tipoFilter === 'Directo') {
-                setTipoFilter('all');
-                setShowIndirecto(true);
-              } else {
-                setShowIndirecto(!showIndirecto);
-              }
-            }}
-            className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-all cursor-pointer font-semibold ${
-              showIndirecto && tipoFilter !== 'Directo'
-                ? 'bg-amber-50 border-amber-300 text-amber-950 shadow-2xs'
-                : 'bg-[#F5F8F9] border-[#D5DEE2] text-[#5A6A74] opacity-60'
-            }`}
-            title="Activar / Desactivar línea de Personal Indirecto (Campamento, Bodega, Puertas)"
-          >
-            <div className="w-3 h-3 rounded-full bg-amber-500 flex items-center justify-center">
-              {showIndirecto && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-            </div>
-            <span>Personal Indirecto</span>
-          </button>
+          {/* Serie a mostrar (decisión del 3-dic-2026): cada botón FILTRA el gráfico a esa serie —Total = Directo + Indirecto
+              apilados; Directo = solo Directo; Indirecto = solo Indirecto—, en vez de quitarla */}
+          {([
+            ['total', 'Personal Total', '#312E81', 'Directo + Indirecto apilados, con el total arriba'],
+            ['directo', 'Personal Directo', '#312E81', 'Solo el personal Directo (Obra y Campo)'],
+            ['indirecto', 'Personal Indirecto', '#A5B4FC', 'Solo el personal Indirecto (Campamento, Bodega, Puertas)'],
+          ] as const).map(([k, etq, color, tt]) => {
+            const activo = serieSel === k;
+            return (
+              <button key={k} data-serie-personal={k} aria-pressed={activo} title={tt}
+                onClick={() => {
+                  setShowTotal(true);
+                  setShowDirecto(k !== 'indirecto');
+                  setShowIndirecto(k !== 'directo');
+                  // Si la pestaña está filtrada a un tipo, el gráfico no podría mostrar el otro: se quita ese filtro
+                  if ((k === 'directo' && tipoFilter === 'Indirecto') || (k === 'indirecto' && tipoFilter === 'Directo') || (k === 'total' && tipoFilter !== 'all')) setTipoFilter('all');
+                }}
+                className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-all cursor-pointer font-semibold ${
+                  activo ? 'bg-[#312E81] border-[#312E81] text-white shadow-2xs' : 'bg-white border-[#D5DEE2] text-[#5A6A74] hover:bg-[#F5F8F9]'
+                }`}>
+                {k === 'total'
+                  ? <span className="flex"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: '#312E81', outline: activo ? '1px solid #fff' : undefined }} /><span className="w-2.5 h-2.5 rounded-sm -ml-0.5" style={{ background: '#A5B4FC' }} /></span>
+                  : <span className="w-2.5 h-2.5 rounded-sm" style={{ background: color, outline: activo ? '1px solid #fff' : undefined }} />}
+                <span>{etq}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="text-[11px] text-[#5A6A74] font-medium">
-          💡 Pasa el cursor por los puntos para ver el desglose detallado
+          Pasa el cursor por una barra para ver el desglose; clic para filtrar ese período
         </div>
       </div>
 
@@ -1137,20 +1110,20 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
         >
           <defs>
             {/* Gradients */}
-            <linearGradient id="gradTotal" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#442dd7" stopOpacity="0.25" />
-              <stop offset="100%" stopColor="#442dd7" stopOpacity="0.00" />
+            <linearGradient id={`gradTotal-${svgId}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#312E81" stopOpacity="0.25" />
+              <stop offset="100%" stopColor="#312E81" stopOpacity="0.00" />
             </linearGradient>
-            <linearGradient id="gradDirecto" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#10b981" stopOpacity="0.30" />
-              <stop offset="100%" stopColor="#10b981" stopOpacity="0.00" />
+            <linearGradient id={`gradDirecto-${svgId}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#312E81" stopOpacity="0.30" />
+              <stop offset="100%" stopColor="#312E81" stopOpacity="0.00" />
             </linearGradient>
-            <linearGradient id="gradIndirecto" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.25" />
-              <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.00" />
+            <linearGradient id={`gradIndirecto-${svgId}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#A5B4FC" stopOpacity="0.25" />
+              <stop offset="100%" stopColor="#A5B4FC" stopOpacity="0.00" />
             </linearGradient>
             {/* Drop Shadow for Lines */}
-            <filter id="shadowGlow" x="-20%" y="-20%" width="140%" height="140%">
+            <filter id={`shadowGlow-${svgId}`} x="-20%" y="-20%" width="140%" height="140%">
               <feDropShadow dx="0" dy="2" stdDeviation="3" floodOpacity="0.15" />
             </filter>
           </defs>
@@ -1246,29 +1219,29 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
                     y={padding.top}
                     width={graphWidth / Math.max(1, activeSeries.length)}
                     height={graphHeight}
-                    fill={isSelected ? '#442dd7' : '#F5F8F9'}
+                    fill={isSelected ? '#312E81' : '#F5F8F9'}
                     fillOpacity={isSelected ? '0.10' : '0.6'}
                     rx="6"
                   />
                 )}
 
-                {/* Vertical dash line */}
-                <line
+                {/* Vertical dash line (con barras, solo en el período señalado o elegido) */}
+                {(isSelected || isHovered) && <line
                   x1={xPos}
                   y1={padding.top}
                   x2={xPos}
                   y2={padding.top + graphHeight}
-                  stroke={isSelected ? '#442dd7' : isHovered ? '#8E9FA8' : '#D5DEE2'}
+                  stroke={isSelected ? '#312E81' : isHovered ? '#8E9FA8' : '#D5DEE2'}
                   strokeWidth={isSelected || isHovered ? '1.5' : '1'}
                   strokeDasharray={isSelected ? '0' : '3,3'}
-                />
+                />}
 
                 {/* X Axis Primary Label */}
                 <text
                   x={xPos}
                   y={padding.top + graphHeight + 18}
                   fontSize="11"
-                  fill={isSelected ? '#442dd7' : isHovered ? '#14212A' : '#5A6A74'}
+                  fill={isSelected ? '#312E81' : isHovered ? '#14212A' : '#5A6A74'}
                   fontWeight={isSelected || isHovered ? '700' : '500'}
                   textAnchor="middle"
                 >
@@ -1281,7 +1254,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
                     x={xPos}
                     y={padding.top + graphHeight + 32}
                     fontSize="9"
-                    fill={isSelected ? '#442dd7' : '#8E9FA8'}
+                    fill={isSelected ? '#312E81' : '#8E9FA8'}
                     fontWeight="500"
                     textAnchor="middle"
                   >
@@ -1292,150 +1265,45 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
             );
           })}
 
-          {/* Area Gradients */}
-          {showTotal && tipoFilter === 'all' && (
-            <path d={buildAreaPath(totalPoints)} fill="url(#gradTotal)" />
-          )}
-          {showDirecto && tipoFilter !== 'Indirecto' && (
-            <path d={buildAreaPath(directPoints)} fill="url(#gradDirecto)" />
-          )}
-          {showIndirecto && tipoFilter !== 'Directo' && (
-            <path d={buildAreaPath(indirectPoints)} fill="url(#gradIndirecto)" />
-          )}
-
-          {/* Lines */}
-          {/* Total Line (Teal Brand) */}
-          {showTotal && tipoFilter === 'all' && (
-            <path
-              d={buildLinePath(totalPoints)}
-              fill="none"
-              stroke="#442dd7"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              filter="url(#shadowGlow)"
-            />
-          )}
-
-          {/* Directo Line (Emerald) */}
-          {showDirecto && tipoFilter !== 'Indirecto' && (
-            <path
-              d={buildLinePath(directPoints)}
-              fill="none"
-              stroke="#10b981"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          )}
-
-          {/* Indirecto Line (Amber) */}
-          {showIndirecto && tipoFilter !== 'Directo' && (
-            <path
-              d={buildLinePath(indirectPoints)}
-              fill="none"
-              stroke="#f59e0b"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          )}
-
-          {/* Data Points on the Curves */}
+          {/* Barras apiladas (decisión del 3-dic-2026): Directo abajo e Indirecto encima; el total arriba de la barra */}
           {activeSeries.map((d: any, idx) => {
-            const pTot = totalPoints[idx];
-            const pDir = directPoints[idx];
-            const pInd = indirectPoints[idx];
+            const slot = graphWidth / Math.max(1, activeSeries.length);
+            const ancho = Math.max(4, Math.min(56, slot * 0.62));
+            const x = getX(idx, activeSeries.length) - ancho / 2;
+            const vDir = showDirecto && tipoFilter !== 'Indirecto' ? (metricMode === 'promedio' ? d.promDirecto : d.directoTotal) || 0 : 0;
+            const vInd = showIndirecto && tipoFilter !== 'Directo' ? (metricMode === 'promedio' ? d.promIndirecto : d.indirectoTotal) || 0 : 0;
+            const base = padding.top + graphHeight;
+            const hDir = (vDir / maxY) * graphHeight, hInd = (vInd / maxY) * graphHeight;
+            const total = vDir + vInd;
             const isHovered = hoveredIdx === idx;
             const isMesSel = mesFilter instanceof Set ? mesFilter.has(d.mesKey) : (mesFilter !== 'all' && d.mesKey === mesFilter);
             const isSemSel = semanaFilter instanceof Set ? semanaFilter.has(d.semanaKey) : (semanaFilter !== 'all' && d.semanaKey === semanaFilter);
-            const isSelected =
-              (granularity === 'mensual' && isMesSel) ||
-              (granularity === 'semanal' && isSemSel);
-
+            const isSelected = (granularity === 'mensual' && isMesSel) || (granularity === 'semanal' && isSemSel);
+            const verEtiquetas = ancho >= 22;
             return (
-              <g key={`points-group-${idx}`} className="cursor-pointer">
-                {/* Invisible Hover overlay target */}
-                <rect
-                  x={pTot.x - (graphWidth / (Math.max(2, activeSeries.length) * 2))}
-                  y={padding.top}
-                  width={graphWidth / Math.max(1, activeSeries.length)}
-                  height={graphHeight}
-                  fill="transparent"
-                  onMouseEnter={() => setHoveredIdx(idx)}
-                  onClick={() => {
-                    if (granularity === 'mensual') {
-                      setMesFilter(d.mesKey);
-                    } else if (granularity === 'semanal' && setSemanaFilter) {
-                      setSemanaFilter(d.semanaKey);
-                    }
-                  }}
-                />
-
-                {/* Total Circle Point */}
-                {showTotal && tipoFilter === 'all' && (
-                  <circle
-                    cx={pTot.x}
-                    cy={pTot.y}
-                    r={isHovered ? 6.5 : isSelected ? 5.5 : 4}
-                    fill="#442dd7"
-                    stroke="#ffffff"
-                    strokeWidth="2.5"
-                    className="transition-all"
-                  />
+              <g key={`bar-${idx}`} className="cursor-pointer" data-barra-personal={idx}
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onClick={() => {
+                  if (granularity === 'mensual') setMesFilter(d.mesKey);
+                  else if (granularity === 'semanal' && setSemanaFilter) setSemanaFilter(d.semanaKey);
+                }}>
+                <rect x={getX(idx, activeSeries.length) - slot / 2} y={padding.top} width={slot} height={graphHeight} fill="transparent" />
+                {hDir > 0 && (
+                  <rect x={x} y={base - hDir} width={ancho} height={hDir} fill={COLOR_DIRECTO} fillOpacity={isHovered || isSelected ? 1 : 0.92}
+                    rx={hInd > 0 ? 0 : 3} stroke={isSelected ? '#14212A' : 'none'} strokeWidth="1" />
                 )}
-
-                {/* Directo Circle Point */}
-                {showDirecto && tipoFilter !== 'Indirecto' && (
-                  <circle
-                    cx={pDir.x}
-                    cy={pDir.y}
-                    r={isHovered ? 6 : 3.5}
-                    fill="#10b981"
-                    stroke="#ffffff"
-                    strokeWidth="2"
-                    className="transition-all"
-                  />
+                {hInd > 0 && (
+                  <rect x={x} y={base - hDir - hInd} width={ancho} height={hInd} fill={COLOR_INDIRECTO} fillOpacity={isHovered || isSelected ? 1 : 0.95}
+                    rx="3" stroke={isSelected ? '#14212A' : 'none'} strokeWidth="1" />
                 )}
-
-                {/* Indirecto Circle Point */}
-                {showIndirecto && tipoFilter !== 'Directo' && (
-                  <circle
-                    cx={pInd.x}
-                    cy={pInd.y}
-                    r={isHovered ? 6 : 3.5}
-                    fill="#f59e0b"
-                    stroke="#ffffff"
-                    strokeWidth="2"
-                    className="transition-all"
-                  />
+                {verEtiquetas && hDir >= 14 && hInd > 0 && (
+                  <text x={x + ancho / 2} y={base - hDir / 2 + 3.5} fontSize="9.5" fill="#ffffff" fontWeight="700" textAnchor="middle" pointerEvents="none">{vDir.toFixed(metricMode === 'promedio' ? 1 : 0)}</text>
                 )}
-
-                {/* Numeric Pill above point if hovered or active */}
-                {(isHovered || isSelected || activeSeries.length <= 4) && showTotal && tipoFilter === 'all' && (
-                  <g pointerEvents="none">
-                    <rect
-                      x={pTot.x - 22}
-                      y={pTot.y - 24}
-                      width="44"
-                      height="18"
-                      rx="6"
-                      fill="#14212A"
-                      stroke="#442dd7"
-                      strokeWidth="1"
-                    />
-                    <text
-                      x={pTot.x}
-                      y={pTot.y - 12}
-                      fontSize="10"
-                      fill="#ffffff"
-                      fontWeight="900"
-                      fontFamily="ui-monospace, monospace"
-                      textAnchor="middle"
-                    >
-                      {pTot.val.toFixed(1)}
-                    </text>
-                  </g>
+                {verEtiquetas && hInd >= 14 && hDir > 0 && (
+                  <text x={x + ancho / 2} y={base - hDir - hInd / 2 + 3.5} fontSize="9.5" fill="#1E1B4B" fontWeight="700" textAnchor="middle" pointerEvents="none">{vInd.toFixed(metricMode === 'promedio' ? 1 : 0)}</text>
+                )}
+                {showTotal && total > 0 && (verEtiquetas || isHovered || isSelected) && (
+                  <text x={x + ancho / 2} y={base - hDir - hInd - 5} fontSize="10.5" fill="#14212A" fontWeight="800" textAnchor="middle" pointerEvents="none">{total.toFixed(metricMode === 'promedio' ? 1 : 0)}</text>
                 )}
               </g>
             );
@@ -1465,16 +1333,16 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
                   {`${hoveredPointRaw.diasActivos} días registrados`}
                 </span>
               </div>
-              <span className="text-[10px] bg-indigo-500/30 text-indigo-300 border border-indigo-400/40 px-2 py-0.5 rounded-md font-bold">
+              <span className="text-[10px] bg-[#5B63B7]/30 text-[#A5B4FC] border border-[#8A8FC9]/40 px-2 py-0.5 rounded-md font-bold">
                 {metricMode === 'promedio' ? 'Prom. Día' : 'Total Acum.'}
               </span>
             </div>
 
             <div className="space-y-1.5 font-mono">
               {/* Total Row */}
-              <div className="flex items-center justify-between text-indigo-200 font-bold bg-indigo-950/60 px-2 py-1 rounded-lg">
+              <div className="flex items-center justify-between text-[#C9CDEB] font-bold bg-[#1E1B4B]/60 px-2 py-1 rounded-lg">
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-indigo-400" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#8A8FC9]" />
                   <span>Personal Total:</span>
                 </span>
                 <span className="text-sm font-black text-white">
@@ -1483,26 +1351,26 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               </div>
 
               {/* Directo Row */}
-              <div className="flex items-center justify-between text-emerald-300 px-2 py-0.5">
+              <div className="flex items-center justify-between text-[#A5B4FC] px-2 py-0.5">
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                  <span>🟢 Directo:</span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#312E81]" />
+                  <span>Directo:</span>
                 </span>
                 <span className="font-bold">
                   {metricMode === 'promedio' ? hoveredPointRaw.promDirecto.toFixed(1) : hoveredPointRaw.directoTotal.toLocaleString()}
-                  <span className="text-[10px] text-emerald-400 font-normal ml-1">({hoveredPointRaw.pctDirecto.toFixed(1)}%)</span>
+                  <span className="text-[10px] text-[#8A8FC9] font-normal ml-1">({hoveredPointRaw.pctDirecto.toFixed(1)}%)</span>
                 </span>
               </div>
 
               {/* Indirecto Row */}
-              <div className="flex items-center justify-between text-amber-300 px-2 py-0.5">
+              <div className="flex items-center justify-between text-[#8A8FC9] px-2 py-0.5">
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                  <span>🟡 Indirecto:</span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#A5B4FC]" />
+                  <span>Indirecto:</span>
                 </span>
                 <span className="font-bold">
                   {metricMode === 'promedio' ? hoveredPointRaw.promIndirecto.toFixed(1) : hoveredPointRaw.indirectoTotal.toLocaleString()}
-                  <span className="text-[10px] text-amber-400 font-normal ml-1">({hoveredPointRaw.pctIndirecto.toFixed(1)}%)</span>
+                  <span className="text-[10px] text-[#8A8FC9] font-normal ml-1">({hoveredPointRaw.pctIndirecto.toFixed(1)}%)</span>
                 </span>
               </div>
 
@@ -1529,7 +1397,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               )}
             </div>
 
-            <div className="mt-2.5 pt-1.5 border-t border-slate-700/80 text-[9px] text-indigo-300 text-center font-sans font-semibold">
+            <div className="mt-2.5 pt-1.5 border-t border-slate-700/80 text-[9px] text-[#A5B4FC] text-center font-sans font-semibold">
               Haz clic para seleccionar o filtrar este periodo
             </div>
           </div>
@@ -1540,7 +1408,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
       {!hideBottomSelectors && granularity === 'mensual' && monthlyTrendData.length > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#D5DEE2]">
           <div className="flex items-center gap-1.5 text-xs text-[#5A6A74] font-medium">
-            <Calendar className="w-3.5 h-3.5 text-[#442dd7]" />
+            <Calendar className="w-3.5 h-3.5 text-[#312E81]" />
             <span>Meses en tendencia:</span>
           </div>
 
@@ -1549,8 +1417,8 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               onClick={() => setMesFilter('all')}
               className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 mesFilter === 'all' || (mesFilter instanceof Set && mesFilter.size === 0)
-                  ? 'bg-[#442dd7] text-white shadow-xs'
-                  : 'bg-[#EEF2F3] text-[#5A6A74] hover:bg-[#EEECFB] hover:text-[#442dd7]'
+                  ? 'bg-[#312E81] text-white shadow-xs'
+                  : 'bg-[#EEF2F3] text-[#5A6A74] hover:bg-[#EEF0FB] hover:text-[#312E81]'
               }`}
             >
               Todos los Meses
@@ -1564,13 +1432,13 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
                   onClick={() => setMesFilter(m.mesKey)}
                   className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
                     isSelected
-                      ? 'bg-[#442dd7] text-white shadow-xs'
-                      : 'bg-[#EEF2F3] text-[#5A6A74] hover:bg-[#EEECFB] hover:text-[#442dd7]'
+                      ? 'bg-[#312E81] text-white shadow-xs'
+                      : 'bg-[#EEF2F3] text-[#5A6A74] hover:bg-[#EEF0FB] hover:text-[#312E81]'
                   }`}
                   title={`Filtrar por ${m.mesLabel} (${m.promTotal.toFixed(1)} pers/día)`}
                 >
                   <span>{m.mesLabel.split(' ')[0]}</span>
-                  <span className={`text-[10px] font-mono ${isSelected ? 'text-[#EEECFB]' : 'text-[#8E9FA8]'}`}>
+                  <span className={`text-[10px] font-mono ${isSelected ? 'text-[#EEF0FB]' : 'text-[#8E9FA8]'}`}>
                     ({m.promTotal.toFixed(0)})
                   </span>
                 </button>
@@ -1584,7 +1452,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
       {!hideBottomSelectors && !hideQuickWeekSelector && granularity === 'semanal' && weeklyTrendData.length > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#D5DEE2]">
           <div className="flex items-center gap-1.5 text-xs text-[#5A6A74] font-medium">
-            <Calendar className="w-3.5 h-3.5 text-[#442dd7]" />
+            <Calendar className="w-3.5 h-3.5 text-[#312E81]" />
             <span>Semanas en tendencia:</span>
           </div>
 
@@ -1595,8 +1463,8 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               }}
               className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 semanaFilter === 'all' || (semanaFilter instanceof Set && semanaFilter.size === 0)
-                  ? 'bg-[#442dd7] text-white shadow-xs'
-                  : 'bg-[#EEF2F3] text-[#5A6A74] hover:bg-[#EEECFB] hover:text-[#442dd7]'
+                  ? 'bg-[#312E81] text-white shadow-xs'
+                  : 'bg-[#EEF2F3] text-[#5A6A74] hover:bg-[#EEF0FB] hover:text-[#312E81]'
               }`}
             >
               Todas las Semanas
@@ -1615,13 +1483,13 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
                   }}
                   className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
                     isSelected
-                      ? 'bg-[#442dd7] text-white shadow-xs'
-                      : 'bg-[#EEF2F3] text-[#5A6A74] hover:bg-[#EEECFB] hover:text-[#442dd7]'
+                      ? 'bg-[#312E81] text-white shadow-xs'
+                      : 'bg-[#EEF2F3] text-[#5A6A74] hover:bg-[#EEF0FB] hover:text-[#312E81]'
                   }`}
                   title={`${w.semanaLabel} (${w.promTotal.toFixed(1)} pers/día)`}
                 >
                   <span>{semName}</span>
-                  <span className={`text-[10px] font-mono ${isSelected ? 'text-[#EEECFB]' : 'text-[#8E9FA8]'}`}>
+                  <span className={`text-[10px] font-mono ${isSelected ? 'text-[#EEF0FB]' : 'text-[#8E9FA8]'}`}>
                     ({w.promTotal.toFixed(0)})
                   </span>
                 </button>
