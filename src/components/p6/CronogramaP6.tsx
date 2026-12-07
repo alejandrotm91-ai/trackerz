@@ -4319,6 +4319,7 @@ const PanelActividad: React.FC<{
                 <div className="font-bold text-[#312E81] mb-1">{rol === 'pred' ? 'Predecessors' : 'Successors'}</div>
                 <table className="w-full">
                   <thead><tr className="text-[10px] text-[#5A6A74] text-left"><th>Activity ID</th><th>Activity Name</th><th>Type</th><th>Lag (d)</th>
+                    {rol === 'pred' && <th className="pr-2 whitespace-nowrap" title="Finish of the predecessor: actual finish (A) if completed, otherwise early finish">Pred. Finish</th>}
                     <th className="text-center" title="Driving: the relationship that sets the successor's date">Driving</th>
                     <th className="text-right pr-2" title="Relationship free float: how many days the predecessor could slip without moving the successor">Rel. Float (d)</th><th></th></tr></thead>
                   <tbody>
@@ -4345,6 +4346,13 @@ const PanelActividad: React.FC<{
                           <input type="number" step="0.5" disabled={!editable} defaultValue={r.lag / hd} className="w-16 border border-[#D5DEE2] rounded px-1 text-[11px]"
                             onBlur={e => { const v = Number(e.target.value) * hd; if (v !== r.lag) { const l = log(); editarRelacion(m, r.fila, r.tipo, v, l); onCambio(l); } }} />
                         </td>
+                        {rol === 'pred' && (() => {
+                          // Fin de la predecesora (decisión del 7-dic-2026): real con « A» si terminó, si no el temprano
+                          const fo = t.filas[r.otra];
+                          const real = aMinutos(celda(t, fo, 'act_end_date')), temprano = aMinutos(celda(t, fo, 'early_end_date'));
+                          const v = real ?? temprano;
+                          return <td data-rel-fin-pred className="pr-2 whitespace-nowrap font-mono text-[10.5px]" title={real != null ? 'Actual finish' : 'Early finish'}>{v == null ? '—' : `${fCorta(v)}${real != null ? ' A' : ''}`}</td>;
+                        })()}
                         <td className="text-center">{conduce ? <span className="inline-flex items-center gap-1 px-1.5 rounded bg-[#CD0000] text-white text-[10px] font-bold" title="This relationship drives the date">✓ Yes</span> : h == null ? <span className="text-[#9AA6AD]" title="Not applicable (completed activity, LOE or relationship without effect)">—</span> : ''}</td>
                         <td className={`text-right pr-2 ${conduce ? 'text-[#CD0000] font-bold' : ''}`}>{h == null ? '' : dias(Math.max(0, h), hd)}</td>
                         <td>{editable && <button className="text-red-600 hover:underline cursor-pointer" onClick={() => { const l = log(); eliminarRelacion(m, r.fila, l); onCambio(l); }}>Remove</button>}</td>
