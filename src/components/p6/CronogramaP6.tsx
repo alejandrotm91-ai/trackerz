@@ -85,6 +85,8 @@ function filtroDeEstados(sel: Set<string>): FiltroEstado {
   const codigos = STATUS_T3.map(([k]) => k).filter(k => sel.has(k));
   return codigos.length === 0 ? 'todas' : `estados:${codigos.join(',')}`;
 }
+/** Atajo del cuadro Filter: Not Started + In Progress (las no terminadas). */
+const FILTRO_PENDIENTES: FiltroEstado = filtroDeEstados(new Set(['TK_NotStart', 'TK_Active']));
 /** Nombre de cada filtro (incluidos Critical y Longest Path, que van en sus botones de la barra lateral). */
 const NOMBRE_FILTRO: Record<string, string> = { todas: 'All Activities', soloMaster: 'M₃ Only (not yet in T₃)', criticas: 'Critical (Total Float ≤ 0)', longest: 'Longest Path' };
 const nombreFiltro = (f: FiltroEstado) => {
@@ -2314,11 +2316,17 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                     <div className="px-2.5 pt-1.5 pb-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[#8A959C]">Status <span className="normal-case font-normal tracking-normal">· check one or more</span></div>
                     <div className="mx-2 mb-2 border border-[#E6E8EE] rounded divide-y divide-[#EEF0F3] overflow-hidden">
                       {(() => {
+                        const esPendientes = estadosFiltro?.size === 2 && estadosFiltro.has('TK_NotStart') && estadosFiltro.has('TK_Active');
                         const fila = (on: boolean) => `flex items-center gap-2 pl-2 pr-2 h-[26px] cursor-pointer border-l-2 ${on ? 'border-l-[#312E81] bg-[#EEF0FB] text-[#312E81] font-semibold' : 'border-l-transparent hover:bg-[#F7F8FB]'}`;
                         return (
                           <>
                             <label className={fila(filtroEstado === 'todas')}>
                               <input type="radio" name="filtroEstado" className="accent-[#312E81]" checked={filtroEstado === 'todas'} onChange={() => setFiltroEstado('todas')} /> All Activities
+                            </label>
+                            {/* Atajo: Not Started + In Progress juntas (lo que falta por terminar) */}
+                            <label className={fila(esPendientes)}>
+                              <input type="radio" id="p6-filtro-pendientes" name="filtroEstado" className="accent-[#312E81]" checked={esPendientes} onChange={() => setFiltroEstado(FILTRO_PENDIENTES)} /> Not Started + In Progress
+                              <span className="ml-auto text-[9.5px] font-normal text-[#8A959C]">not completed</span>
                             </label>
                             {STATUS_T3.map(([k, etq]) => {
                               const on = !!estadosFiltro?.has(k);
