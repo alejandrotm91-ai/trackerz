@@ -577,9 +577,10 @@ export function proponer(m: ModeloP6, d: Diagnostico, op: OpcionesPropuesta): Pr
 
 /** Relaciones con que se programa una propuesta: las externas, los cierres previos y los enlaces de cuadrilla. */
 function relsPropuesta(rels: Rel[], set: Set<number>, d: Diagnostico, agregar: NuevaRel[], logicaActual = false): Rel[] {
-  if (logicaActual) return rels;
+  const nuevas = agregar.filter(r => r.motivo !== 'close').map(r => ({ pred: r.pred, succ: r.succ, tipo: r.tipo, lag: r.lag }));
+  if (logicaActual) return nuevas.length ? [...rels, ...nuevas] : rels;
   return [...rels.filter(r => !(set.has(r.pred) && set.has(r.succ))), ...d.cierres,
-    ...agregar.filter(r => r.motivo !== 'close').map(r => ({ pred: r.pred, succ: r.succ, tipo: r.tipo, lag: r.lag }))];
+    ...nuevas];
 }
 
 /**
@@ -680,12 +681,15 @@ export function propuestaParalela(m: ModeloP6, d: Diagnostico): Propuesta {
  * tanques de SoluAqua 6.8.6.2.F → 6.5.2.7.F: la nivelación quitaba el enlace porque son bloques distintos y
  * 6.5.2.7.F quedaba 13 días antes de su línea base). El enlace es el de cuadrilla que ya tiene (FS o SS) o, si la
  * nivelación lo quitó, el enlace interno de antes; queda FS con desfase si la anterior termina a tiempo, si no SS
- * con desfase. Cada cambio se queda solo si la actividad termina en su línea base (± media jornada) y no empeora el
- * fin del conjunto (respecto de la lógica actual) ni del proyecto, ni la holgura (más actividades con TF < 0 o peor
- * holgura mínima), ni deja fuera de línea base otra que la cumplía. No se aplica en paralelo ni con la lógica actual.
+ * con desfase. Cada cambio se queda solo si la actividad termina en su línea base (± media jornada) y el conjunto
+ * no termina después de la lógica actual o de esa línea base, ni empeora el fin del proyecto, ni la holgura (más actividades con TF < 0 o peor
+ * holgura mínima), ni deja fuera de línea base otra que la cumplía. Vale también al instalar en paralelo (allí no hay
+ * enlaces de cuadrilla: se usa el interno quitado). Si la actividad no tiene ninguno de los dos (p. ej. el enlace ya se
+ * borró en una nivelación anterior), se enlaza con la actividad del conjunto que empieza antes de su inicio buscado y
+ * termina más tarde, sin crear ciclos (también con la lógica actual: se añade ese enlace, las demás relaciones siguen).
  */
 export function lagALineaBase(m: ModeloP6, d: Diagnostico, prop: Propuesta): Propuesta {
-  if (prop.paralelo || prop.logicaActual) return prop;
+  const la = !!prop.logicaActual;
   const { acts } = entradasCpm(m);
   const rels = relsDe(m, d);
   const set = new Set(d.elementos.map(e => e.i));
@@ -714,7 +718,17 @@ export function lagALineaBase(m: ModeloP6, d: Diagnostico, prop: Propuesta): Pro
     const inicioObj = calB.sumar(e.blFin!, -dur, 'inicio');
     // Enlace candidato: el de cuadrilla actual o, si no hay, el interno que había antes (la anterior que termina más tarde)
     const kCrew = agregar.findIndex(r => r.motivo === 'crew' && r.succ === e.i);
-    const preds = kCrew >= 0 ? [agregar[kCrew].pred] : (antesDe.get(e.i) ?? []).filter(a => !agregar.some(r => r.pred === e.i && r.succ === a));
+    let preds = kCrew >= 0 ? [agregar[kCrew].pred] : (antesDe.get(e.i) ?? []).filter(a => !agregar.some(r => r.pred === e.i && r.succ === a));
+    if (!preds.length) {
+      // Sin enlace: otra del conjunto que empiece antes del inicio buscado, sin ciclo (no alcanzable desde esta)
+      const sucs = new Map<number, number[]>();
+      for (const r of relsPropuesta(rels, set, d, agregar, la)) (sucs.get(r.pred) ?? sucs.set(r.pred, []).get(r.pred)!).push(r.succ);
+      const alcanza = new Set<number>([e.i]);
+      for (const pila = [e.i]; pila.length;) for (const x of sucs.get(pila.pop()!) ?? []) if (!alcanza.has(x)) { alcanza.add(x); pila.push(x); }
+      // (con la lógica actual, sin duplicar un enlace que ya existe entre las dos)
+      preds = conj.filter(a => !alcanza.has(a) && conDuracion(acts[a]) && (actual.ini.get(a) ?? Infinity) <= inicioObj
+        && !(la && rels.some(r => r.pred === a && r.succ === e.i)));
+    }
     if (!preds.length) continue;
     const a = preds.sort((x, y) => (actual.fin.get(y) ?? 0) - (actual.fin.get(x) ?? 0))[0];
     const calA = acts[a].cal;
@@ -730,7 +744,7 @@ export function lagALineaBase(m: ModeloP6, d: Diagnostico, prop: Propuesta): Pro
       prueba = agregar.slice();
       if (kCrew >= 0) prueba[kCrew] = { ...agregar[kCrew], ...nueva, aSS: agregar[kCrew].aSS && nueva.tipo === 'SS' };
       else prueba.push(nueva);
-      res = simular(m, acts, relsPropuesta(rels, set, d, prueba), conj, durs);
+      res = simular(m, acts, relsPropuesta(rels, set, d, prueba, la), conj, durs);
       const ini = res.ini.get(e.i);
       if (ini == null) break;
       const delta = calA.entre(ini, inicioObj);
@@ -739,10 +753,11 @@ export function lagALineaBase(m: ModeloP6, d: Diagnostico, prop: Propuesta): Pro
     }
     const finB = res.fin.get(e.i) ?? Infinity;
     if (finB <= fin + 1 || finB > e.blFin! + TOL_LB) continue;
-    if (res.finConjunto > Math.max(actual.finConjunto, d.antes.finConjunto) + 1 || res.finProyecto > actual.finProyecto + 1) continue;
+    // El conjunto puede terminar más tarde, pero solo hasta la línea base de esta actividad
+    if (res.finConjunto > Math.max(actual.finConjunto, d.antes.finConjunto, e.blFin! + TOL_LB) + 1 || res.finProyecto > actual.finProyecto + 1) continue;
     if (negativas(res) > negativas(actual) || peorHolgura(res) < Math.min(peorHolgura(actual), 0) - 240) continue;
-    const hoy = new Set(atrasoLB(d, actual).tarde);
-    if (!atrasoLB(d, res).tarde.every(i => hoy.has(i))) continue;
+    const lbHoy = atrasoLB(d, actual), lbRes = atrasoLB(d, res), hoy = new Set(lbHoy.tarde);
+    if (!lbRes.tarde.every(i => hoy.has(i)) || lbRes.dias > lbHoy.dias + 0.5) continue;
     agregar = prueba; actual = res; n++;
   }
   if (!n) return prop;
@@ -897,6 +912,16 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
     ev.viable = noPeor(ev) && (masPlano(ev) || recuperaLB(ev) || mejoraHolgura(ev));
     return ev;
   };
+  /** Desfase hasta la línea base (`lagALineaBase` comprueba sus propios límites); `vale`: el cambio basta para proponerlo. */
+  const conLag = (ev: Evaluacion, vale = false): Evaluacion => {
+    if (!lagLB) return ev;
+    const p2 = lagALineaBase(m, d, ev.prop);
+    if (p2 === ev.prop) return ev;
+    const e2 = evalDe(p2, ev.op);
+    e2.viable = ev.viable || vale;
+    probadas.push(e2);
+    return e2;
+  };
   // Instalación en paralelo (elegida por el usuario): sin cadenas de cuadrilla; si hace falta, acortar duraciones
   if (paralelo) {
     const op = { cuadrillas: 0, tope: Infinity };
@@ -904,17 +929,17 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
     probadas.push(base);
     const ev = maxAcortar > 0 ? conAcortar(base.prop, op) : null;
     if (ev) probadas.push(ev);
-    const mejor = ev ?? base;
+    const mejor = conLag(ev ?? base);
     return { mejor, probadas, objetivoAlcanzado: mejor.prop.deficit.length === 0 };
   }
   /** Solo duraciones, con las relaciones de hoy (cuando ninguna secuencia vale la pena; sin los enlaces ajenos). */
   const soloDuraciones = () => {
-    if (!(maxAcortar > 0) && !d.ajenas.length) return null;
+    if (!(maxAcortar > 0) && !d.ajenas.length && !lagLB) return null;
     const op = { cuadrillas: 0, tope: Infinity };
     const actual = propuestaActual(d);
-    const ev = (maxAcortar > 0 ? conAcortar(actual, op) : null) ?? (d.ajenas.length ? evalDe(actual, op) : null);
-    if (!ev) return null;
-    probadas.push(ev);
+    const ev0 = (maxAcortar > 0 ? conAcortar(actual, op) : null) ?? evalDe(actual, op);
+    probadas.push(ev0);
+    const ev = conLag(ev0, true);
     return ev.viable ? { mejor: ev, probadas, objetivoAlcanzado: ev.prop.deficit.length === 0 } : null;
   };
   // Fase 1: sin tope (lo más rápido posible) con 1…N cuadrillas
@@ -970,14 +995,7 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
     if (ev?.viable) mejor = ev;
   }
   // Desfase hasta la línea base: lo que la nivelación adelanta respecto de su línea base termina en ella
-  if (mejor && lagLB) {
-    const p2 = lagALineaBase(m, d, mejor.prop);
-    if (p2 !== mejor.prop) {
-      const ev = evalDe(p2, mejor.op);
-      probadas.push(ev);
-      if (noPeor(ev)) { ev.viable = true; mejor = ev; }
-    }
-  }
+  if (mejor) mejor = conLag(mejor);
   return { mejor, probadas, objetivoAlcanzado: mejor ? mejor.prop.deficit.length === 0 || minDef === 0 : false };
 }
 

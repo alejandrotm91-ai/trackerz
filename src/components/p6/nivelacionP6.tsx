@@ -108,7 +108,7 @@ export const DialogoNivelacion: React.FC<{
       try {
         const d = diagnosticar(m, conjunto, grupoDe, i => campo(i, f.tipo), blFinDe, { quitarAjenas: f.ajenas });
         if (f.paralelo) {
-          const { mejor } = buscarMejor(m, d, undefined, false, maxAcortar, false, true);
+          const { mejor } = buscarMejor(m, d, undefined, false, maxAcortar, false, true, f.lag);
           const prop = mejor?.prop ?? propuestaParalela(m, d);
           const vale = valeLaPena(d, prop);
           setRes({ d, prop, auto: null, viable: vale && prop.deficit.length === 0, alcanzado: prop.deficit.length === 0, vale, manual: false });
@@ -214,7 +214,7 @@ export const DialogoNivelacion: React.FC<{
             </label>
             <label id="p6-nivel-lag" className="flex items-center gap-1 cursor-pointer text-[#3A4A54]"
               title="When leveling makes a not-started activity finish before its baseline finish (positive BL Finish Var.), put a lag on its crew link (or on the link leveling removed) so it finishes on its baseline (BL var. 0), if nothing else gets worse">
-              <input id="p6-nivel-lag-chk" type="checkbox" checked={f.lag} disabled={f.paralelo} onChange={e => setF({ ...f, lag: e.target.checked })} /> Lag to baseline
+              <input id="p6-nivel-lag-chk" type="checkbox" checked={f.lag} onChange={e => setF({ ...f, lag: e.target.checked })} /> Lag to baseline
             </label>
             <button onClick={() => analizar()} disabled={ocupado || !conjunto.length}
               className="px-3 py-1 rounded bg-[#312E81] text-white font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50">
