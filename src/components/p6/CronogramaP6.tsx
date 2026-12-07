@@ -20,7 +20,7 @@ import { guardarXerEnNube, leerXerDeNube, type MetaXer } from '../../utils/p6/xe
 import { calcularUso, compacto, faseDe, periodosDeEscala, sumarTramo, type FaseUso, type LineaBaseFilas, type MedidaUso, type SerieUso } from '../../utils/p6/uso';
 import { DialogoNivelacion } from './nivelacionP6';
 import { MenuVistas, type AjustesVista } from './vistasP6';
-import { DesplegableVistas, useNombresVistas } from './nombresVistas';
+import { useNombresVistas } from './nombresVistas';
 import { DialogoCorte } from './corteP6';
 import { calcularCorte } from '../../utils/p6/corte';
 import { DialogoLlegadas } from './llegadasP6';
@@ -2509,11 +2509,6 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           <div className={`px-4 py-2 bg-white border-b border-[#D5DEE2] flex items-center gap-2 flex-wrap shrink-0 text-xs ${vista === 'actividades' ? '' : 'hidden'}`}>
             {vista === 'actividades' && (
               <>
-                <DesplegableVistas id="p6-agrupacion" valor={enEjecucion ? 'ejecucion' : 'wbs'} opciones={['wbs', 'ejecucion']} prefijo="Group by: "
-                  onCambiar={v => { setAgrupacion(v); setAbiertos(new Set([RAIZ_CONSTRUCTIVA, ...arbolWbs.raices.map(x => x.id)])); }}
-                  disabled={!hayMaster} title={hayMaster ? 'How activities are grouped (pencil: rename a view)' : 'Load the Master to use the Construction view'}
-                  nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
-                  activo={enEjecucion ? 'bg-[#312E81] border-[#312E81] text-white' : undefined} />
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-[#5A6A74]" />
                   <input value={filtroTmp} onChange={e => setFiltroTmp(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') setFiltro(filtroTmp.trim()); }}
