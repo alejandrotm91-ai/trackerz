@@ -302,11 +302,12 @@ export const DialogoNivelacion: React.FC<{
                 </div>
               )}
               {/* Cuadrillas */}
-              <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.min(3, res.prop.secuencias.length)}, minmax(0, 1fr))` }}>
+              <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${res.prop.secuencias.length > 1 ? 340 : 400}px, 1fr))` }}>
                 {res.prop.secuencias.map((s, k) => (
-                  <div key={k} className="bg-white border border-[#E2E6E9] rounded">
-                    <div className="px-2 py-1 bg-[#EEF0FB] font-semibold border-b border-[#E2E6E9]">Crew {k + 1} · {s.length} activities · {fCorta(s[0]?.ini)} → {fCorta(s[s.length - 1]?.fin)}</div>
-                    <table className="w-full text-[10.5px]">
+                  <div key={k} data-nivel-cuadrilla className="bg-white border border-[#E2E6E9] rounded overflow-hidden min-w-0">
+                    <div className="px-2 py-1 bg-[#EEF0FB] font-semibold border-b border-[#E2E6E9] truncate">Crew {k + 1} · {s.length} activities · {fCorta(s[0]?.ini)} → {fCorta(s[s.length - 1]?.fin)}</div>
+                    <table className="w-full table-fixed text-[10.5px]">
+                      <colgroup><col style={{ width: 60 }} /><col style={{ width: 90 }} /><col /><col style={{ width: 54 }} /><col style={{ width: 82 }} /></colgroup>
                       <tbody>
                         {s.map((x, n) => {
                           const g = grupoDe(x.i);
@@ -317,14 +318,14 @@ export const DialogoNivelacion: React.FC<{
                           const va = vlb(res.d.antes.fin.get(x.i)), vb = vlb(res.prop.despues.fin.get(x.i));
                           return (
                             <React.Fragment key={x.i}>
-                              {nuevoGrupo && <tr><td colSpan={5} className="px-2 pt-1 font-semibold text-[#312E81]">{g || '(no structure)'}</td></tr>}
+                              {nuevoGrupo && <tr><td colSpan={5} className="px-2 pt-1 font-semibold text-[#312E81] truncate" title={g || ''}>{g || '(no structure)'}</td></tr>}
                               <tr className="hover:bg-[#F5F8F9] cursor-pointer" onClick={() => onIr(x.i)} title={celda(t, t.filas[x.i], 'task_name')}>
-                                <td className="pl-3 pr-1 whitespace-nowrap">{fCorta(x.ini)}</td>
-                                <td className="px-1 font-mono">{cod(x.i)}</td>
-                                <td className="px-1 truncate max-w-[84px]">{campo(x.i, f.tipo)}</td>
-                                <td className="px-1 text-right whitespace-nowrap" title="Total float before → after (days)">{diasDe(x.i, res.d.antes.holgura.get(x.i))} → {diasDe(x.i, res.prop.despues.holgura.get(x.i))}</td>
-                                <td className="px-1 text-right whitespace-nowrap" title={bl == null ? 'No baseline' : `Baseline finish ${fCorta(bl)} − finish, calendar days (negative = late): before → after`}>
-                                  {vb == null ? '' : <>BL <span className={va != null && va < 0 ? 'text-red-600' : ''}>{va}</span> → <span className={vb < 0 ? 'text-red-600' : 'text-[#2B7F52]'}>{vb}</span></>}
+                                <td className="pl-2 pr-2 whitespace-nowrap text-[#5B6470]">{fCorta(x.ini)}</td>
+                                <td className="px-1 font-mono truncate" title={cod(x.i)}>{cod(x.i)}</td>
+                                <td className="px-1 truncate" title={campo(x.i, f.tipo)}>{campo(x.i, f.tipo)}</td>
+                                <td className="px-1 text-right whitespace-nowrap tabular-nums" title="Total float before → after (days)">{diasDe(x.i, res.d.antes.holgura.get(x.i))} → {diasDe(x.i, res.prop.despues.holgura.get(x.i))}</td>
+                                <td className="pl-1 pr-2 text-right whitespace-nowrap tabular-nums" title={bl == null ? 'No baseline' : `Baseline finish ${fCorta(bl)} − finish, calendar days (negative = late): before → after`}>
+                                  {vb == null ? '' : <><span className="text-[#8A93A0]">BL</span> <span className={va != null && va < 0 ? 'text-red-600' : ''}>{va}</span> → <span className={vb < 0 ? 'text-red-600' : 'text-[#2B7F52]'}>{vb}</span></>}
                                 </td>
                               </tr>
                             </React.Fragment>
