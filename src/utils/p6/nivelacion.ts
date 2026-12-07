@@ -23,7 +23,7 @@ import { celda } from './xer';
 import { entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } from './modelo';
 import { programar, type ActividadCpm, type Rel } from './cpm';
 import { agregarRelacion, editarActividad, eliminarRelacion, type Cambio } from './edicion';
-import { repartir } from './uso';
+import { faseDe, repartir } from './uso';
 
 export interface ElementoNivel {
   i: number;           // fila de TASK
@@ -124,6 +124,8 @@ export interface Propuesta {
   duraciones: { i: number; de: number; a: number }[];
   /** Sin nueva lógica de cuadrillas: se mantienen las relaciones actuales (solo se acortan duraciones). */
   logicaActual?: boolean;
+  /** Instalación en paralelo: sin enlaces entre instalaciones del conjunto, cada una empieza al llegar su equipo. */
+  paralelo?: boolean;
 }
 
 /**
@@ -170,7 +172,25 @@ export interface Diagnostico {
   limitantes: { i: number; holgura: number; motivo: number | null; inicio: number }[];
   /** Enlaces que cierran las actividades sin ninguna sucesora externa (a la sucesora común de su estructura). */
   cierres: Rel[];
+  /**
+   * Enlaces ajenos (decisión del 7-dic-2026, opción `quitarAjenas`): filas de TASKPRED que unen una actividad del
+   * conjunto con una INSTALACIÓN pendiente de otro capítulo (primer tramo del Activity ID distinto; p. ej. la bomba
+   * sumidero 16.8.4.22.F que conducía a 6.5.2.3.F). Se quitan en todas las opciones; `ajenasPar` = «pred|succ».
+   */
+  ajenas: number[];
+  ajenasPar: Set<string>;
+  /** Lógica actual sin los enlaces ajenos (= `antes` si no hay). */
+  base: Resultado;
 }
+
+/** Relaciones del modelo para la nivelación: sin los enlaces ajenos que se quitan. */
+function relsDe(m: ModeloP6, d: Pick<Diagnostico, 'ajenasPar'>): Rel[] {
+  const { rels } = entradasCpm(m);
+  return d.ajenasPar.size ? rels.filter(r => !d.ajenasPar.has(`${r.pred}|${r.succ}`)) : rels;
+}
+
+/** Capítulo de una actividad: el primer tramo de su Activity ID (6.5.2.3.F → 6). */
+const capituloDe = (cod: string) => cod.split('.')[0].trim().toUpperCase();
 
 /** Cierra las actividades del conjunto sin sucesora externa con la sucesora externa más común de su estructura. */
 function cerrarExtremos(acts: ActividadCpm[], externas: Rel[], elementos: ElementoNivel[], set: Set<number>): Rel[] {
@@ -222,9 +242,9 @@ function simular(m: ModeloP6, acts: ActividadCpm[], rels: Rel[], conjunto: numbe
 }
 
 /** Diagnóstico del conjunto: lógica actual, disponibilidad real y hallazgos. */
-export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: number) => string, tipoDe: (i: number) => string, blFinDe: (i: number) => number | null = () => null): Diagnostico {
+export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: number) => string, tipoDe: (i: number) => string, blFinDe: (i: number) => number | null = () => null, opciones: { quitarAjenas?: boolean } = {}): Diagnostico {
   const t = m.task, p = m.pred;
-  const { acts, rels } = entradasCpm(m);
+  const { acts, rels: relsTodas } = entradasCpm(m);
   const set = new Set(conjunto);
   const tr = m.xer.tablas.get('TASKRSRC');
   const cant = new Map<string, number>();
@@ -240,7 +260,24 @@ export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: numbe
     const a = m.porId.get(celda(p, f, 'pred_task_id')), b = m.porId.get(celda(p, f, 'task_id'));
     if (a !== undefined && b !== undefined && set.has(a) && set.has(b)) internos.push(k);
   });
-  const antes = simular(m, acts, rels, conjunto);
+  const antes = simular(m, acts, relsTodas, conjunto);
+  // Enlaces ajenos: con una instalación pendiente de otro capítulo (no es la restricción real de la cuadrilla)
+  const ajenas: number[] = [];
+  const ajenasPar = new Set<string>();
+  if (opciones.quitarAjenas) {
+    const codI = (i: number) => celda(t, t.filas[i], 'task_code');
+    p.filas.forEach((f, k) => {
+      const a = m.porId.get(celda(p, f, 'pred_task_id')), b = m.porId.get(celda(p, f, 'task_id'));
+      if (a === undefined || b === undefined || set.has(a) === set.has(b)) return;
+      const dentro = set.has(a) ? a : b, fuera = set.has(a) ? b : a;
+      if (!ACTIVA(acts[dentro]) || !ACTIVA(acts[fuera])) return;
+      if (faseDe(celda(t, t.filas[fuera], 'task_name')) !== 'montaje') return;
+      if (capituloDe(codI(fuera)) === capituloDe(codI(dentro))) return;
+      ajenas.push(k); ajenasPar.add(`${a}|${b}`);
+    });
+  }
+  const rels = ajenasPar.size ? relsTodas.filter(r => !ajenasPar.has(`${r.pred}|${r.succ}`)) : relsTodas;
+  const base = ajenas.length ? simular(m, acts, rels, conjunto) : antes;
   const externasOrig = rels.filter(r => !(set.has(r.pred) && set.has(r.succ)));
   // Las que no tienen ninguna sucesora fuera del conjunto se cierran ya (antes de calcular el mejor caso)
   // con la sucesora externa más común de su estructura: si no, su holgura no significa nada
@@ -310,14 +347,18 @@ export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: numbe
   for (const k of internos) { const f = p.filas[k]; conInterno.add(m.porId.get(celda(p, f, 'pred_task_id'))!); conInterno.add(m.porId.get(celda(p, f, 'task_id'))!); }
   const aisladas = conjunto.filter(i => !conInterno.has(i) && ACTIVA(acts[i]));
   if (aisladas.length) hallazgos.push(`${aisladas.length} activities are not in any crew sequence (an extra crew in parallel): ${aisladas.map(nom).join(', ')}`);
-  const sinSucc = conjunto.filter(i => ACTIVA(acts[i]) && !rels.some(r => r.pred === i));
+  const sinSucc = conjunto.filter(i => ACTIVA(acts[i]) && !relsTodas.some(r => r.pred === i));
   if (sinSucc.length) hallazgos.push(`Open ends (no successor, so their float is meaningless): ${sinSucc.map(i => `${nom(i)} (TF ${antes.holgura.get(i) != null ? diasCal(i, antes.holgura.get(i)!) : '—'}d)`).join(', ')}`);
   const sinDur = elementos.filter(e => ACTIVA(acts[e.i]) && acts[e.i].durRest <= 0);
   if (sinDur.length) hallazgos.push(`${sinDur.length} activities have no remaining duration (provisional dates): they are left out of the crews and of the finish, float and histogram figures: ${sinDur.slice(0, 8).map(e => e.cod).join(', ')}${sinDur.length > 8 ? '…' : ''}`);
   const sinCant = elementos.filter(e => !e.cant && ACTIVA(acts[e.i]));
   if (sinCant.length) hallazgos.push(`Without units (Remaining Units = 0), they do not count in the histogram: ${sinCant.map(e => e.cod).join(', ')}`);
   if (limitantes.length) hallazgos.push(`${limitantes.length} activities cannot reach zero float just by resequencing (even with unlimited crews, starting as soon as their equipment arrives): ${limitantes.slice(0, 5).map(l => `${nom(l.i)} ${diasCal(l.i, l.holgura)}d${l.motivo != null ? ` (waits for ${nom(l.motivo)})` : ''}`).join(', ')}${limitantes.length > 5 ? '…' : ''}`);
-  const dg: Diagnostico = { elementos, antes, internos, disp, tarde, hallazgos, libre, objetivo, limitantes, cierres };
+  if (ajenas.length) {
+    const txt = ajenas.map(k => { const f = p.filas[k]; return `${nom(m.porId.get(celda(p, f, 'pred_task_id'))!)} → ${nom(m.porId.get(celda(p, f, 'task_id'))!)}`; });
+    hallazgos.unshift(`${ajenas.length} links with installations of another chapter (not the crew's real constraint) are removed in every option: ${txt.slice(0, 8).join(', ')}${txt.length > 8 ? '…' : ''}`);
+  }
+  const dg: Diagnostico = { elementos, antes, internos, disp, tarde, hallazgos, libre, objetivo, limitantes, cierres, ajenas, ajenasPar, base };
   const lbA = atrasoLB(dg, antes), lbL = atrasoLB(dg, libre);
   const conLb = elementos.filter(e => e.blFin != null && conDuracion(acts[e.i])).length;
   if (lbA.tarde.length) {
@@ -353,7 +394,8 @@ export interface OpcionesPropuesta {
  *   hasta su inicio tardío); las que ya no tienen holgura empiezan siempre que haya cuadrilla.
  */
 export function proponer(m: ModeloP6, d: Diagnostico, op: OpcionesPropuesta): Propuesta {
-  const { acts, rels } = entradasCpm(m);
+  const { acts } = entradasCpm(m);
+  const rels = relsDe(m, d);
   const cuadrillas = Math.max(1, Math.round(op.cuadrillas));
   const tope = op.tope ?? Infinity;
   const set = new Set(d.elementos.map(e => e.i));
@@ -528,7 +570,7 @@ export function proponer(m: ModeloP6, d: Diagnostico, op: OpcionesPropuesta): Pr
   const abiertas = d.elementos.map(e => e.i).filter(i => ACTIVA(acts[i]) && !conSucc.has(i));
   // Las fechas de cada cuadrilla son las de la programación con la nueva lógica (entre bloques no hay enlace)
   for (const sec of secuencias) for (const x of sec) { x.ini = despues.ini.get(x.i) ?? x.ini; x.fin = despues.fin.get(x.i) ?? x.fin; }
-  return { cuadrillas, tope, secuencias, quitar: d.internos, agregar, omitidos, abiertas, despues, sinArrastre, deficit: deficitHolgura(d, despues), otroBloque, sinLlegada, aSS: 0, duraciones: [] };
+  return { cuadrillas, tope, secuencias, quitar: [...d.internos, ...d.ajenas], agregar, omitidos, abiertas, despues, sinArrastre, deficit: deficitHolgura(d, despues), otroBloque, sinLlegada, aSS: 0, duraciones: [] };
 }
 
 /** Relaciones con que se programa una propuesta: las externas, los cierres previos y los enlaces de cuadrilla. */
@@ -548,7 +590,8 @@ function relsPropuesta(rels: Rel[], set: Set<number>, d: Diagnostico, agregar: N
  * Un bloque deja de solaparse en cuanto todas sus actividades vuelven a su línea base.
  */
 export function ajustarSS(m: ModeloP6, d: Diagnostico, prop: Propuesta): Propuesta {
-  const { acts, rels } = entradasCpm(m);
+  const { acts } = entradasCpm(m);
+  const rels = relsDe(m, d);
   const set = new Set(d.elementos.map(e => e.i));
   const conj = d.elementos.map(e => e.i);
   const grupo = new Map(d.elementos.map(e => [e.i, e.grupo]));
@@ -595,8 +638,36 @@ export function ajustarSS(m: ModeloP6, d: Diagnostico, prop: Propuesta): Propues
 
 /** La lógica actual como propuesta (sin cambiar relaciones), para acortar duraciones sin resecuenciar. */
 export function propuestaActual(d: Diagnostico): Propuesta {
-  return { cuadrillas: 0, tope: Infinity, secuencias: [], quitar: [], agregar: [], omitidos: [], abiertas: [], despues: d.antes, sinArrastre: 0,
-    deficit: deficitHolgura(d, d.antes), otroBloque: 0, sinLlegada: 0, aSS: 0, duraciones: [], logicaActual: true };
+  return { cuadrillas: 0, tope: Infinity, secuencias: [], quitar: [...d.ajenas], agregar: [], omitidos: [], abiertas: [], despues: d.base, sinArrastre: 0,
+    deficit: deficitHolgura(d, d.base), otroBloque: 0, sinLlegada: 0, aSS: 0, duraciones: [], logicaActual: true };
+}
+
+/**
+ * Instalación en paralelo (decisión del 7-dic-2026, opción del usuario): se quitan todos los enlaces entre
+ * instalaciones del conjunto y no se crea ninguna cadena de cuadrilla: cada actividad empieza en cuanto llega su
+ * equipo (o se libera su frente), como con cuadrillas ilimitadas (`libre`), para desviarse lo menos posible de la
+ * fecha contractual (p. ej. las bombas Netzsch que llegan del 05 al 12-feb-27 se instalan a la vez). Las que se
+ * quedarían sin sucesora se cierran con la sucesora común de su estructura (`cierres`). Las secuencias se muestran
+ * por bloque de instalación; `cuadrillas` = máximo de actividades a la vez.
+ */
+export function propuestaParalela(m: ModeloP6, d: Diagnostico): Propuesta {
+  const { acts } = entradasCpm(m);
+  const r = d.libre;
+  const porGrupo = new Map<string, { i: number; ini: number; fin: number }[]>();
+  for (const e of d.elementos) {
+    if (!conDuracion(acts[e.i])) continue;
+    const l = porGrupo.get(e.grupo) ?? [];
+    l.push({ i: e.i, ini: r.ini.get(e.i) ?? 0, fin: r.fin.get(e.i) ?? 0 });
+    porGrupo.set(e.grupo, l);
+  }
+  const secuencias = [...porGrupo.values()].map(l => l.sort((a, b) => a.ini - b.ini)).sort((a, b) => a[0].ini - b[0].ini);
+  // Máximo de instalaciones a la vez
+  const ev = secuencias.flat().flatMap(x => [[x.ini, 1], [x.fin, -1]] as [number, number][]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let n = 0, max = 0;
+  for (const [, dlt] of ev) { n += dlt; max = Math.max(max, n); }
+  return { cuadrillas: max, tope: Infinity, secuencias, quitar: [...d.internos, ...d.ajenas],
+    agregar: d.cierres.map(c => ({ pred: c.pred, succ: c.succ, tipo: c.tipo, lag: 0, motivo: 'close' as const })),
+    omitidos: [], abiertas: [], despues: r, sinArrastre: 0, deficit: deficitHolgura(d, r), otroBloque: 0, sinLlegada: 0, aSS: 0, duraciones: [], paralelo: true };
 }
 
 /** Por defecto, cuánto se puede acortar como máximo la duración de una actividad (fracción de la que tiene). */
@@ -613,7 +684,8 @@ export const MAX_ACORTAR = 0.3;
  * solo si la actividad termina antes y no empeora el fin del conjunto ni del proyecto ni la holgura.
  */
 export function acortarDuraciones(m: ModeloP6, d: Diagnostico, prop: Propuesta, maxPct = MAX_ACORTAR, conHolgura = false): Propuesta {
-  const { acts, rels } = entradasCpm(m);
+  const { acts } = entradasCpm(m);
+  const rels = relsDe(m, d);
   const set = new Set(d.elementos.map(e => e.i));
   const conj = d.elementos.map(e => e.i);
   const relsP = relsPropuesta(rels, set, d, prop.agregar, prop.logicaActual);
@@ -688,7 +760,7 @@ export function negativas(r: Resultado): number {
  * puede, el mínimo alcanzable); 2) menos actividades fuera de línea base y menos días de atraso;
  * 3) el histograma más plano; 4) antes, menos cuadrillas y más continuidad.
  */
-export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number, permitirSS = true, maxAcortar = 0, acortarConHolgura = false): { mejor: Evaluacion | null; probadas: Evaluacion[]; objetivoAlcanzado: boolean } {
+export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number, permitirSS = true, maxAcortar = 0, acortarConHolgura = false, paralelo = false): { mejor: Evaluacion | null; probadas: Evaluacion[]; objetivoAlcanzado: boolean } {
   const { acts } = entradasCpm(m);
   // Hasta cuántas cuadrillas probar: las actividades que la lógica actual tiene a la vez (+2), mínimo 8
   const pend = d.elementos.filter(e => conDuracion(acts[e.i])).map(e => e.i);
@@ -739,10 +811,28 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
     ev.viable = noPeor(ev) && (masPlano(ev) || recuperaLB(ev) || mejoraHolgura(ev));
     return ev;
   };
-  /** Solo duraciones, con las relaciones de hoy (cuando ninguna secuencia vale la pena). */
+  const evalDe = (prop: Propuesta, op: OpcionesPropuesta): Evaluacion => {
+    const hist = histograma(m, d, prop.despues, lim);
+    const ev: Evaluacion = { op, prop, hist, ...picoYDesv(hist), viable: false, holgura: peorHolgura(prop.despues) };
+    ev.viable = noPeor(ev) && (masPlano(ev) || recuperaLB(ev) || mejoraHolgura(ev));
+    return ev;
+  };
+  // Instalación en paralelo (elegida por el usuario): sin cadenas de cuadrilla; si hace falta, acortar duraciones
+  if (paralelo) {
+    const op = { cuadrillas: 0, tope: Infinity };
+    const base = evalDe(propuestaParalela(m, d), op);
+    probadas.push(base);
+    const ev = maxAcortar > 0 ? conAcortar(base.prop, op) : null;
+    if (ev) probadas.push(ev);
+    const mejor = ev ?? base;
+    return { mejor, probadas, objetivoAlcanzado: mejor.prop.deficit.length === 0 };
+  }
+  /** Solo duraciones, con las relaciones de hoy (cuando ninguna secuencia vale la pena; sin los enlaces ajenos). */
   const soloDuraciones = () => {
-    if (!(maxAcortar > 0)) return null;
-    const ev = conAcortar(propuestaActual(d), { cuadrillas: 0, tope: Infinity });
+    if (!(maxAcortar > 0) && !d.ajenas.length) return null;
+    const op = { cuadrillas: 0, tope: Infinity };
+    const actual = propuestaActual(d);
+    const ev = (maxAcortar > 0 ? conAcortar(actual, op) : null) ?? (d.ajenas.length ? evalDe(actual, op) : null);
     if (!ev) return null;
     probadas.push(ev);
     return ev.viable ? { mejor: ev, probadas, objetivoAlcanzado: ev.prop.deficit.length === 0 } : null;

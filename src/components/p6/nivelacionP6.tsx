@@ -10,7 +10,7 @@ import { celda } from '../../utils/p6/xer';
 import type { ModeloP6 } from '../../utils/p6/modelo';
 import { CAMPOS_AGRUPACION, valorCampo, type CampoAgrupacion, type Clasificacion } from '../../utils/p6/vistaEjecucion';
 import { faseDe, type FaseUso } from '../../utils/p6/uso';
-import { acortarDuraciones, ajustarSS, atrasoLB, bloquesInstalacion, buscarMejor, diagnosticar, histograma, meses, negativas, peorHolgura, picoYDesv, proponer, type Diagnostico, type Propuesta } from '../../utils/p6/nivelacion';
+import { acortarDuraciones, ajustarSS, atrasoLB, bloquesInstalacion, buscarMejor, diagnosticar, histograma, meses, negativas, peorHolgura, picoYDesv, proponer, propuestaParalela, type Diagnostico, type Propuesta } from '../../utils/p6/nivelacion';
 import type { Actividad } from '../../types';
 
 const MES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -24,8 +24,9 @@ const FASES: [FaseUso | '', string][] = [['', 'Any phase'], ['procura', 'Procure
 /** «bloque» = bloque de instalación por la WBS (`bloquesInstalacion`, p. ej. 3.4.1 Trampa de Rocas); si no, un campo. */
 /** `ss`: como último recurso, pasar a SS enlaces de cuadrilla FS en bloques fuera de línea base (`ajustarSS`). */
 /** `dur` / `durMax`: como último recurso, acortar duraciones hasta su línea base y holgura 0, como mucho `durMax` % (`acortarDuraciones`). */
-export interface FiltroNivel { subc: string; scap: string; fase: FaseUso | ''; grupo: CampoAgrupacion | 'bloque'; tipo: CampoAgrupacion; ss: boolean; dur: boolean; durMax: number }
-const POR_DEFECTO: FiltroNivel = { subc: 'CMO', scap: 'Compuertas', fase: 'montaje', grupo: 'bloque', tipo: 'unit', ss: true, dur: true, durMax: 30 };
+/** `ajenas`: quitar los enlaces con instalaciones de otro capítulo; `paralelo`: instalar todo a la vez, sin cadenas de cuadrilla (decisión del 7-dic-2026). */
+export interface FiltroNivel { subc: string; scap: string; fase: FaseUso | ''; grupo: CampoAgrupacion | 'bloque'; tipo: CampoAgrupacion; ss: boolean; dur: boolean; durMax: number; ajenas: boolean; paralelo: boolean }
+const POR_DEFECTO: FiltroNivel = { subc: 'CMO', scap: 'Compuertas', fase: 'montaje', grupo: 'bloque', tipo: 'unit', ss: true, dur: true, durMax: 30, ajenas: true, paralelo: false };
 const CLAVE_LS = 'p6.nivel.v2';
 
 export const DialogoNivelacion: React.FC<{
@@ -104,15 +105,20 @@ export const DialogoNivelacion: React.FC<{
     setOcupado(true);
     window.setTimeout(() => {
       try {
-        const d = diagnosticar(m, conjunto, grupoDe, i => campo(i, f.tipo), blFinDe);
-        if (op) {
+        const d = diagnosticar(m, conjunto, grupoDe, i => campo(i, f.tipo), blFinDe, { quitarAjenas: f.ajenas });
+        if (f.paralelo) {
+          const { mejor } = buscarMejor(m, d, undefined, false, maxAcortar, false, true);
+          const prop = mejor?.prop ?? propuestaParalela(m, d);
+          const vale = valeLaPena(d, prop);
+          setRes({ d, prop, auto: null, viable: vale && prop.deficit.length === 0, alcanzado: prop.deficit.length === 0, vale, manual: false });
+        } else if (op) {
           const base = proponer(m, d, { cuadrillas: op.n, tope: op.tope });
           const conSS = f.ss ? ajustarSS(m, d, base) : base;
           const prop = maxAcortar ? acortarDuraciones(m, d, conSS, maxAcortar) : conSS;
           const vale = valeLaPena(d, prop);
           setRes({ d, prop, auto: res?.auto ?? null, viable: vale && prop.deficit.length === 0, alcanzado: res?.alcanzado ?? false, vale, manual: true });
         } else {
-          const { mejor, probadas, objetivoAlcanzado } = buscarMejor(m, d, undefined, f.ss, maxAcortar);
+          const { mejor, probadas, objetivoAlcanzado } = buscarMejor(m, d, undefined, f.ss, maxAcortar, false, false);
           // Sin opción que valga la pena: se muestra la más cercana (la que termina antes y, a igualdad, con mejor holgura)
           const elegido = mejor ?? [...probadas].sort((a, b) => (a.prop.despues.finConjunto - b.prop.despues.finConjunto) || (peorHolgura(b.prop.despues) - peorHolgura(a.prop.despues)))[0];
           setRes({ d, prop: elegido.prop, auto: mejor ? { n: mejor.op.cuadrillas, tope: mejor.op.tope ?? Infinity } : null, viable: !!mejor && objetivoAlcanzado, alcanzado: objetivoAlcanzado, vale: !!mejor, manual: false });
@@ -186,7 +192,15 @@ export const DialogoNivelacion: React.FC<{
               const hay = FASES.filter(([k]) => k && (n.get(k as FaseUso) ?? 0) > 0).map(([k, etq]) => `${etq} (${n.get(k as FaseUso)})`);
               return hay.length ? <span className="text-[#C9701E]">None in this phase; it has: {hay.join(', ')}</span> : null;
             })()}
-            <label className="ml-auto flex items-center gap-1 cursor-pointer text-[#3A4A54]"
+            <label id="p6-nivel-ajenas" className="ml-auto flex items-center gap-1 cursor-pointer text-[#3A4A54]"
+              title="Removes the links between an activity of this set and a pending installation of another chapter (first part of the Activity ID different, e.g. 6.5.2.3.F ← 16.8.4.22.F, a sump pump of the pumping station): they are not the crew's real constraint. Freight, start milestones and the rest of the external logic are kept.">
+              <input type="checkbox" checked={f.ajenas} onChange={e => setF({ ...f, ajenas: e.target.checked })} /> Drop links to other chapters' installations
+            </label>
+            <label id="p6-nivel-paralelo" className={`flex items-center gap-1 cursor-pointer px-1 rounded ${f.paralelo ? 'bg-[#FFF3C4] text-[#7A5A00] font-semibold' : 'text-[#3A4A54]'}`}
+              title="Install in parallel: removes every link between installations of this set and creates no crew chain, so each one starts as soon as its equipment arrives (as with unlimited crews), to deviate as little as possible from the contractual dates. Shorten durations still applies as last resort.">
+              <input id="p6-nivel-paralelo-chk" type="checkbox" checked={f.paralelo} onChange={e => setF({ ...f, paralelo: e.target.checked })} /> Install in parallel
+            </label>
+            <label className="flex items-center gap-1 cursor-pointer text-[#3A4A54]"
               title="Last resort: activities that still finish after their baseline finish or with negative total float get a shorter duration (remaining if in progress, original if not started) —just enough to meet their baseline and reach zero float, in whole days, at most this % of their duration—. Kept only if the activity finishes earlier and nothing gets worse.">
               <input id="p6-nivel-dur" type="checkbox" checked={f.dur} onChange={e => setF({ ...f, dur: e.target.checked })} /> Shorten durations (last resort) max
               <input id="p6-nivel-dur-max" type="number" min={1} max={90} value={f.durMax} disabled={!f.dur}
@@ -194,7 +208,7 @@ export const DialogoNivelacion: React.FC<{
             </label>
             <label id="p6-nivel-ss" className="flex items-center gap-1 cursor-pointer text-[#3A4A54]"
               title="Last resort: when resequencing cannot do more and a block still finishes after its baseline, turn driving FS crew links of that block into SS (two gates in parallel, in pairs) if the block finishes at least one day earlier and nothing gets worse">
-              <input type="checkbox" checked={f.ss} onChange={e => setF({ ...f, ss: e.target.checked })} /> FS→SS overlap (last resort)
+              <input type="checkbox" checked={f.ss} disabled={f.paralelo} onChange={e => setF({ ...f, ss: e.target.checked })} /> FS→SS overlap (last resort)
             </label>
             <button onClick={() => analizar()} disabled={ocupado || !conjunto.length}
               className="px-3 py-1 rounded bg-[#312E81] text-white font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50">
@@ -233,7 +247,7 @@ export const DialogoNivelacion: React.FC<{
                   <input type="number" min={1} value={manual.tope} onChange={e => setManual({ ...manual, tope: e.target.value })} className={`${sel} w-28`} /></label>
                 <button onClick={() => analizar({ n: manual.n, tope: manual.tope ? Number(manual.tope) : Infinity })} disabled={ocupado}
                   className="px-2 py-1 border border-[#B5B5B5] rounded bg-white hover:bg-[#F5F8F9] cursor-pointer">Recalculate</button>
-                <span className="text-[#5A6A74] pb-1">{res.prop.logicaActual ? 'Best found: current crew logic + shorter durations' : res.auto ? `Best found: ${res.auto.n} crews${isFinite(res.auto.tope) ? `, cap ${res.auto.tope}/month` : ''}` : ''}</span>
+                <span className="text-[#5A6A74] pb-1">{res.prop.paralelo ? `Install in parallel: no crew chains, up to ${res.prop.cuadrillas} at once${res.prop.duraciones.length ? ' + shorter durations' : ''}` : res.prop.logicaActual ? `Best found: current crew logic${res.d.ajenas.length ? ` − ${res.d.ajenas.length} links to other chapters` : ''}${res.prop.duraciones.length ? ' + shorter durations' : ''}` : res.auto ? `Best found: ${res.auto.n} crews${isFinite(res.auto.tope) ? `, cap ${res.auto.tope}/month` : ''}` : ''}</span>
                 {!res.vale
                   ? <span className="text-red-600 font-semibold pb-1">Not worth leveling: {res.manual ? 'this option does not finish' : 'no tested crew option finishes'} the set by {fCorta(res.d.antes.finConjunto)} (current logic) with a flatter monthly workload or less baseline delay, without delaying the project, worsening float or making on-baseline activities late. Shown only for reference; it cannot be applied.</span>
                   : res.prop.deficit.length === 0
@@ -305,7 +319,7 @@ export const DialogoNivelacion: React.FC<{
               <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${res.prop.secuencias.length > 1 ? 340 : 400}px, 1fr))` }}>
                 {res.prop.secuencias.map((s, k) => (
                   <div key={k} data-nivel-cuadrilla className="bg-white border border-[#E2E6E9] rounded overflow-hidden min-w-0">
-                    <div className="px-2 py-1 bg-[#EEF0FB] font-semibold border-b border-[#E2E6E9] truncate">Crew {k + 1} · {s.length} activities · {fCorta(s[0]?.ini)} → {fCorta(s[s.length - 1]?.fin)}</div>
+                    <div className="px-2 py-1 bg-[#EEF0FB] font-semibold border-b border-[#E2E6E9] truncate">{res.prop.paralelo ? `Block · ${s.length} in parallel` : `Crew ${k + 1} · ${s.length} activities`} · {fCorta(s[0]?.ini)} → {fCorta(s[s.length - 1]?.fin)}</div>
                     <table className="w-full table-fixed text-[10.5px]">
                       <colgroup><col style={{ width: 60 }} /><col style={{ width: 90 }} /><col /><col style={{ width: 54 }} /><col style={{ width: 82 }} /></colgroup>
                       <tbody>
@@ -337,9 +351,9 @@ export const DialogoNivelacion: React.FC<{
                 ))}
               </div>
               {/* Enlaces */}
-              {!res.prop.logicaActual && <div className="bg-white border border-[#E2E6E9] rounded p-2">
+              {(!res.prop.logicaActual || res.prop.quitar.length > 0) && <div className="bg-white border border-[#E2E6E9] rounded p-2">
                 <button onClick={() => setVerEnlaces(v => !v)} className="font-semibold cursor-pointer underline decoration-dotted">
-                  Logic changes: remove {res.prop.quitar.length} crew links · add {res.prop.agregar.filter(r => r.motivo === 'crew').length} ({res.prop.agregar.filter(r => r.lag > 0).length} with lag for leveling)
+                  Logic changes: remove {res.prop.quitar.length - res.d.ajenas.length} crew links{res.d.ajenas.length ? ` + ${res.d.ajenas.length} to other chapters` : ''} · add {res.prop.agregar.filter(r => r.motivo === 'crew').length} ({res.prop.agregar.filter(r => r.lag > 0).length} with lag for leveling)
                   {res.prop.agregar.some(r => r.motivo === 'close') ? ` · close ${res.prop.agregar.filter(r => r.motivo === 'close').length} open ends` : ''}
                   {res.prop.omitidos.length ? ` · ${res.prop.omitidos.length} skipped (would create a loop)` : ''}
                   {res.prop.otroBloque ? ` · ${res.prop.otroBloque} crew moves to another block (not linked)` : ''}
@@ -365,12 +379,12 @@ export const DialogoNivelacion: React.FC<{
         </div>
         <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-[#C3C3C3] bg-[#ECECEC]">
           {res && !editable && <span className="text-[#5A6A74] mr-auto">Only the administrator can apply the new logic.</span>}
-          {res && editable && <span className="text-[#5A6A74] mr-auto">Applying changes the {res.prop.logicaActual ? 'durations' : res.prop.duraciones.length ? 'relationships and durations' : 'relationships'} and reschedules (F9). Nothing is stored until you press Save.</span>}
+          {res && editable && <span className="text-[#5A6A74] mr-auto">Applying changes the {res.prop.logicaActual && !res.prop.quitar.length ? 'durations' : res.prop.duraciones.length ? 'relationships and durations' : 'relationships'} and reschedules (F9). Nothing is stored until you press Save.</span>}
           <button onClick={onCerrar} className="px-3 py-1 border border-[#B5B5B5] rounded bg-white hover:bg-[#F5F8F9] cursor-pointer">Close</button>
           {editable && (
-            <button disabled={!res || ocupado || !res.vale} title={res && !res.vale ? 'Leveling would not finish earlier or would worsen float' : undefined} onClick={() => res && onAplicar(res.prop, `${res.prop.logicaActual ? 'current crew logic' : `${res.prop.cuadrillas} crews`} · peak ${graf?.pa.pico.toFixed(1)} → ${graf?.pb.pico.toFixed(1)} units/month${res.prop.aSS ? ` · ${res.prop.aSS} FS→SS` : ''}${res.prop.duraciones.length ? ` · ${res.prop.duraciones.length} durations shortened` : ''}`)}
+            <button disabled={!res || ocupado || !res.vale} title={res && !res.vale ? 'Leveling would not finish earlier or would worsen float' : undefined} onClick={() => res && onAplicar(res.prop, `${res.prop.paralelo ? 'install in parallel' : res.prop.logicaActual ? 'current crew logic' : `${res.prop.cuadrillas} crews`}${res.prop.quitar.length && res.d.ajenas.length ? ` · −${res.d.ajenas.length} links to other chapters` : ''} · peak ${graf?.pa.pico.toFixed(1)} → ${graf?.pb.pico.toFixed(1)} units/month${res.prop.aSS ? ` · ${res.prop.aSS} FS→SS` : ''}${res.prop.duraciones.length ? ` · ${res.prop.duraciones.length} durations shortened` : ''}`)}
               className="px-3 py-1 rounded bg-[#2B7F52] text-white font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50">
-              <Check className="w-3.5 h-3.5" /> {res?.prop.logicaActual ? 'Apply shorter durations' : 'Apply new logic'}
+              <Check className="w-3.5 h-3.5" /> {res?.prop.paralelo ? 'Apply parallel installation' : res?.prop.logicaActual ? (res.prop.quitar.length ? 'Apply changes' : 'Apply shorter durations') : 'Apply new logic'}
             </button>
           )}
         </div>
