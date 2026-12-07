@@ -912,12 +912,14 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
       return (x - y) * orden.dir || a.nombre.localeCompare(b.nombre, 'es', { numeric: true });
     }));
+    // Rubros M₃ only (sin programación ni holgura): nunca son críticos ni de la ruta más larga.
+    const verSoloMaster = (enEjecucion || filtroEstado === 'soloMaster') && filtroEstado !== 'criticas' && filtroEstado !== 'longest';
     const contiene = new Map<string, boolean>();
     const tiene = (n: Nodo): boolean => {
       if (contiene.has(n.id)) return contiene.get(n.id)!;
       const q = filtro.toLowerCase();
       const r = n.tareas.some(pasa) || n.hijos.some(tiene)
-        || (!hayFiltroUdf && (enEjecucion || filtroEstado === 'soloMaster') && !!n.soloMaster?.some(a => pasaGlobalMaster(a) && (String(a.activityId).toLowerCase().includes(q) || a.descripcion.toLowerCase().includes(q))));
+        || (!hayFiltroUdf && verSoloMaster && !!n.soloMaster?.some(a => pasaGlobalMaster(a) && (String(a.activityId).toLowerCase().includes(q) || a.descripcion.toLowerCase().includes(q))));
       contiene.set(n.id, r);
       return r;
     };
@@ -936,7 +938,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       for (const v of tareas) if (!filtrando || pasa(v)) out.push({ tipo: 'act', vt: v, nivel: n.nivel + 1 });
       // Rubros del Master que todavía no están en Primavera (sin programación): se muestran
       // también con filtros de estado; la búsqueda por texto sí los filtra.
-      if (n.soloMaster && !hayFiltroUdf && (enEjecucion || filtroEstado === 'soloMaster')) {
+      if (n.soloMaster && !hayFiltroUdf && verSoloMaster) {
         const q = filtro.toLowerCase();
         const fechaM = (a: Actividad) => minutosDeFecha(orden?.col === 'fin' ? a.finish ?? a.blFinish : a.start ?? a.blStart);
         const solo = orden ? [...n.soloMaster].sort((a, b) => {
