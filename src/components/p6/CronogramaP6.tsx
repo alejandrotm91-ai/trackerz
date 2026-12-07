@@ -781,6 +781,39 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       r.set(v.i, u);
       if (!u) sinUbic.push(v.i);
     }
+    // Sin dato propio: la ubicación dominante (≥ 90 %, al menos 5 actividades) del WBS más cercano que la tenga
+    // (p. ej. los hitos 12.4.1.x van con el capítulo 12, todo Merinos, aunque se enlacen con hitos del 16)
+    if (sinUbic.length) {
+      const cuentaWbs = new Map<string, Map<UbicFiltro, number>>();
+      for (const v of vts) {
+        const u = r.get(v.i);
+        if (!u) continue;
+        for (let id: string | undefined = v.wbs; id && !raices.has(id); id = arbolWbs.nodos.get(id)?.padre) {
+          const c = cuentaWbs.get(id) ?? cuentaWbs.set(id, new Map()).get(id)!;
+          c.set(u, (c.get(u) ?? 0) + 1);
+        }
+      }
+      const dominante = new Map<string, UbicFiltro | ''>();
+      const domDe = (id: string): UbicFiltro | '' => {
+        if (dominante.has(id)) return dominante.get(id)!;
+        let res: UbicFiltro | '' = '';
+        const c = cuentaWbs.get(id);
+        if (c) {
+          let tot = 0, mejor: UbicFiltro | '' = '', n = 0;
+          for (const [u, k] of c) { tot += k; if (k > n) { mejor = u; n = k; } }
+          if (tot >= 5 && n / tot >= 0.9) res = mejor;
+        }
+        dominante.set(id, res);
+        return res;
+      };
+      const quedan: number[] = [];
+      for (const i of sinUbic) {
+        let u: UbicFiltro | '' = '';
+        for (let id: string | undefined = vts[i]?.wbs; id && !raices.has(id) && !u; id = arbolWbs.nodos.get(id)?.padre) u = domDe(id);
+        if (u) r.set(i, u); else quedan.push(i);
+      }
+      sinUbic.length = 0; sinUbic.push(...quedan);
+    }
     if (sinUbic.length && m) {
       const vecinas = new Map<number, number[]>();
       for (const fr of m.pred.filas) {
