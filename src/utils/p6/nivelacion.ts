@@ -578,7 +578,7 @@ export function ajustarSS(m: ModeloP6, d: Diagnostico, prop: Propuesta): Propues
       if (agregar.some(x => x.aSS && (x.pred === r.pred || x.succ === r.pred || x.pred === r.succ || x.succ === r.succ))) continue;
       const prueba = agregar.slice();
       prueba[k] = { ...r, tipo: 'SS', aSS: true };
-      const res = simular(m, acts, relsPropuesta(rels, set, d, prueba), conj, new Map(prop.duraciones.map(x => [x.i, x.a])));
+      const res = simular(m, acts, relsPropuesta(rels, set, d, prueba, prop.logicaActual), conj, new Map(prop.duraciones.map(x => [x.i, x.a])));
       if (finBloque(res, g) > finBloque(actual, g) - 1440) continue;
       if (res.finConjunto > actual.finConjunto + 1 || res.finProyecto > actual.finProyecto + 1) continue;
       if (negativas(res) > negativas(actual) || peorHolgura(res) < peorHolgura(actual) - 240) continue;
@@ -605,13 +605,14 @@ export const MAX_ACORTAR = 0.3;
 /**
  * Último recurso (decisión del 7-dic-2026): cuando ni las secuencias ni los solapes SS bastan (p. ej. el flete
  * manda y la instalación empieza el día que llega el equipo), se acorta la duración de las actividades del conjunto
- * que siguen terminando después de su fin de línea base o con holgura total negativa, lo justo para terminar en su
- * línea base y llegar a holgura 0 (lo que pida más), en días enteros de su calendario y como mucho `maxPct` de su
+ * que siguen terminando después de su fin de línea base, lo justo para terminar en ella (por defecto, como lo haría
+ * el usuario a mano: «reducir los 3 días de diferencia con la línea base») o, con `conHolgura`, también lo que pida
+ * su holgura total negativa para llegar a 0 (lo que pida más), en días enteros de su calendario y como mucho `maxPct` de su
  * duración (restante si está en curso, original si no ha empezado; mínimo 1 día). Se recorren en orden de inicio:
  * acortar una que conduce a otra del conjunto también la adelanta, así se acorta lo mínimo. Cada cambio se queda
  * solo si la actividad termina antes y no empeora el fin del conjunto ni del proyecto ni la holgura.
  */
-export function acortarDuraciones(m: ModeloP6, d: Diagnostico, prop: Propuesta, maxPct = MAX_ACORTAR): Propuesta {
+export function acortarDuraciones(m: ModeloP6, d: Diagnostico, prop: Propuesta, maxPct = MAX_ACORTAR, conHolgura = false): Propuesta {
   const { acts, rels } = entradasCpm(m);
   const set = new Set(d.elementos.map(e => e.i));
   const conj = d.elementos.map(e => e.i);
@@ -628,7 +629,7 @@ export function acortarDuraciones(m: ModeloP6, d: Diagnostico, prop: Propuesta, 
       const fin = actual.fin.get(e.i), tf = actual.holgura.get(e.i);
       if (fin == null) continue;
       const pideLB = e.blFin != null && fin > e.blFin + TOL_LB ? cal.entre(e.blFin, fin) : 0;
-      const pideTF = tf != null && tf < -240 ? -tf : 0;
+      const pideTF = conHolgura && tf != null && tf < -240 ? -tf : 0;
       const pide = Math.max(pideLB, pideTF);
       if (pide <= 0) continue;
       const dur0 = acts[e.i].durRest, cur = durs.get(e.i) ?? dur0;
@@ -687,7 +688,7 @@ export function negativas(r: Resultado): number {
  * puede, el mínimo alcanzable); 2) menos actividades fuera de línea base y menos días de atraso;
  * 3) el histograma más plano; 4) antes, menos cuadrillas y más continuidad.
  */
-export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number, permitirSS = true, maxAcortar = 0): { mejor: Evaluacion | null; probadas: Evaluacion[]; objetivoAlcanzado: boolean } {
+export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number, permitirSS = true, maxAcortar = 0, acortarConHolgura = false): { mejor: Evaluacion | null; probadas: Evaluacion[]; objetivoAlcanzado: boolean } {
   const { acts } = entradasCpm(m);
   // Hasta cuántas cuadrillas probar: las actividades que la lógica actual tiene a la vez (+2), mínimo 8
   const pend = d.elementos.filter(e => conDuracion(acts[e.i])).map(e => e.i);
@@ -724,11 +725,33 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
   const lb = (e: Evaluacion) => { let x = lbDe.get(e); if (!x) { x = atrasoLB(d, e.prop.despues); lbDe.set(e, x); } return x; };
   const noPeor = (e: Evaluacion) => e.prop.despues.finConjunto <= finBase + 1 && e.prop.despues.finProyecto <= proyBase + 1
     && negativas(e.prop.despues) <= negBase && e.holgura >= holgBase - tol && lb(e).tarde.every(i => tardeBase.has(i));
+  // Último recurso: acortar duraciones (`acortarDuraciones`) sobre la mejor secuencia o, si ninguna vale la pena,
+  // sobre la lógica actual (p. ej. bombas cuyo flete manda: ninguna secuencia termina a tiempo ni recupera línea base)
+  const hb = picoYDesv(histograma(m, d, d.antes, lim));
+  const masPlano = (e: Evaluacion) => e.pico <= hb.pico - Math.max(1, 0.05 * hb.pico) || e.desv <= hb.desv - Math.max(1, 0.1 * hb.desv);
+  const recuperaLB = (e: Evaluacion) => lb(e).tarde.length < lbBase.tarde.length || lb(e).dias <= lbBase.dias - 1;
+  const mejoraHolgura = (e: Evaluacion) => negativas(e.prop.despues) < negBase || e.holgura >= holgBase + 1440 - tol;
+  const conAcortar = (prop: Propuesta, op: OpcionesPropuesta): Evaluacion | null => {
+    const p2 = acortarDuraciones(m, d, prop, maxAcortar, acortarConHolgura);
+    if (p2 === prop) return null;
+    const hist = histograma(m, d, p2.despues, lim);
+    const ev: Evaluacion = { op, prop: p2, hist, ...picoYDesv(hist), viable: false, holgura: peorHolgura(p2.despues) };
+    ev.viable = noPeor(ev) && (masPlano(ev) || recuperaLB(ev) || mejoraHolgura(ev));
+    return ev;
+  };
+  /** Solo duraciones, con las relaciones de hoy (cuando ninguna secuencia vale la pena). */
+  const soloDuraciones = () => {
+    if (!(maxAcortar > 0)) return null;
+    const ev = conAcortar(propuestaActual(d), { cuadrillas: 0, tope: Infinity });
+    if (!ev) return null;
+    probadas.push(ev);
+    return ev.viable ? { mejor: ev, probadas, objetivoAlcanzado: ev.prop.deficit.length === 0 } : null;
+  };
   // Fase 1: sin tope (lo más rápido posible) con 1…N cuadrillas
   const rapidas: Evaluacion[] = [];
   for (let n = 1; n <= maxN; n++) for (const v of variantes) rapidas.push(evaluar({ cuadrillas: n, tope: Infinity, ...v }));
   const validas = rapidas.filter(noPeor);
-  if (!validas.length) return { mejor: null, probadas, objetivoAlcanzado: false };
+  if (!validas.length) return soloDuraciones() ?? { mejor: null, probadas, objetivoAlcanzado: false };
   // Holgura alcanzable entre las válidas: déficit 0 si se puede, si no el mínimo
   const minDef = Math.min(...validas.map(e => e.prop.deficit.length));
   const mejorHolg = Math.max(...validas.filter(e => e.prop.deficit.length === minDef).map(e => e.holgura));
@@ -736,10 +759,7 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
   // Fase 2: con las combinaciones que cumplen, probar topes mensuales para aplanar el histograma
   for (const e of rapidas.filter(cumple)) for (const tope of topes.slice(1)) evaluar({ ...e.op, tope });
   // Y tiene que nivelar de verdad: pico al menos un 5 % menor o una desviación mensual claramente menor
-  const hb = picoYDesv(histograma(m, d, d.antes, lim));
-  const masPlano = (e: Evaluacion) => e.pico <= hb.pico - Math.max(1, 0.05 * hb.pico) || e.desv <= hb.desv - Math.max(1, 0.1 * hb.desv);
-  // …o recupera línea base: menos actividades tarde o al menos un día menos de atraso total
-  const recuperaLB = (e: Evaluacion) => lb(e).tarde.length < lbBase.tarde.length || lb(e).dias <= lbBase.dias - 1;
+  // (masPlano) …o recupera línea base (recuperaLB): menos actividades tarde o al menos un día menos de atraso total
   for (const e of probadas) e.viable = cumple(e) && (masPlano(e) || recuperaLB(e));
   const mejorDe = (a: Evaluacion, b: Evaluacion) => {
     // 1) La que deja menos actividades fuera de línea base y, a igualdad, menos días de atraso (> 1 día)
@@ -761,23 +781,8 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
   // Último recurso: con la mejor secuencia (o, si ninguna vale la pena, la mejor de las que cumplen), pasar a SS
   // los enlaces de cuadrilla que conducen en bloques que siguen fuera de línea base (`ajustarSS`)
   const viables = probadas.filter(e => e.viable);
-  const candidatas = viables.length ? viables : probadas.filter(cumple);
-  // Último recurso: acortar duraciones (`acortarDuraciones`) sobre la mejor secuencia o, si ninguna vale la pena,
-  // sobre la lógica actual (p. ej. bombas cuyo flete manda: ninguna secuencia recupera la línea base)
-  const mejoraHolgura = (e: Evaluacion) => negativas(e.prop.despues) < negBase || e.holgura >= holgBase + 1440 - tol;
-  const conAcortar = (prop: Propuesta, op: OpcionesPropuesta): Evaluacion | null => {
-    const p2 = acortarDuraciones(m, d, prop, maxAcortar);
-    if (p2 === prop) return null;
-    const hist = histograma(m, d, p2.despues, lim);
-    const ev: Evaluacion = { op, prop: p2, hist, ...picoYDesv(hist), viable: false, holgura: peorHolgura(p2.despues) };
-    ev.viable = noPeor(ev) && (masPlano(ev) || recuperaLB(ev) || mejoraHolgura(ev));
-    probadas.push(ev);
-    return ev;
-  };
-  if (!viables.length && maxAcortar > 0) {
-    const ev = conAcortar(propuestaActual(d), { cuadrillas: 0, tope: Infinity });
-    if (ev?.viable) return { mejor: ev, probadas, objetivoAlcanzado: ev.prop.deficit.length === 0 };
-  }
+  if (!viables.length) { const solo = soloDuraciones(); if (solo) return solo; }
+  const candidatas = viables.length ? viables : probadas.filter(e => cumple(e) && !e.prop.logicaActual);
   if (!candidatas.length) return { mejor: null, probadas, objetivoAlcanzado: false };
   const elegida = candidatas.reduce(mejorDe);
   const prop = permitirSS ? ajustarSS(m, d, elegida.prop) : elegida.prop;
@@ -791,6 +796,7 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
   }
   if (mejor && maxAcortar > 0) {
     const ev = conAcortar(mejor.prop, mejor.op);
+    if (ev) probadas.push(ev);
     if (ev?.viable) mejor = ev;
   }
   return { mejor, probadas, objetivoAlcanzado: mejor ? mejor.prop.deficit.length === 0 || minDef === 0 : false };
