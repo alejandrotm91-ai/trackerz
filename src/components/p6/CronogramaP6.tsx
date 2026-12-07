@@ -2411,14 +2411,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               )}
               <input ref={cmpFileRef} type="file" accept=".xer" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) cargarComparacion(f); e.target.value = ''; }} />
             </div>
-            <div className="w-7 h-px bg-[#C3C3C3] my-1" />
-            {([[true, '+', 'Expand All (Ctrl +)'], [false, '−', 'Collapse All (Ctrl −)']] as const).map(([abrir, signo, tt]) => (
-              <button key={signo} onClick={() => { setVista('actividades'); expandirTodo(abrir); }} title={tt}
-                className="w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border border-transparent text-[#4A4A4A] hover:bg-white/70">
-                <span className="w-[18px] h-[18px] border border-[#8C8C8C] bg-white flex items-center justify-center text-[14px] font-bold leading-none text-[#1A1A1A]">{signo}</span>
-                <span className="text-[8.5px] leading-none">{abrir ? 'Expand' : 'Collapse'}</span>
-              </button>
-            ))}
+            {/* Expand / Collapse se quitaron de la barra el 7-dic-2026 a pedido del usuario: quedan Ctrl/⌘ + «+» / «−» */}
             <div className="w-7 h-px bg-[#C3C3C3] my-1" />
             <div>
               <button id="p6-filtro" onClick={e => { setVista('actividades'); if (menuFiltro) setMenuFiltro(false); else { setPosMenu(posJunto(e.currentTarget)); setMenuFiltro(true); } }} title={`Filter · status: ${nombreFiltro(filtroEstado)}${hayFiltroUdf ? ` · ${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}` : ''}`} aria-pressed={filtroMenuActivo}
