@@ -15,7 +15,7 @@ import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } fro
 import { predecesorasConductoras } from '../../utils/p6/conductoras';
 import { holguraRelacion, type TipoRel } from '../../utils/p6/cpm';
 import { aMinutos, aTexto } from '../../utils/p6/calendario';
-import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, listaWbs, moverActividadWbs, type OpcionWbs, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
+import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, listaWbs, moverActividadWbs, relacionesDeBucles, type OpcionWbs, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
 import { guardarXerEnNube, leerXerDeNube, type MetaXer } from '../../utils/p6/xerNube';
 import { calcularUso, compacto, faseDe, periodosDeEscala, sumarTramo, type FaseUso, type LineaBaseFilas, type MedidaUso, type SerieUso } from '../../utils/p6/uso';
 import { DialogoNivelacion } from './nivelacionP6';
@@ -1070,6 +1070,15 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     const mfb = mm.finProyecto;
     const atraso = mfb != null ? Math.floor(mfb / 1440) - Math.floor(r.finTemprano / 1440) : null;
     mostrar(`Scheduled in ${Math.round(performance.now() - t0)} ms · project finish ${fCorta(r.finTemprano)}${mfb != null ? ` · Must Finish By ${fCorta(mfb)} (${atraso! >= 0 ? `${atraso} d ahead` : `${-atraso!} d late`})` : ''} · ${r.criticas.toLocaleString('en-US')} critical activities · ${r.rutaLarga.toLocaleString('en-US')} on the longest path${r.ciclos.length ? ` · ${r.ciclos.length} in logic loops` : ''}`);
+    // Bucles de lógica (decisión del 7-dic-2026): como el «Circular relationship» de P6, con sus relaciones;
+    // mientras existan, las fechas de sus actividades y de lo que cuelga de ellas no son fiables
+    if (r.bucles.length) {
+      const enBucle = r.bucles.reduce((s, b) => s + b.length, 0);
+      const rels = relacionesDeBucles(mm, r.bucles);
+      window.alert(`Circular relationships: ${r.bucles.length} logic loop(s).\n\n${rels.map((l, k) => `Loop ${k + 1}:\n  ${l.join('\n  ')}`).join('\n\n')}\n\n`
+        + `The dates of these ${enBucle} activities and of the ${Math.max(0, r.ciclos.length - enBucle)} that follow them are not reliable. `
+        + 'Remove one relationship of each loop (Relationships tab) and press F9 again.');
+    }
   }, [editable]);
 
   React.useEffect(() => {
@@ -2168,11 +2177,12 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             const mm = modelo.current;
             if (!mm || !editable) return;
             const log = [...cambios];
-            aplicarNivelacion(mm, prop, log);
+            const rechazadas = aplicarNivelacion(mm, prop, log);
             marcarCambio(log);
             programar();
             setVerNivel(false);
             mostrar(`New crew logic applied (${resumen}) and rescheduled. Review it and press Save to keep it.`);
+            if (rechazadas.length) window.alert(`${rechazadas.length} relationship(s) of the leveling were not added:\n\n${rechazadas.join('\n')}`);
           }} />
       )}
       {verCalendarios && m && <DialogoCalendarios m={m} onCerrar={() => setVerCalendarios(false)} />}

@@ -66,8 +66,47 @@ export function baseSs(p: ActividadCpm, lag: number): { base: Minutos; lag: numb
 
 export interface ResultadoCpm {
   orden: number[];
+  /** Actividades que el orden topológico no pudo colocar: las de los bucles y todo lo que cuelga de ellos. */
   ciclos: number[];
+  /** Bucles de lógica (relaciones circulares, como el «Circular relationship» de P6): cada uno, sus actividades. */
+  bucles: number[][];
   finTemprano: Minutos;
+}
+
+/**
+ * Bucles de lógica: componentes fuertemente conexas (Tarjan, sin recursión) con más de una actividad.
+ * Con un bucle las fechas de sus actividades y de todo lo que cuelga de ellas no son fiables (P6 no programa).
+ */
+export function buclesLogica(n: number, rels: { pred: number; succ: number }[]): number[][] {
+  const succs: number[][] = Array.from({ length: n }, () => []);
+  for (const r of rels) if (r.pred !== r.succ) succs[r.pred].push(r.succ);
+  const indice = new Int32Array(n).fill(-1), bajo = new Int32Array(n), enPila = new Uint8Array(n);
+  const pila: number[] = [], out: number[][] = [];
+  let k = 0;
+  for (let v0 = 0; v0 < n; v0++) {
+    if (indice[v0] >= 0) continue;
+    const llamadas: [number, number][] = [[v0, 0]];
+    indice[v0] = bajo[v0] = k++; pila.push(v0); enPila[v0] = 1;
+    while (llamadas.length) {
+      const tope = llamadas[llamadas.length - 1];
+      const [v, j] = tope;
+      if (j < succs[v].length) {
+        tope[1]++;
+        const w = succs[v][j];
+        if (indice[w] < 0) { indice[w] = bajo[w] = k++; pila.push(w); enPila[w] = 1; llamadas.push([w, 0]); }
+        else if (enPila[w]) bajo[v] = Math.min(bajo[v], indice[w]);
+        continue;
+      }
+      llamadas.pop();
+      if (llamadas.length) { const u = llamadas[llamadas.length - 1][0]; bajo[u] = Math.min(bajo[u], bajo[v]); }
+      if (bajo[v] === indice[v]) {
+        const comp: number[] = [];
+        for (;;) { const w = pila.pop()!; enPila[w] = 0; comp.push(w); if (w === v) break; }
+        if (comp.length > 1) out.push(comp);
+      }
+    }
+  }
+  return out;
 }
 
 const esHitoInicio = (a: ActividadCpm) => a.tipo === 'TT_Mile';
@@ -276,7 +315,7 @@ export function programar(acts: ActividadCpm[], rels: Rel[], op: OpcionesCpm): R
     a.FFl = Math.max(0, ff);
   }
 
-  return { orden, ciclos, finTemprano };
+  return { orden, ciclos, bucles: ciclos.length ? buclesLogica(n, rels) : [], finTemprano };
 }
 
 /**

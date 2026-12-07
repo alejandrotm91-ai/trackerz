@@ -110,6 +110,45 @@ export function editarActividad(m: ModeloP6, i: number, e: EdicionActividad, log
 }
 
 /** Agrega una relación lógica. Devuelve un mensaje de error si no se puede. */
+/** Cadena de relaciones de la actividad `desde` a `hasta` (índices de TASK, incluidos los dos), o null si no la hay. */
+export function caminoLogico(m: ModeloP6, desde: number, hasta: number): number[] | null {
+  const p = m.pred;
+  const succs = new Map<number, number[]>();
+  for (const f of p.filas) {
+    const a = m.porId.get(celda(p, f, 'pred_task_id')), b = m.porId.get(celda(p, f, 'task_id'));
+    if (a === undefined || b === undefined) continue;
+    (succs.get(a) ?? succs.set(a, []).get(a)!).push(b);
+  }
+  const previo = new Map<number, number>([[desde, -1]]);
+  for (let k = 0, cola = [desde]; k < cola.length; k++) {
+    const x = cola[k];
+    if (x === hasta) {
+      const camino: number[] = [];
+      for (let y = x; y >= 0; y = previo.get(y)!) camino.unshift(y);
+      return camino;
+    }
+    for (const y of succs.get(x) ?? []) if (!previo.has(y)) { previo.set(y, x); cola.push(y); }
+  }
+  return null;
+}
+
+/** Relaciones de cada bucle de lógica («pred → succ TIPO lag h»), para avisar como el «Circular relationship» de P6. */
+export function relacionesDeBucles(m: ModeloP6, bucles: number[][]): string[][] {
+  const t = m.task, p = m.pred;
+  const cod = (i: number) => celda(t, t.filas[i], 'task_code');
+  return bucles.map(b => {
+    const dentro = new Set(b);
+    const out: string[] = [];
+    for (const f of p.filas) {
+      const a = m.porId.get(celda(p, f, 'pred_task_id')), s = m.porId.get(celda(p, f, 'task_id'));
+      if (a === undefined || s === undefined || !dentro.has(a) || !dentro.has(s)) continue;
+      const lag = Number(celda(p, f, 'lag_hr_cnt')) || 0;
+      out.push(`${cod(a)} → ${cod(s)} ${celda(p, f, 'pred_type').replace('PR_', '')}${lag ? ` ${lag > 0 ? '+' : ''}${num(lag)}h` : ''}`);
+    }
+    return out;
+  });
+}
+
 export function agregarRelacion(m: ModeloP6, predCodigo: string, succIdx: number, tipo: string, lagHoras: number, log: Cambio[]): string | null {
   const t = m.task, p = m.pred;
   const predIdx = t.filas.findIndex(f => celda(t, f, 'task_code').toLowerCase() === predCodigo.trim().toLowerCase());
@@ -118,6 +157,9 @@ export function agregarRelacion(m: ModeloP6, predCodigo: string, succIdx: number
   const predId = celda(t, t.filas[predIdx], 'task_id');
   const succId = celda(t, t.filas[succIdx], 'task_id');
   if (p.filas.some(f => celda(p, f, 'pred_task_id') === predId && celda(p, f, 'task_id') === succId)) return 'That relationship already exists.';
+  // Como P6: no se admite una relación circular (la sucesora ya conduce, por alguna cadena, a la predecesora)
+  const ciclo = caminoLogico(m, succIdx, predIdx);
+  if (ciclo) return `Circular relationship: ${[...ciclo, succIdx].map(i => celda(t, t.filas[i], 'task_code')).join(' → ')}. Not added.`;
   const maxId = p.filas.reduce((mx, f) => Math.max(mx, Number(celda(p, f, 'task_pred_id')) || 0), 0);
   const proj = celda(t, t.filas[succIdx], 'proj_id');
   const fila = p.campos.map(() => '');

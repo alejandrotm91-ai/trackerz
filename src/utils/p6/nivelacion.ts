@@ -718,13 +718,16 @@ export function lagALineaBase(m: ModeloP6, d: Diagnostico, prop: Propuesta): Pro
     const inicioObj = calB.sumar(e.blFin!, -dur, 'inicio');
     // Enlace candidato: el de cuadrilla actual o, si no hay, el interno que había antes (la anterior que termina más tarde)
     const kCrew = agregar.findIndex(r => r.motivo === 'crew' && r.succ === e.i);
-    let preds = kCrew >= 0 ? [agregar[kCrew].pred] : (antesDe.get(e.i) ?? []).filter(a => !agregar.some(r => r.pred === e.i && r.succ === a));
+    // Lo que ya alcanza esta actividad con la lógica propuesta: un enlace nuevo desde ahí cerraría un bucle
+    const sucs = new Map<number, number[]>();
+    for (const r of relsPropuesta(rels, set, d, agregar, la)) (sucs.get(r.pred) ?? sucs.set(r.pred, []).get(r.pred)!).push(r.succ);
+    const alcanza = new Set<number>([e.i]);
+    for (const pila = [e.i]; pila.length;) for (const x of sucs.get(pila.pop()!) ?? []) if (!alcanza.has(x)) { alcanza.add(x); pila.push(x); }
+    // (decisión del 7-dic-2026: el enlace interno de antes también se comprueba; volver a ponerlo junto al de
+    // cuadrilla dejó el bucle 13.2.9.F → 13.2.69.F → 13.2.70.F → 13.2.9.F y F9 no empujaba 17.1 ni AC7)
+    let preds = kCrew >= 0 ? [agregar[kCrew].pred] : (antesDe.get(e.i) ?? []).filter(a => !alcanza.has(a) && !agregar.some(r => r.pred === e.i && r.succ === a));
     if (!preds.length) {
       // Sin enlace: otra del conjunto que empiece antes del inicio buscado, sin ciclo (no alcanzable desde esta)
-      const sucs = new Map<number, number[]>();
-      for (const r of relsPropuesta(rels, set, d, agregar, la)) (sucs.get(r.pred) ?? sucs.set(r.pred, []).get(r.pred)!).push(r.succ);
-      const alcanza = new Set<number>([e.i]);
-      for (const pila = [e.i]; pila.length;) for (const x of sucs.get(pila.pop()!) ?? []) if (!alcanza.has(x)) { alcanza.add(x); pila.push(x); }
       // (con la lógica actual, sin duplicar un enlace que ya existe entre las dos)
       preds = conj.filter(a => !alcanza.has(a) && conDuracion(acts[a]) && (actual.ini.get(a) ?? Infinity) <= inicioObj
         && !(la && rels.some(r => r.pred === a && r.succ === e.i)));
@@ -1000,16 +1003,22 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
 }
 
 /** Escribe la propuesta en el modelo: quita los enlaces internos y crea las cadenas de cuadrilla. */
-export function aplicarNivelacion(m: ModeloP6, prop: Propuesta, log: Cambio[]) {
+export function aplicarNivelacion(m: ModeloP6, prop: Propuesta, log: Cambio[]): string[] {
   const t = m.task;
   const cod = (i: number) => celda(t, t.filas[i], 'task_code');
+  const rechazadas: string[] = [];
   for (const k of [...prop.quitar].sort((a, b) => b - a)) eliminarRelacion(m, k, log);
-  for (const r of prop.agregar) agregarRelacion(m, cod(r.pred), r.succ, r.tipo, Math.round(r.lag / 60 * 100) / 100, log);
+  // `agregarRelacion` no deja crear una relación circular: se devuelve el motivo
+  for (const r of prop.agregar) {
+    const err = agregarRelacion(m, cod(r.pred), r.succ, r.tipo, Math.round(r.lag / 60 * 100) / 100, log);
+    if (err) rechazadas.push(`${cod(r.pred)} → ${cod(r.succ)}: ${err}`);
+  }
   // Duraciones acortadas (horas): la original si no ha empezado, la restante si está en curso
   for (const x of prop.duraciones) {
     const h = Math.round(x.a / 60 * 100) / 100;
     editarActividad(m, x.i, celda(t, t.filas[x.i], 'status_code') === 'TK_NotStart' ? { durOriginal: h } : { durRestante: h }, log);
   }
+  return rechazadas;
 }
 
 /** Unidades restantes por período según las fechas dadas (reparto en el calendario de cada actividad). */
