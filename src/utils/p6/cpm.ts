@@ -184,11 +184,14 @@ export function programar(acts: ActividadCpm[], rels: Rel[], op: OpcionesCpm): R
       if (r.tipo === 'FS') fin = Math.max(fin, a.cal.sumar(sIni, -r.lag, 'fin'));
       if (r.tipo === 'FF') fin = Math.max(fin, a.cal.sumar(s.EF!, -r.lag, 'fin'));
     }
-    if (fin !== -Infinity) {
-      a.EF = Math.max(a.ES!, a.cal.aFin(fin));
-      if (a.EF > finTemprano) finTemprano = a.EF;
-    }
+    if (fin !== -Infinity) a.EF = Math.max(a.ES!, a.cal.aFin(fin));
   }
+  // Fin temprano del proyecto con los LOE ya ajustados (decisión del 7-dic-2026): en la pasada hacia adelante un LOE
+  // toma su duración guardada y puede pasar del fin real del proyecto; si se quedaba ese valor, ninguna actividad
+  // terminaba en el «fin temprano» y la ruta más larga salía vacía (XER del 7-dic: AC12 llevaba el fin al 03-dic-27
+  // 08:00 cuando todo termina el 02-dic-27 16:00)
+  finTemprano = DD;
+  for (const a of acts) if (a.estado !== 'Terminada' && a.EF != null && a.EF > finTemprano) finTemprano = a.EF;
 
   // ── Pasada hacia atrás ──
   const finProy = op.finProyecto ?? finTemprano;
@@ -326,11 +329,13 @@ export function rutaMasLarga(acts: ActividadCpm[], rels: Rel[], finTemprano: Min
   const pila: number[] = [];
   // Las «As Late As Possible» no marcan el fin: su fecha sale de las tardías (sin sucesoras, la del fin del proyecto),
   // no las conduce nada; si se tomaran como origen, la ruta más larga cambiaría según haya o no «Must Finish By».
-  acts.forEach((a, i) => { if (a.estado !== 'Terminada' && a.EF === finTemprano && a.restriccion?.tipo !== 'CS_ALAP') { en.add(i); pila.push(i); } });
+  // Los LOE tampoco (decisión del 7-dic-2026): su fin lo ponen sus sucesoras y lo que conduce su INICIO no lleva al fin
+  // del proyecto (con el XER del 7-dic, AC12 arrastraba AC6, 6.Fin, tuberías aéreas… con 94–97 d de holgura)
+  acts.forEach((a, i) => { if (a.estado !== 'Terminada' && a.EF === finTemprano && a.restriccion?.tipo !== 'CS_ALAP' && !esLoe(a)) { en.add(i); pila.push(i); } });
   while (pila.length) {
     const i = pila.pop()!;
     for (const r of predsConduc[i]) {
-      if (acts[r.pred].estado === 'Terminada' || en.has(r.pred)) continue;
+      if (acts[r.pred].estado === 'Terminada' || esLoe(acts[r.pred]) || en.has(r.pred)) continue;
       en.add(r.pred);
       pila.push(r.pred);
     }
