@@ -22,7 +22,7 @@
 import { celda } from './xer';
 import { entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } from './modelo';
 import { programar, type ActividadCpm, type Rel } from './cpm';
-import { agregarRelacion, eliminarRelacion, type Cambio } from './edicion';
+import { agregarRelacion, editarActividad, eliminarRelacion, type Cambio } from './edicion';
 import { repartir } from './uso';
 
 export interface ElementoNivel {
@@ -117,6 +117,13 @@ export interface Propuesta {
   sinLlegada: number;
   /** Enlaces de cuadrilla FS pasados a SS (último recurso, `ajustarSS`). */
   aSS: number;
+  /**
+   * Duraciones acortadas como último recurso (`acortarDuraciones`): duración restante (la original si no ha
+   * empezado) antes y después, en minutos de trabajo.
+   */
+  duraciones: { i: number; de: number; a: number }[];
+  /** Sin nueva lógica de cuadrillas: se mantienen las relaciones actuales (solo se acortan duraciones). */
+  logicaActual?: boolean;
 }
 
 /**
@@ -197,8 +204,8 @@ const ACTIVA = (a: ActividadCpm) => a.estado !== 'Terminada';
 const conDuracion = (a: ActividadCpm) => ACTIVA(a) && a.durRest > 0;
 
 /** Programa el modelo con la lista de relaciones dada (sin escribir nada). */
-function simular(m: ModeloP6, acts: ActividadCpm[], rels: Rel[], conjunto: number[]): Resultado {
-  const copia = acts.map(a => ({ ...a, ES: undefined, EF: undefined, LS: undefined, LF: undefined, TF: undefined, FFl: undefined, inicioSS: undefined, lagConsumido: undefined }));
+function simular(m: ModeloP6, acts: ActividadCpm[], rels: Rel[], conjunto: number[], durs?: Map<number, number>): Resultado {
+  const copia = acts.map((a, k) => ({ ...a, durRest: durs?.get(k) ?? a.durRest, ES: undefined, EF: undefined, LS: undefined, LF: undefined, TF: undefined, FFl: undefined, inicioSS: undefined, lagConsumido: undefined }));
   const res = programar(copia, rels, { fechaDatos: m.fechaDatos, finProyecto: m.finProyecto, lagSsDesdeInicioTemprano: lagSsDesdeInicioTemprano(m) });
   const ini = new Map<number, number>(), fin = new Map<number, number>(), holgura = new Map<number, number | null>();
   let finConjunto = -Infinity;
@@ -521,11 +528,12 @@ export function proponer(m: ModeloP6, d: Diagnostico, op: OpcionesPropuesta): Pr
   const abiertas = d.elementos.map(e => e.i).filter(i => ACTIVA(acts[i]) && !conSucc.has(i));
   // Las fechas de cada cuadrilla son las de la programación con la nueva lógica (entre bloques no hay enlace)
   for (const sec of secuencias) for (const x of sec) { x.ini = despues.ini.get(x.i) ?? x.ini; x.fin = despues.fin.get(x.i) ?? x.fin; }
-  return { cuadrillas, tope, secuencias, quitar: d.internos, agregar, omitidos, abiertas, despues, sinArrastre, deficit: deficitHolgura(d, despues), otroBloque, sinLlegada, aSS: 0 };
+  return { cuadrillas, tope, secuencias, quitar: d.internos, agregar, omitidos, abiertas, despues, sinArrastre, deficit: deficitHolgura(d, despues), otroBloque, sinLlegada, aSS: 0, duraciones: [] };
 }
 
 /** Relaciones con que se programa una propuesta: las externas, los cierres previos y los enlaces de cuadrilla. */
-function relsPropuesta(rels: Rel[], set: Set<number>, d: Diagnostico, agregar: NuevaRel[]): Rel[] {
+function relsPropuesta(rels: Rel[], set: Set<number>, d: Diagnostico, agregar: NuevaRel[], logicaActual = false): Rel[] {
+  if (logicaActual) return rels;
   return [...rels.filter(r => !(set.has(r.pred) && set.has(r.succ))), ...d.cierres,
     ...agregar.filter(r => r.motivo !== 'close').map(r => ({ pred: r.pred, succ: r.succ, tipo: r.tipo, lag: r.lag }))];
 }
@@ -570,7 +578,7 @@ export function ajustarSS(m: ModeloP6, d: Diagnostico, prop: Propuesta): Propues
       if (agregar.some(x => x.aSS && (x.pred === r.pred || x.succ === r.pred || x.pred === r.succ || x.succ === r.succ))) continue;
       const prueba = agregar.slice();
       prueba[k] = { ...r, tipo: 'SS', aSS: true };
-      const res = simular(m, acts, relsPropuesta(rels, set, d, prueba), conj);
+      const res = simular(m, acts, relsPropuesta(rels, set, d, prueba), conj, new Map(prop.duraciones.map(x => [x.i, x.a])));
       if (finBloque(res, g) > finBloque(actual, g) - 1440) continue;
       if (res.finConjunto > actual.finConjunto + 1 || res.finProyecto > actual.finProyecto + 1) continue;
       if (negativas(res) > negativas(actual) || peorHolgura(res) < peorHolgura(actual) - 240) continue;
@@ -583,6 +591,64 @@ export function ajustarSS(m: ModeloP6, d: Diagnostico, prop: Propuesta): Propues
   if (!n) return prop;
   const secuencias = prop.secuencias.map(sec => sec.map(x => ({ i: x.i, ini: actual.ini.get(x.i) ?? x.ini, fin: actual.fin.get(x.i) ?? x.fin })));
   return { ...prop, agregar, despues: actual, secuencias, deficit: deficitHolgura(d, actual), aSS: n };
+}
+
+/** La lógica actual como propuesta (sin cambiar relaciones), para acortar duraciones sin resecuenciar. */
+export function propuestaActual(d: Diagnostico): Propuesta {
+  return { cuadrillas: 0, tope: Infinity, secuencias: [], quitar: [], agregar: [], omitidos: [], abiertas: [], despues: d.antes, sinArrastre: 0,
+    deficit: deficitHolgura(d, d.antes), otroBloque: 0, sinLlegada: 0, aSS: 0, duraciones: [], logicaActual: true };
+}
+
+/** Por defecto, cuánto se puede acortar como máximo la duración de una actividad (fracción de la que tiene). */
+export const MAX_ACORTAR = 0.3;
+
+/**
+ * Último recurso (decisión del 7-dic-2026): cuando ni las secuencias ni los solapes SS bastan (p. ej. el flete
+ * manda y la instalación empieza el día que llega el equipo), se acorta la duración de las actividades del conjunto
+ * que siguen terminando después de su fin de línea base o con holgura total negativa, lo justo para terminar en su
+ * línea base y llegar a holgura 0 (lo que pida más), en días enteros de su calendario y como mucho `maxPct` de su
+ * duración (restante si está en curso, original si no ha empezado; mínimo 1 día). Se recorren en orden de inicio:
+ * acortar una que conduce a otra del conjunto también la adelanta, así se acorta lo mínimo. Cada cambio se queda
+ * solo si la actividad termina antes y no empeora el fin del conjunto ni del proyecto ni la holgura.
+ */
+export function acortarDuraciones(m: ModeloP6, d: Diagnostico, prop: Propuesta, maxPct = MAX_ACORTAR): Propuesta {
+  const { acts, rels } = entradasCpm(m);
+  const set = new Set(d.elementos.map(e => e.i));
+  const conj = d.elementos.map(e => e.i);
+  const relsP = relsPropuesta(rels, set, d, prop.agregar, prop.logicaActual);
+  const durs = new Map(prop.duraciones.map(x => [x.i, x.a]));
+  let actual = prop.duraciones.length ? simular(m, acts, relsP, conj, durs) : prop.despues;
+  let n = 0;
+  for (let pasada = 0; pasada < 4; pasada++) {
+    let cambio = false;
+    const orden = d.elementos.filter(e => conDuracion(acts[e.i]) && actual.holgura.has(e.i))
+      .sort((a, b) => (actual.ini.get(a.i) ?? 0) - (actual.ini.get(b.i) ?? 0));
+    for (const e of orden) {
+      const cal = acts[e.i].cal, dia = cal.horasDia * 60;
+      const fin = actual.fin.get(e.i), tf = actual.holgura.get(e.i);
+      if (fin == null) continue;
+      const pideLB = e.blFin != null && fin > e.blFin + TOL_LB ? cal.entre(e.blFin, fin) : 0;
+      const pideTF = tf != null && tf < -240 ? -tf : 0;
+      const pide = Math.max(pideLB, pideTF);
+      if (pide <= 0) continue;
+      const dur0 = acts[e.i].durRest, cur = durs.get(e.i) ?? dur0;
+      const piso = Math.max(dia, Math.ceil((dur0 * (1 - maxPct)) / dia - 1e-6) * dia);
+      const nuevo = Math.max(piso, cur - Math.ceil(pide / dia - 1e-6) * dia);
+      if (nuevo >= cur) continue;
+      const prueba = new Map(durs).set(e.i, nuevo);
+      const res = simular(m, acts, relsP, conj, prueba);
+      if ((res.fin.get(e.i) ?? Infinity) > fin - dia / 2) continue;
+      if (res.finConjunto > actual.finConjunto + 1 || res.finProyecto > actual.finProyecto + 1) continue;
+      if (negativas(res) > negativas(actual) || peorHolgura(res) < peorHolgura(actual) - 240) continue;
+      durs.set(e.i, nuevo); actual = res; n++; cambio = true;
+    }
+    if (!cambio) break;
+  }
+  if (!n) return prop;
+  const duraciones = [...durs].map(([i, a]) => ({ i, de: acts[i].durRest, a })).filter(x => x.a < x.de)
+    .sort((a, b) => (actual.ini.get(a.i) ?? 0) - (actual.ini.get(b.i) ?? 0));
+  const secuencias = prop.secuencias.map(sec => sec.map(x => ({ i: x.i, ini: actual.ini.get(x.i) ?? x.ini, fin: actual.fin.get(x.i) ?? x.fin })));
+  return { ...prop, despues: actual, secuencias, deficit: deficitHolgura(d, actual), duraciones };
 }
 
 /** Peor holgura total (en minutos de trabajo) de las actividades pendientes del conjunto. */
@@ -621,7 +687,7 @@ export function negativas(r: Resultado): number {
  * puede, el mínimo alcanzable); 2) menos actividades fuera de línea base y menos días de atraso;
  * 3) el histograma más plano; 4) antes, menos cuadrillas y más continuidad.
  */
-export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number, permitirSS = true): { mejor: Evaluacion | null; probadas: Evaluacion[]; objetivoAlcanzado: boolean } {
+export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number, permitirSS = true, maxAcortar = 0): { mejor: Evaluacion | null; probadas: Evaluacion[]; objetivoAlcanzado: boolean } {
   const { acts } = entradasCpm(m);
   // Hasta cuántas cuadrillas probar: las actividades que la lógica actual tiene a la vez (+2), mínimo 8
   const pend = d.elementos.filter(e => conDuracion(acts[e.i])).map(e => e.i);
@@ -696,6 +762,22 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
   // los enlaces de cuadrilla que conducen en bloques que siguen fuera de línea base (`ajustarSS`)
   const viables = probadas.filter(e => e.viable);
   const candidatas = viables.length ? viables : probadas.filter(cumple);
+  // Último recurso: acortar duraciones (`acortarDuraciones`) sobre la mejor secuencia o, si ninguna vale la pena,
+  // sobre la lógica actual (p. ej. bombas cuyo flete manda: ninguna secuencia recupera la línea base)
+  const mejoraHolgura = (e: Evaluacion) => negativas(e.prop.despues) < negBase || e.holgura >= holgBase + 1440 - tol;
+  const conAcortar = (prop: Propuesta, op: OpcionesPropuesta): Evaluacion | null => {
+    const p2 = acortarDuraciones(m, d, prop, maxAcortar);
+    if (p2 === prop) return null;
+    const hist = histograma(m, d, p2.despues, lim);
+    const ev: Evaluacion = { op, prop: p2, hist, ...picoYDesv(hist), viable: false, holgura: peorHolgura(p2.despues) };
+    ev.viable = noPeor(ev) && (masPlano(ev) || recuperaLB(ev) || mejoraHolgura(ev));
+    probadas.push(ev);
+    return ev;
+  };
+  if (!viables.length && maxAcortar > 0) {
+    const ev = conAcortar(propuestaActual(d), { cuadrillas: 0, tope: Infinity });
+    if (ev?.viable) return { mejor: ev, probadas, objetivoAlcanzado: ev.prop.deficit.length === 0 };
+  }
   if (!candidatas.length) return { mejor: null, probadas, objetivoAlcanzado: false };
   const elegida = candidatas.reduce(mejorDe);
   const prop = permitirSS ? ajustarSS(m, d, elegida.prop) : elegida.prop;
@@ -707,6 +789,10 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
     probadas.push(ev);
     if (ev.viable) mejor = ev;
   }
+  if (mejor && maxAcortar > 0) {
+    const ev = conAcortar(mejor.prop, mejor.op);
+    if (ev?.viable) mejor = ev;
+  }
   return { mejor, probadas, objetivoAlcanzado: mejor ? mejor.prop.deficit.length === 0 || minDef === 0 : false };
 }
 
@@ -716,6 +802,11 @@ export function aplicarNivelacion(m: ModeloP6, prop: Propuesta, log: Cambio[]) {
   const cod = (i: number) => celda(t, t.filas[i], 'task_code');
   for (const k of [...prop.quitar].sort((a, b) => b - a)) eliminarRelacion(m, k, log);
   for (const r of prop.agregar) agregarRelacion(m, cod(r.pred), r.succ, r.tipo, Math.round(r.lag / 60 * 100) / 100, log);
+  // Duraciones acortadas (horas): la original si no ha empezado, la restante si está en curso
+  for (const x of prop.duraciones) {
+    const h = Math.round(x.a / 60 * 100) / 100;
+    editarActividad(m, x.i, celda(t, t.filas[x.i], 'status_code') === 'TK_NotStart' ? { durOriginal: h } : { durRestante: h }, log);
+  }
 }
 
 /** Unidades restantes por período según las fechas dadas (reparto en el calendario de cada actividad). */
