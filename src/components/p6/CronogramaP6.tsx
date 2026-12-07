@@ -927,8 +927,36 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     anclarFechaDatos.current = true;
     setPx(3);
   };
+  // Ancho de los meses arrastrando la cabecera del Gantt (izquierda = más estrechos, derecha = más anchos);
+  // la fecha bajo el cursor queda fija y no se vuelve a la fecha de datos
+  const pxManual = React.useRef<number | null>(null);
+  const scrollTrasEscala = React.useRef<number | null>(null);
+  const empezarEscala = (e: React.MouseEvent) => {
+    const el = scroller.current;
+    if (e.button !== 0 || !el) return;
+    e.preventDefault();
+    const px0 = px, x0 = e.clientX;
+    const vx = e.clientX - el.getBoundingClientRect().left;
+    const dias = (el.scrollLeft + vx - ANCHO_IZQ) / px0;
+    const mover = (ev: MouseEvent) => {
+      const nuevo = Math.round(Math.min(40, Math.max(0.15, px0 * Math.exp((ev.clientX - x0) / 200))) * 1000) / 1000;
+      pxManual.current = nuevo;
+      scrollTrasEscala.current = Math.max(0, ANCHO_IZQ + dias * nuevo - vx);
+      setPx(nuevo);
+    };
+    const soltar = () => {
+      window.removeEventListener('mousemove', mover); window.removeEventListener('mouseup', soltar);
+      document.body.style.cursor = ''; document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'ew-resize'; document.body.style.userSelect = 'none';
+    window.addEventListener('mousemove', mover); window.addEventListener('mouseup', soltar);
+  };
+  React.useLayoutEffect(() => {
+    if (scrollTrasEscala.current != null && scroller.current) { scroller.current.scrollLeft = scrollTrasEscala.current; scrollTrasEscala.current = null; }
+  }, [px]);
   // Al abrir (y al cambiar la escala), mostrar la zona de la fecha de datos
   React.useEffect(() => {
+    if (pxManual.current === px) return; // escala ajustada arrastrando los meses: no mover la vista
     if (estadoCarga === 'listo' && vista === 'actividades' && modelo.current) {
       const id = window.setTimeout(() => {
         if (anclarFechaDatos.current) { anclarFechaDatos.current = false; ponerFechaDatosIzq(); }
@@ -938,6 +966,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     }
   }, [estadoCarga, vista, px, verFecha, ponerFechaDatosIzq]);
   const anchoGantt = Math.max(400, xDe(rango.hasta));
+  // Botón de escala que corresponde a la anchura actual (los períodos de Activity Usage siguen los mismos umbrales)
+  const bandaEscala = px >= 8 ? 8 : px >= 3 ? 3 : px >= 1 ? 1 : 0.4;
   const meses = React.useMemo(() => {
     const out: { t: number; etq: string; anio: number; mes: number }[] = [];
     const d = new Date(rango.desde * 60000);
@@ -2476,7 +2506,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                 <div className="ml-auto flex items-center gap-1 text-[#5A6A74]">
                   Timescale
                   {[[0.4, 'Years'], [1, 'Quarters'], [3, 'Months'], [8, 'Weeks']].map(([v, l]) => (
-                    <button key={String(v)} onClick={() => setPx(v as number)} className={`px-2 py-1 rounded cursor-pointer ${px === v ? 'bg-[#312E81] text-white' : 'hover:bg-[#F5F8F9]'}`}>{l}</button>
+                    <button key={String(v)} onClick={() => setPx(v as number)}
+                      title={px === v ? undefined : `${l} · drag the months of the Gantt header to adjust their width`}
+                      className={`px-2 py-1 rounded cursor-pointer ${px === v ? 'bg-[#312E81] text-white' : bandaEscala === v ? 'bg-[#EEF0FB] text-[#312E81] ring-1 ring-[#C9CDEB]' : 'hover:bg-[#F5F8F9]'}`}>{l}</button>
                   ))}
                 </div>
               </>
@@ -2547,13 +2579,14 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                       ))}
                       </div>
                     </div>
-                    <div className="relative" style={{ width: anchoGantt }}>
+                    <div id="p6-escala-meses" className="relative cursor-ew-resize select-none" style={{ width: anchoGantt }} onMouseDown={empezarEscala}
+                      title={`Drag left / right to narrow / widen the months (${Math.round(px * 30.4)} px per month)`}>
                       {meses.map(mo => (mo.mes === 0 || mo === meses[0]) && (
                         <div key={`a${mo.t}`} className="absolute top-0.5 text-[10px] font-bold text-[#14212A]" style={{ left: xDe(mo.t) + 2 }}>{mo.anio}</div>
                       ))}
                       {meses.map(mo => (
                         <div key={mo.t} className="absolute bottom-0 h-3.5 border-l border-[#D5DEE2] text-[9px] pl-0.5 text-[#5A6A74]" style={{ left: xDe(mo.t) }}>
-                          {px >= 3 || (px >= 1 && mo.mes % 3 === 0) ? mo.etq : ''}
+                          {px * 30.4 >= 20 || (px * 91 >= 20 && mo.mes % 3 === 0) ? mo.etq : ''}
                         </div>
                       ))}
                     </div>
