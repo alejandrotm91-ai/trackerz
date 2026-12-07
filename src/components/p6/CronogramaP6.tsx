@@ -756,25 +756,55 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     }
     return true;
   }), [condUdf, udfFiltroVals]);
-  /** Ubicación de cada actividad (Merinos / Progreso / Guayacanes): su clasificación (XER o Master);
-   *  si no tiene, el nombre de sus WBS en el XER (p. ej. «P16-Construccion EB Progreso»). */
+  /** Ubicación de cada actividad (Merinos / Progreso / Guayacanes):
+   *  1) su clasificación (XER o Master; «Hito», vacío o «0» no cuentan);
+   *  2) si no tiene, el WBS MÁS ALTO bajo el proyecto que nombra una ubicación (p. ej. «16 Construccion de la
+   *     EB Progreso» manda sobre «Linea de Impulsion Los Merinos (predio EB-Progreso)»); el nodo del proyecto
+   *     («PTAR Merinos & EB Progreso») no cuenta;
+   *  3) si tampoco, la más repetida entre sus relacionadas (hitos sueltos, en cadena), como los ubica la Constructiva. */
   const ubicDeAct = React.useMemo(() => {
     const r = new Map<number, UbicFiltro | ''>();
     if (!ubicG.length) return r;
+    const raices = new Set(arbolWbs.raices.map(n => n.id));
     const porWbs = new Map<string, UbicFiltro | ''>();
     const deWbs = (id: string): UbicFiltro | '' => {
       if (porWbs.has(id)) return porWbs.get(id)!;
       const n = arbolWbs.nodos.get(id);
-      const u = !n ? '' : (claveUbicacion(n.nombre) || (n.padre ? deWbs(n.padre) : ''));
+      let u: UbicFiltro | '' = '';
+      if (n && !raices.has(id)) u = (n.padre ? deWbs(n.padre) : '') || claveUbicacion(n.nombre);
       porWbs.set(id, u);
       return u;
     };
+    const sinUbic: number[] = [];
     for (const v of vts) {
-      const u = claveUbicacion(valorCampo(idxMaster.get(v.cod), 'ubicacion', clasifXer.get(v.cod)));
-      r.set(v.i, u || deWbs(v.wbs));
+      const u = claveUbicacion(valorCampo(idxMaster.get(v.cod), 'ubicacion', clasifXer.get(v.cod))) || deWbs(v.wbs);
+      r.set(v.i, u);
+      if (!u) sinUbic.push(v.i);
+    }
+    if (sinUbic.length && m) {
+      const vecinas = new Map<number, number[]>();
+      for (const fr of m.pred.filas) {
+        const s0 = m.porId.get(celda(m.pred, fr, 'task_id')), p0 = m.porId.get(celda(m.pred, fr, 'pred_task_id'));
+        if (s0 === undefined || p0 === undefined) continue;
+        (vecinas.get(p0) ?? vecinas.set(p0, []).get(p0)!).push(s0);
+        (vecinas.get(s0) ?? vecinas.set(s0, []).get(s0)!).push(p0);
+      }
+      let pendientes = sinUbic;
+      for (let vuelta = 0; vuelta < 8 && pendientes.length; vuelta++) {
+        const quedan: number[] = [];
+        for (const i of pendientes) {
+          const cuenta = new Map<UbicFiltro, number>();
+          for (const j of vecinas.get(i) ?? []) { const u = r.get(j); if (u) cuenta.set(u, (cuenta.get(u) ?? 0) + 1); }
+          let mejor: UbicFiltro | '' = '', n = 0;
+          for (const [u, c] of cuenta) if (c > n) { mejor = u; n = c; }
+          if (mejor) r.set(i, mejor); else quedan.push(i);
+        }
+        if (quedan.length === pendientes.length) break;
+        pendientes = quedan;
+      }
     }
     return r;
-  }, [ubicG.length > 0, vts, idxMaster, clasifXer, arbolWbs]);
+  }, [ubicG.length > 0, vts, idxMaster, clasifXer, arbolWbs, m]);
   const fasesSet = React.useMemo(() => new Set(fasesG), [fasesG]);
   const ubicSet = React.useMemo(() => new Set(ubicG), [ubicG]);
   const faseCache = React.useMemo(() => new Map<number, FaseUso>(), [m, version]);
