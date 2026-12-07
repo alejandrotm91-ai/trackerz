@@ -956,9 +956,19 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     el.scrollLeft = Math.max(0, ((mm.fechaDatos - rango.desde) / 1440) * px - 6);
   }, [rango, px]);
   const ganttDesdeFechaDatos = () => {
-    if (px === 3) { ponerFechaDatosIzq(); return; }
+    // Meses comprimidos para que quepa de la fecha de datos al fin de la última barra (actividades que pasan los filtros)
+    const el = scroller.current, mm = modelo.current;
+    let nuevo = 3;
+    if (el && mm) {
+      let fin = -Infinity;
+      for (const v of vts) if (v.fin != null && v.fin > fin && pasa(v)) fin = v.fin;
+      const dias = (fin - mm.fechaDatos) / 1440;
+      const visible = el.clientWidth - ANCHO_IZQ - 6 - 40; // margen a la izquierda (6 px) y a la derecha para ver el final
+      if (dias > 0 && visible > 100) nuevo = Math.round(Math.min(40, Math.max(0.15, visible / dias)) * 1000) / 1000;
+    }
+    if (px === nuevo) { ponerFechaDatosIzq(); return; }
     anclarFechaDatos.current = true;
-    setPx(3);
+    setPx(nuevo);
   };
   // Ancho de los meses arrastrando la cabecera del Gantt (izquierda = más estrechos, derecha = más anchos);
   // la fecha bajo el cursor queda fija y no se vuelve a la fecha de datos
@@ -2528,7 +2538,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   </button>
                 )}
                 <button id="p6-gantt-fecha-datos" onClick={ganttDesdeFechaDatos} className="px-2 py-1.5 border border-[#D5DEE2] rounded-lg hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-1"
-                  title="Gantt from the Data Date: timescale in Months, scrolled so the Data Date is at the left edge and only the following months are shown (scroll left to see earlier ones)">
+                  title="Gantt from the Data Date: the Data Date at the left edge and the months compressed so the end of the last bar (filtered activities) fits on screen (scroll left to see earlier ones)">
                   <CalendarClock className="w-3.5 h-3.5" /> Data Date →
                 </button>
                 <div className="ml-auto flex items-center gap-1 text-[#5A6A74]">
