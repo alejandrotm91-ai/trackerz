@@ -21,8 +21,8 @@
  */
 import { celda } from './xer';
 import { entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } from './modelo';
-import { programar, type ActividadCpm, type Rel } from './cpm';
-import { agregarRelacion, editarActividad, eliminarRelacion, type Cambio } from './edicion';
+import { buclesLogica, programar, type ActividadCpm, type Rel } from './cpm';
+import { agregarRelacion, editarActividad, eliminarRelacion, relacionesDeBucles, type Cambio } from './edicion';
 import { faseDe, repartir } from './uso';
 
 export interface ElementoNivel {
@@ -151,6 +151,8 @@ export interface Resultado {
   finConjunto: number;
   finProyecto: number;
   holgura: Map<number, number | null>;
+  /** Bucles de lógica (relaciones circulares) de todo el proyecto con esta lógica: sus actividades. */
+  bucles: number[][];
 }
 
 export interface Diagnostico {
@@ -181,6 +183,13 @@ export interface Diagnostico {
    */
   ajenas: number[];
   ajenasPar: Set<string>;
+  /**
+   * Enlaces internos que rompen los bucles de lógica que están dentro del conjunto (decisión del 7-dic-2026): el
+   * menor número posible, del más reciente al más antiguo (task_pred_id). Se quitan en todas las opciones (también
+   * con la lógica actual) y `antes` se calcula ya sin ellos, porque con el bucle sus fechas no son fiables.
+   * Sus pares «pred|succ» van también en `ajenasPar` (las relaciones que no se usan).
+   */
+  rotos: number[];
   /** Lógica actual sin los enlaces ajenos (= `antes` si no hay). */
   base: Resultado;
 }
@@ -240,7 +249,7 @@ function simular(m: ModeloP6, acts: ActividadCpm[], rels: Rel[], conjunto: numbe
     holgura.set(i, a.TF ?? null);
     finConjunto = Math.max(finConjunto, a.EF ?? 0);
   }
-  return { ini, fin, finConjunto, finProyecto: res.finTemprano, holgura };
+  return { ini, fin, finConjunto, finProyecto: res.finTemprano, holgura, bucles: res.bucles };
 }
 
 /** Diagnóstico del conjunto: lógica actual, disponibilidad real y hallazgos. */
@@ -262,10 +271,29 @@ export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: numbe
     const a = m.porId.get(celda(p, f, 'pred_task_id')), b = m.porId.get(celda(p, f, 'task_id'));
     if (a !== undefined && b !== undefined && set.has(a) && set.has(b)) internos.push(k);
   });
-  const antes = simular(m, acts, relsTodas, conjunto);
+  // Bucles dentro del conjunto: se rompen con el menor número de enlaces internos (el más reciente primero)
+  const rotos: number[] = [], rotosPar = new Set<string>();
+  let relsSin = relsTodas;
+  {
+    const deBucle = () => { const comp = new Map<number, number>(); buclesLogica(acts.length, relsSin).forEach((b, k) => { if (b.every(i => set.has(i))) for (const i of b) comp.set(i, k); }); return comp; };
+    let comp = deBucle();
+    if (comp.size) {
+      const cand = internos.slice().sort((x, y) => (Number(celda(p, p.filas[y], 'task_pred_id')) || 0) - (Number(celda(p, p.filas[x], 'task_pred_id')) || 0));
+      for (const k of cand) {
+        if (!comp.size) break;
+        const f = p.filas[k];
+        const a = m.porId.get(celda(p, f, 'pred_task_id'))!, b = m.porId.get(celda(p, f, 'task_id'))!;
+        if (comp.get(a) === undefined || comp.get(a) !== comp.get(b)) continue; // ya no está en un bucle
+        rotos.push(k); rotosPar.add(`${a}|${b}`);
+        relsSin = relsTodas.filter(r => !rotosPar.has(`${r.pred}|${r.succ}`));
+        comp = deBucle();
+      }
+    }
+  }
+  const antes = simular(m, acts, relsSin, conjunto);
   // Enlaces ajenos: con una instalación pendiente de otro capítulo (no es la restricción real de la cuadrilla)
   const ajenas: number[] = [];
-  const ajenasPar = new Set<string>();
+  const ajenasPar = new Set<string>(rotosPar);
   if (opciones.quitarAjenas) {
     const codI = (i: number) => celda(t, t.filas[i], 'task_code');
     p.filas.forEach((f, k) => {
@@ -280,6 +308,8 @@ export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: numbe
   }
   const rels = ajenasPar.size ? relsTodas.filter(r => !ajenasPar.has(`${r.pred}|${r.succ}`)) : relsTodas;
   const base = ajenas.length ? simular(m, acts, rels, conjunto) : antes;
+  // Bucles que siguen (los que no están solo dentro del conjunto): hay que quitarlos a mano
+  const buclesIni = buclesLogica(acts.length, relsTodas);
   const externasOrig = rels.filter(r => !(set.has(r.pred) && set.has(r.succ)));
   // Las que no tienen ninguna sucesora fuera del conjunto se cierran ya (antes de calcular el mejor caso)
   // con la sucesora externa más común de su estructura: si no, su holgura no significa nada
@@ -315,6 +345,20 @@ export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: numbe
 
   // Hallazgos
   const hallazgos: string[] = [];
+  // Bucles de lógica (decisión del 7-dic-2026): con uno, las fechas de sus actividades y de lo que cuelga de ellas
+  // no son fiables (también las de este conjunto y el fin del proyecto); los que están entre enlaces internos del
+  // conjunto los quita la nivelación, los demás hay que quitarlos a mano (Relationships) antes de nivelar
+  if (buclesIni.length) {
+    const rels = relacionesDeBucles(m, buclesIni);
+    const cod = (i: number) => celda(t, t.filas[i], 'task_code');
+    const quita = (b: number[]) => rotos.filter(k => b.includes(m.porId.get(celda(p, p.filas[k], 'task_id'))!))
+      .map(k => `${cod(m.porId.get(celda(p, p.filas[k], 'pred_task_id'))!)} → ${cod(m.porId.get(celda(p, p.filas[k], 'task_id'))!)}`);
+    hallazgos.unshift(`CIRCULAR RELATIONSHIPS: the current logic has ${buclesIni.length} loop(s); with a loop the dates are not reliable. `
+      + rels.map((l, k) => {
+        const q = quita(buclesIni[k]);
+        return `[${l.join(' · ')}]${q.length ? ` inside this set: ${q.join(', ')} is removed in every option and the "before" figures are calculated without it` : ' — not only in this set: remove it by hand (Relationships) and press F9 before leveling'}.`;
+      }).join(' '));
+  }
   const espera = (i: number) => acts[i].cal.entre(disp.get(i)!, antes.ini.get(i)!);
   const diasCal = (i: number, min: number) => Math.round(min / (acts[i].cal.horasDia * 60));
   const nom = (i: number) => celda(t, t.filas[i], 'task_code');
@@ -360,7 +404,7 @@ export function diagnosticar(m: ModeloP6, conjunto: number[], grupoDe: (i: numbe
     const txt = ajenas.map(k => { const f = p.filas[k]; return `${nom(m.porId.get(celda(p, f, 'pred_task_id'))!)} → ${nom(m.porId.get(celda(p, f, 'task_id'))!)}`; });
     hallazgos.unshift(`${ajenas.length} links with installations of another chapter (not the crew's real constraint) are removed in every option: ${txt.slice(0, 8).join(', ')}${txt.length > 8 ? '…' : ''}`);
   }
-  const dg: Diagnostico = { elementos, antes, internos, disp, tarde, hallazgos, libre, objetivo, limitantes, cierres, ajenas, ajenasPar, base };
+  const dg: Diagnostico = { elementos, antes, internos, disp, tarde, hallazgos, libre, objetivo, limitantes, cierres, ajenas, ajenasPar, rotos, base };
   const lbA = atrasoLB(dg, antes), lbL = atrasoLB(dg, libre);
   const conLb = elementos.filter(e => e.blFin != null && conDuracion(acts[e.i])).length;
   if (lbA.tarde.length) {
@@ -641,7 +685,7 @@ export function ajustarSS(m: ModeloP6, d: Diagnostico, prop: Propuesta): Propues
 
 /** La lógica actual como propuesta (sin cambiar relaciones), para acortar duraciones sin resecuenciar. */
 export function propuestaActual(d: Diagnostico): Propuesta {
-  return { cuadrillas: 0, tope: Infinity, secuencias: [], quitar: [...d.ajenas], agregar: [], omitidos: [], abiertas: [], despues: d.base, sinArrastre: 0,
+  return { cuadrillas: 0, tope: Infinity, secuencias: [], quitar: [...d.ajenas, ...d.rotos], agregar: [], omitidos: [], abiertas: [], despues: d.base, sinArrastre: 0,
     deficit: deficitHolgura(d, d.base), otroBloque: 0, sinLlegada: 0, aSS: 0, duraciones: [], logicaActual: true };
 }
 
@@ -755,6 +799,7 @@ export function lagALineaBase(m: ModeloP6, d: Diagnostico, prop: Propuesta): Pro
       nueva = { ...nueva, lag: Math.max(0, nueva.lag + delta) };
     }
     const finB = res.fin.get(e.i) ?? Infinity;
+    if (res.bucles.length > actual.bucles.length) continue; // nunca un bucle nuevo
     if (finB <= fin + 1 || finB > e.blFin! + TOL_LB) continue;
     // El conjunto puede terminar más tarde, pero solo hasta la línea base de esta actividad
     if (res.finConjunto > Math.max(actual.finConjunto, d.antes.finConjunto, e.blFin! + TOL_LB) + 1 || res.finProyecto > actual.finProyecto + 1) continue;
@@ -893,7 +938,8 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
   const tardeBase = new Set(lbBase.tarde);
   const lbDe = new Map<Evaluacion, { tarde: number[]; dias: number }>();
   const lb = (e: Evaluacion) => { let x = lbDe.get(e); if (!x) { x = atrasoLB(d, e.prop.despues); lbDe.set(e, x); } return x; };
-  const noPeor = (e: Evaluacion) => e.prop.despues.finConjunto <= finBase + 1 && e.prop.despues.finProyecto <= proyBase + 1
+  // (decisión del 7-dic-2026: ninguna opción puede dejar más bucles de lógica que la actual)
+  const noPeor = (e: Evaluacion) => e.prop.despues.bucles.length <= d.antes.bucles.length && e.prop.despues.finConjunto <= finBase + 1 && e.prop.despues.finProyecto <= proyBase + 1
     && negativas(e.prop.despues) <= negBase && e.holgura >= holgBase - tol && lb(e).tarde.every(i => tardeBase.has(i));
   // Último recurso: acortar duraciones (`acortarDuraciones`) sobre la mejor secuencia o, si ninguna vale la pena,
   // sobre la lógica actual (p. ej. bombas cuyo flete manda: ninguna secuencia termina a tiempo ni recupera línea base)
@@ -937,12 +983,14 @@ export function buscarMejor(m: ModeloP6, d: Diagnostico, maxCuadrillas?: number,
   }
   /** Solo duraciones, con las relaciones de hoy (cuando ninguna secuencia vale la pena; sin los enlaces ajenos). */
   const soloDuraciones = () => {
-    if (!(maxAcortar > 0) && !d.ajenas.length && !lagLB) return null;
+    if (!(maxAcortar > 0) && !d.ajenas.length && !d.rotos.length && !lagLB) return null;
     const op = { cuadrillas: 0, tope: Infinity };
     const actual = propuestaActual(d);
     const ev0 = (maxAcortar > 0 ? conAcortar(actual, op) : null) ?? evalDe(actual, op);
     probadas.push(ev0);
     const ev = conLag(ev0, true);
+    // Romper un bucle de lógica del conjunto ya merece la pena aunque no aplane (si no empeora nada)
+    if (!ev.viable && d.rotos.length && noPeor(ev)) ev.viable = true;
     return ev.viable ? { mejor: ev, probadas, objetivoAlcanzado: ev.prop.deficit.length === 0 } : null;
   };
   // Fase 1: sin tope (lo más rápido posible) con 1…N cuadrillas

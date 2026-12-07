@@ -768,7 +768,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
    *  3) si tampoco, la más repetida entre sus relacionadas (hitos sueltos, en cadena), como los ubica la Constructiva. */
   const ubicDeAct = React.useMemo(() => {
     const r = new Map<number, UbicFiltro | ''>();
-    if (!ubicG.length) return r;
+    if (!ubicG.length && !verNivel) return r; // también para la ventana Level (filtro por ubicación)
     const raices = new Set(arbolWbs.raices.map(n => n.id));
     const porWbs = new Map<string, UbicFiltro | ''>();
     const deWbs = (id: string): UbicFiltro | '' => {
@@ -841,7 +841,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       }
     }
     return r;
-  }, [ubicG.length > 0, vts, idxMaster, clasifXer, arbolWbs, m]);
+  }, [ubicG.length > 0 || verNivel, vts, idxMaster, clasifXer, arbolWbs, m]);
+  const ubicNivel = React.useCallback((i: number) => ubicDeAct.get(i) ?? '', [ubicDeAct]);
   const fasesSet = React.useMemo(() => new Set(fasesG), [fasesG]);
   const ubicSet = React.useMemo(() => new Set(ubicG), [ubicG]);
   const faseCache = React.useMemo(() => new Map<number, FaseUso>(), [m, version]);
@@ -2170,7 +2171,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       )}
 
       {verNivel && m && (
-        <DialogoNivelacion m={m} clasif={clasifXer} master={idxMaster} editable={editable} version={version} lineaBase={lbPorAct}
+        <DialogoNivelacion m={m} clasif={clasifXer} master={idxMaster} editable={editable} version={version} lineaBase={lbPorAct} ubicacion={ubicNivel}
           onIr={i => { setVerNivel(false); setVista('actividades'); irAActividad(i); }}
           onCerrar={() => setVerNivel(false)}
           onAplicar={(prop, resumen) => {

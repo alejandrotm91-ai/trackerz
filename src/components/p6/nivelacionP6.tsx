@@ -26,16 +26,21 @@ const FASES: [FaseUso | '', string][] = [['', 'Any phase'], ['procura', 'Procure
 /** `dur` / `durMax`: como último recurso, acortar duraciones hasta su línea base y holgura 0, como mucho `durMax` % (`acortarDuraciones`). */
 /** `lag`: desfase hasta la línea base para lo que la nivelación adelanta (`lagALineaBase`, decisión del 7-dic-2026). */
 /** `ajenas`: quitar los enlaces con instalaciones de otro capítulo; `paralelo`: instalar todo a la vez, sin cadenas de cuadrilla (decisión del 7-dic-2026). */
-export interface FiltroNivel { subc: string; scap: string; fase: FaseUso | ''; grupo: CampoAgrupacion | 'bloque'; tipo: CampoAgrupacion; ss: boolean; dur: boolean; durMax: number; ajenas: boolean; paralelo: boolean; lag: boolean }
-const POR_DEFECTO: FiltroNivel = { subc: 'CMO', scap: 'Compuertas', fase: 'montaje', grupo: 'bloque', tipo: 'unit', ss: true, dur: true, durMax: 30, ajenas: true, paralelo: false, lag: true };
+/** `ubic`: ubicación (decisión del 7-dic-2026), la misma que el filtro global de la barra superior (`ubicDeAct`). */
+export interface FiltroNivel { subc: string; scap: string; fase: FaseUso | ''; ubic: UbicNivel | ''; grupo: CampoAgrupacion | 'bloque'; tipo: CampoAgrupacion; ss: boolean; dur: boolean; durMax: number; ajenas: boolean; paralelo: boolean; lag: boolean }
+export type UbicNivel = 'merinos' | 'progreso' | 'guayacanes';
+const UBICS: [UbicNivel | '', string][] = [['', 'Any location'], ['merinos', 'Merinos'], ['progreso', 'Progreso'], ['guayacanes', 'Guayacanes']];
+const POR_DEFECTO: FiltroNivel = { subc: 'CMO', scap: 'Compuertas', fase: 'montaje', ubic: '', grupo: 'bloque', tipo: 'unit', ss: true, dur: true, durMax: 30, ajenas: true, paralelo: false, lag: true };
 const CLAVE_LS = 'p6.nivel.v2';
 
 export const DialogoNivelacion: React.FC<{
   m: ModeloP6; clasif: Map<string, Clasificacion>; master: Map<string, Actividad>; editable: boolean; version: number;
   /** Línea base en uso por fila de TASK ([inicio, fin] en minutos), la del botón Baseline. */
   lineaBase?: ([number | null, number | null] | null)[] | null;
+  /** Ubicación de cada actividad (fila de TASK), la del filtro global de ubicación. */
+  ubicacion: (i: number) => UbicNivel | '';
   onAplicar: (prop: Propuesta, resumen: string) => void; onIr: (i: number) => void; onCerrar: () => void;
-}> = ({ m, clasif, master, editable, version, lineaBase, onAplicar, onIr, onCerrar }) => {
+}> = ({ m, clasif, master, editable, version, lineaBase, ubicacion, onAplicar, onIr, onCerrar }) => {
   const [f, setF] = React.useState<FiltroNivel>(() => { try { return { ...POR_DEFECTO, ...JSON.parse(localStorage.getItem(CLAVE_LS) || '{}') }; } catch { return POR_DEFECTO; } });
   React.useEffect(() => { try { localStorage.setItem(CLAVE_LS, JSON.stringify(f)); } catch { /* sin almacenamiento */ } }, [f]);
   const t = m.task;
@@ -50,25 +55,27 @@ export const DialogoNivelacion: React.FC<{
     const subc = new Map<string, number>(), scap = new Map<string, number>();
     t.filas.forEach((fl, i) => {
       if (celda(t, fl, 'status_code') === 'TK_Complete') return;
+      if (f.ubic && ubicacion(i) !== f.ubic) return;
       const s = campo(i, 'subcontratista'); if (s) subc.set(s, (subc.get(s) ?? 0) + 1);
       if (!f.subc || s === f.subc) { const c = campo(i, 'scap'); if (c) scap.set(c, (scap.get(c) ?? 0) + 1); }
     });
     const orden = (x: Map<string, number>) => [...x].sort((a, b) => a[0].localeCompare(b[0], 'es', { numeric: true }));
     return { subc: orden(subc), scap: orden(scap) };
-  }, [t, campo, f.subc, version]);
+  }, [t, campo, f.subc, f.ubic, ubicacion, version]);
   /** Actividades (no hitos ni LOE) de un subcontratista por fase, para no dejar el conjunto vacío. */
   const fasesDeSubc = React.useCallback((subc: string, scap = '') => {
     const n = new Map<FaseUso, number>();
     t.filas.forEach((fl, i) => {
       if (subc && campo(i, 'subcontratista') !== subc) return;
       if (scap && campo(i, 'scap') !== scap) return;
+      if (f.ubic && ubicacion(i) !== f.ubic) return;
       const tipo = celda(t, fl, 'task_type');
       if (tipo === 'TT_Mile' || tipo === 'TT_FinMile' || tipo === 'TT_LOE' || tipo === 'TT_WBS') return;
       const fa = faseDe(celda(t, fl, 'task_name'));
       n.set(fa, (n.get(fa) ?? 0) + 1);
     });
     return n;
-  }, [t, campo]);
+  }, [t, campo, f.ubic, ubicacion]);
   // Al cambiar de subcontratista se mantiene la fase solo si tiene actividades en ella; si no, la fase donde
   // más tiene (p. ej. Tesco: «Suministro e Instalación…», que por el nombre son Construction, no Installation)
   const cambiarSubc = (subc: string) => {
@@ -83,12 +90,13 @@ export const DialogoNivelacion: React.FC<{
       if (f.subc && campo(i, 'subcontratista') !== f.subc) return;
       if (f.scap && campo(i, 'scap') !== f.scap) return;
       if (f.fase && faseDe(celda(t, fl, 'task_name')) !== f.fase) return;
+      if (f.ubic && ubicacion(i) !== f.ubic) return;
       const tipo = celda(t, fl, 'task_type');
       if (tipo === 'TT_Mile' || tipo === 'TT_FinMile' || tipo === 'TT_LOE' || tipo === 'TT_WBS') return;
       out.push(i);
     });
     return out;
-  }, [t, campo, f.subc, f.scap, f.fase, version]);
+  }, [t, campo, f.subc, f.scap, f.fase, f.ubic, ubicacion, version]);
 
   const [ocupado, setOcupado] = React.useState(false);
   const [res, setRes] = React.useState<{ d: Diagnostico; prop: Propuesta; auto: { n: number; tope: number } | null; viable: boolean; alcanzado: boolean; vale: boolean; manual: boolean } | null>(null);
@@ -96,7 +104,7 @@ export const DialogoNivelacion: React.FC<{
   const maxAcortar = f.dur ? Math.min(90, Math.max(1, f.durMax || 30)) / 100 : 0;
   const valeLaPena = (d: Diagnostico, p: Propuesta) => {
     const lbA = new Set(atrasoLB(d, d.antes).tarde);
-    return p.despues.finConjunto <= d.antes.finConjunto + 1 && p.despues.finProyecto <= d.antes.finProyecto + 1
+    return p.despues.bucles.length <= d.antes.bucles.length && p.despues.finConjunto <= d.antes.finConjunto + 1 && p.despues.finProyecto <= d.antes.finProyecto + 1
       && negativas(p.despues) <= negativas(d.antes) && peorHolgura(p.despues) >= peorHolgura(d.antes) - 240
       && atrasoLB(d, p.despues).tarde.every(i => lbA.has(i));
   };
@@ -178,6 +186,10 @@ export const DialogoNivelacion: React.FC<{
             <select value={f.fase} onChange={e => setF({ ...f, fase: e.target.value as FaseUso | '' })} className={sel} title="Phase by activity name">
               {FASES.map(([k, etq]) => <option key={k} value={k}>{etq}</option>)}
             </select>
+            <select id="p6-nivel-ubic" value={f.ubic} onChange={e => setF({ ...f, ubic: e.target.value as UbicNivel | '' })} className={sel}
+              title="Location (02.Ubicacion of the activity or, if it has none, its WBS), the same as the location filter of the top bar">
+              {UBICS.map(([k, etq]) => <option key={k} value={k}>{etq}</option>)}
+            </select>
             <span className="text-[#5A6A74]">· structure</span>
             <select value={f.grupo} onChange={e => setF({ ...f, grupo: e.target.value as FiltroNivel['grupo'] })} className={sel} title="Installation block: a crew installs a whole block continuously and crew links are only created inside a block">
               <option value="bloque">Installation block (WBS)</option>
@@ -243,7 +255,7 @@ export const DialogoNivelacion: React.FC<{
               {/* Hallazgos */}
               <div className="bg-white border border-[#E2E6E9] rounded p-2">
                 <div className="font-semibold mb-1">Findings in the current logic</div>
-                {res.d.hallazgos.length ? <ul className="list-disc pl-5 space-y-0.5">{res.d.hallazgos.map((h, k) => <li key={k}>{h}</li>)}</ul> : <div className="text-[#5A6A74]">No issues found.</div>}
+                {res.d.hallazgos.length ? <ul className="list-disc pl-5 space-y-0.5">{res.d.hallazgos.map((h, k) => <li key={k} className={h.startsWith('CIRCULAR') ? 'text-[#B30000] font-semibold' : ''} data-nivel-bucle={h.startsWith('CIRCULAR') ? '' : undefined}>{h}</li>)}</ul> : <div className="text-[#5A6A74]">No issues found.</div>}
               </div>
               {/* Opciones y métricas */}
               <div className="flex items-end gap-2 flex-wrap">
@@ -372,7 +384,7 @@ export const DialogoNivelacion: React.FC<{
                   <div className="grid grid-cols-2 gap-3 mt-2 text-[10.5px] max-h-56 overflow-auto">
                     <div>
                       <div className="font-semibold text-red-700">Removed</div>
-                      {res.prop.quitar.map(k => { const p = m.pred, fl = p.filas[k]; const a = m.porId.get(celda(p, fl, 'pred_task_id')), b = m.porId.get(celda(p, fl, 'task_id')); return <div key={k} className="font-mono">{a !== undefined ? cod(a) : '?'} → {b !== undefined ? cod(b) : '?'} {celda(p, fl, 'pred_type').replace('PR_', '')}{Number(celda(p, fl, 'lag_hr_cnt')) ? ` ${celda(p, fl, 'lag_hr_cnt')}h` : ''}</div>; })}
+                      {res.prop.quitar.map(k => { const p = m.pred, fl = p.filas[k]; const a = m.porId.get(celda(p, fl, 'pred_task_id')), b = m.porId.get(celda(p, fl, 'task_id')); return <div key={k} className="font-mono">{a !== undefined ? cod(a) : '?'} → {b !== undefined ? cod(b) : '?'} {celda(p, fl, 'pred_type').replace('PR_', '')}{Number(celda(p, fl, 'lag_hr_cnt')) ? ` ${celda(p, fl, 'lag_hr_cnt')}h` : ''}{res.d.rotos.includes(k) ? <span className="text-[#B30000]" data-nivel-roto> (breaks a logic loop)</span> : ''}</div>; })}
                     </div>
                     <div>
                       <div className="font-semibold text-[#2B7F52]">Added</div>
