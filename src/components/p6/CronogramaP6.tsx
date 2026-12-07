@@ -881,16 +881,37 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     // En la vista de ejecución el orden por fecha se aplica también a los grupos de todos los niveles
     // (por el inicio o fin de cada grupo); en la WBS de P6 los WBS conservan su orden.
     const natural = (a: string, b: string) => a.localeCompare(b, 'es', { numeric: true });
+    const filtrando = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
+    // Fecha del grupo para ordenar = la que muestra la banda (decisión del 7-dic-2026): con filtros, solo sus
+    // actividades que pasan (como `resumenWbs`); antes se ordenaba por la del grupo entero y, con un filtro de
+    // ubicación o fase, p. ej. FOG (16-dic-26) quedaba después de PTAR Biologica (04-ene-27)
+    const fechasG = new Map<string, { ini: number | null; fin: number | null }>();
+    const fechaGrupo = (n: Nodo): { ini: number | null; fin: number | null } => {
+      if (!filtrando) return { ini: n.ini, fin: n.fin };
+      const c = fechasG.get(n.id);
+      if (c) return c;
+      let ini: number | null = null, fin: number | null = null;
+      const sumar = (i2: number | null | undefined, f2: number | null | undefined) => {
+        if (i2 != null && (ini == null || i2 < ini)) ini = i2;
+        if (f2 != null && (fin == null || f2 > fin)) fin = f2;
+      };
+      for (const h of n.hijos) { const g = fechaGrupo(h); sumar(g.ini, g.fin); }
+      if (filtroEstado === 'soloMaster') for (const a of n.soloMaster ?? []) if (pasaGlobalMaster(a)) sumar(minutosDeFecha(a.start ?? a.blStart), minutosDeFecha(a.finish ?? a.blFinish));
+      for (const v of n.tareas) if (pasa(v)) sumar(v.ini, v.fin);
+      const r = { ini, fin };
+      fechasG.set(n.id, r);
+      return r;
+    };
     const ordenarGrupos = (lista: Nodo[]) => (!orden || !enEjecucion ? (!enEjecucion && opcGrupo.alfabetico
       ? [...lista].sort((a, b) => natural(opcGrupo.codigo ? a.codCompleto : a.nombre, opcGrupo.codigo ? b.codCompleto : b.nombre))
       : lista) : [...lista].sort((a, b) => {
       if (a.fijo || b.fijo) return a.fijo && b.fijo ? 0 : a.fijo ? -1 : 1; // los hitos del proyecto, siempre arriba
       if (a.nombre === SIN_MASTER || b.nombre === SIN_MASTER) return a.nombre === SIN_MASTER ? 1 : -1;
-      const x = a[orden.col], y = b[orden.col];
+      // como `totalBanda`: sin fecha con los filtros (p. ej. solo rubros M₃ only), la del grupo entero
+      const x = fechaGrupo(a)[orden.col] ?? a[orden.col], y = fechaGrupo(b)[orden.col] ?? b[orden.col];
       if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
       return (x - y) * orden.dir || a.nombre.localeCompare(b.nombre, 'es', { numeric: true });
     }));
-    const filtrando = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
     const contiene = new Map<string, boolean>();
     const tiene = (n: Nodo): boolean => {
       if (contiene.has(n.id)) return contiene.get(n.id)!;
