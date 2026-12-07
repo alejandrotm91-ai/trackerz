@@ -284,11 +284,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // Layouts guardados por el usuario (vistasP6): la predeterminada se aplica una vez al abrir T₃
   const inicioVistas = React.useRef<{ aplicada: boolean; activa: string | null }>({ aplicada: false, activa: null });
   const usoRef = React.useRef<HTMLDivElement | null>(null);
-  const [ambito, setAmbito] = React.useState<Ambito>(() => leerLS('p6.ambito', 'todo'));
+  // Ámbito fijo en «todo»: el desplegable de ámbito se quitó el 7-dic-2026 (ni localStorage ni layouts lo cambian)
+  const ambito = 'todo' as Ambito;
   // Nombres de las vistas que el usuario puede cambiar (solo el texto en pantalla)
   const nombresVista = useNombresVistas();
   const nv = nombresVista.nombre;
-  React.useEffect(() => { try { localStorage.setItem('p6.ambito', JSON.stringify(ambito)); } catch { /* sin almacenamiento */ } }, [ambito]);
   React.useEffect(() => { try { localStorage.setItem('p6.agrupacion', JSON.stringify(agrupacion)); localStorage.setItem('p6.niveles', JSON.stringify(niveles)); } catch { /* sin almacenamiento */ } }, [agrupacion, niveles]);
   // Filtros globales de la barra superior (tabla, Gantt y Activity Usage): fase por el nombre y ubicación
   const [fasesG, setFasesG] = React.useState<FaseUso[]>(() => leerLS('p6.fases', [] as FaseUso[]));
@@ -1989,7 +1989,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               const hay = !!filtro || filtroEstado !== 'todas' || filtrosUdf.length > 0 || fasesG.length > 0 || ubicG.length > 0 || ambito !== 'todo';
               return (
                 <button id="p6-quitar-filtros" disabled={!hay} title="Clear all filters: search, status, User Defined conditions, phase, location and scope"
-                  onClick={() => { setFiltro(''); setFiltroTmp(''); setFiltroEstado('todas'); setFiltrosUdf([]); setFasesG([]); setUbicG([]); setAmbito('todo'); mostrar('All filters cleared.'); }}
+                  onClick={() => { setFiltro(''); setFiltroTmp(''); setFiltroEstado('todas'); setFiltrosUdf([]); setFasesG([]); setUbicG([]); mostrar('All filters cleared.'); }}
                   className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 ${hay ? 'bg-amber-400 text-[#1E1B4B] hover:bg-amber-300 cursor-pointer' : 'text-indigo-200/60 cursor-default'}`}>
                   <FilterX className="w-3.5 h-3.5" /> Clear filters
                 </button>
@@ -2436,13 +2436,6 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                   disabled={!hayMaster} title={hayMaster ? 'How activities are grouped (pencil: rename a view)' : 'Load the Master to use the Construction view'}
                   nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
                   activo={enEjecucion ? 'bg-[#312E81] border-[#312E81] text-white' : undefined} />
-                {enEjecucion && (
-                  <DesplegableVistas id="p6-ambito" valor={ambito} opciones={['todo', 'construccion', 'equipamiento', 'aereas']}
-                    onCambiar={v => { setAmbito(v); setAbiertos(new Set([RAIZ_CONSTRUCTIVA])); }}
-                    title={`${nv('construccion')}: Master groups with «Construccion» or «Constr.»; ${nv('equipamiento')}: the rest; ${nv('aereas')}: SCAP Soport.Tub.Aerea, Tub.Aerea and Valvulas (pencil: rename a view)`}
-                    nombre={nv} propios={nombresVista.propios} guardar={nombresVista.guardar} mostrar={mostrar}
-                    activo={ambito !== 'todo' ? 'bg-[#EEF0FB] border-[#312E81] text-[#312E81]' : undefined} />
-                )}
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-[#5A6A74]" />
                   <input value={filtroTmp} onChange={e => setFiltroTmp(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') setFiltro(filtroTmp.trim()); }}
@@ -2495,7 +2488,6 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                   setAbiertos(new Set([RAIZ_CONSTRUCTIVA, ...arbolWbs.raices.map(x => x.id)]));
                                 }
                                 if (Array.isArray(a.niveles) && a.niveles.length) setNiveles(a.niveles as CampoAgrupacion[]);
-                                if (a.ambito === 'todo' || a.ambito === 'construccion' || a.ambito === 'equipamiento' || a.ambito === 'aereas') setAmbito(a.ambito);
                                 if (a.opcGrupo && typeof a.opcGrupo === 'object') setOpcGrupo({ ...OPC_GRUPO_DEF, ...(a.opcGrupo as Partial<OpcionesGrupo>) });
                                 if (a.paletas && typeof a.paletas === 'object') setPaletas({ ...PALETAS_DEF, ...(a.paletas as Partial<Paletas>) });
                                 if (Array.isArray(a.columnas) && a.columnas.length) setColumnasSel(a.columnas);
