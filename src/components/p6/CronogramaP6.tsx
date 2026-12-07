@@ -201,6 +201,10 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // Panel del Export PDF A3 (tabla + Gantt): orientación, escala de tiempo (meses AAAA-MM) y barras de línea base
   const [pdfPanel, setPdfPanel] = React.useState<{ top: number; desde: string; hasta: string; horizontal: boolean; lb: boolean; rel: boolean; p6: boolean } | null>(null);
   const [sel, setSel] = React.useState<number | null>(null);
+  // Selección de dos actividades para «Predecessor» (decisión del 7-dic-2026): Ctrl/⌘ + clic añade la segunda;
+  // la primera elegida es la predecesora de la segunda. Si `sel` no está en la lista, la selección es solo `sel`.
+  const [selPar, setSelPar] = React.useState<number[]>([]);
+  const seleccionadas = sel == null ? [] : selPar.includes(sel) ? selPar : [sel];
   const [wbsSel, setWbsSel] = React.useState<string | null>(null);
   const [creando, setCreando] = React.useState(false);
   const [abiertos, setAbiertos] = React.useState<Set<string>>(new Set());
@@ -2513,6 +2517,32 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               <svg width="22" height="16" viewBox="0 0 22 16"><rect x="1" y="1" width="20" height="14" fill="#FFFFFF" stroke="#5A6A74" /><rect x="1" y="1" width="20" height="3.5" fill="#9AA6AD" /><path d="M7 1 V15 M13 1 V15" stroke="#5A6A74" strokeWidth="1" /></svg>
               <span className="text-[8.5px] leading-none">Columns</span>
             </button>
+            {(() => {
+              // «Predecessor» (decisión del 7-dic-2026): con dos actividades seleccionadas (clic en la primera y
+              // Ctrl/⌘ + clic en la segunda) une la primera como predecesora FS de la segunda y reprograma (F9)
+              const par = seleccionadas.length === 2 ? seleccionadas : null;
+              const cod = (i: number) => (m ? celda(m.task, m.task.filas[i], 'task_code') : '');
+              const activo = !!par && editable && !!m;
+              const titulo = !editable ? 'Predecessor: only the admin can link activities'
+                : par ? `Predecessor: link ${cod(par[0])} → ${cod(par[1])} (FS, lag 0) and reschedule (F9)`
+                : 'Predecessor: select the predecessor, then Ctrl/⌘ + click the successor';
+              return (
+                <button id="p6-predecesora" disabled={!activo} title={titulo} onClick={() => {
+                  const mm = modelo.current;
+                  if (!par || !mm || !editable) return;
+                  const log = [...cambios];
+                  const err = agregarRelacion(mm, cod(par[0]), par[1], 'FS', 0, log);
+                  if (err) { window.alert(err); return; }
+                  marcarCambio(log);
+                  setTimeout(() => { programar(); mostrar(`Linked ${cod(par[0])} → ${cod(par[1])} (FS) · rescheduled — press Save to keep it`); }, 0);
+                  setSelPar([par[1]]); setSel(par[1]);
+                }}
+                  className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 border ${activo ? 'cursor-pointer border-[#8A8FC9] bg-white text-[#312E81] shadow-sm hover:bg-[#EEF0FB]' : 'cursor-default border-transparent text-[#A0A8AE] opacity-60'}`}>
+                  <svg width="22" height="16" viewBox="0 0 22 16"><rect x="1" y="2" width="8" height="4" fill={activo ? '#2B7F52' : '#B8C0C5'} /><rect x="13" y="10" width="8" height="4" fill={activo ? '#2B7F52' : '#B8C0C5'} /><path d="M9 4 H11 V12 H12.5" fill="none" stroke={activo ? '#312E81' : '#8A959C'} strokeWidth="1.2" /><path d="M11.5 10.3 L13.2 12 L11.5 13.7" fill="none" stroke={activo ? '#312E81' : '#8A959C'} strokeWidth="1.2" /></svg>
+                  <span className="text-[7.5px] leading-none tracking-tighter whitespace-nowrap">Predecessor</span>
+                </button>
+              );
+            })()}
           </div>
           <div className="flex-1 flex flex-col min-h-0 min-w-0">
           {/* Herramientas (solo en la vista de actividades) */}
@@ -2752,18 +2782,31 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                     const v = fl.vt;
                     const critica = enRojo(v);
                     const esHito = v.tipo === 'TT_Mile' || v.tipo === 'TT_FinMile';
-                    const seleccionada = sel === v.i;
+                    const ordenSel = seleccionadas.length > 1 ? seleccionadas.indexOf(v.i) : -1;
+                    const seleccionada = sel === v.i || ordenSel >= 0;
                     const lbDatos = lbPorAct?.[v.i] ?? null;
                     const lb = verLB ? lbDatos : null;
                     const yB = verLB ? 3 : 6; // con línea base, la barra actual sube para dejarle sitio
                     const varFin = variacionFin(lbDatos?.[1], v.fin);
                     const tituloLB = lb ? ` · Baseline ${fCorta(lb[0])} → ${fCorta(lb[1])}${varFin != null ? ` (finish variance ${varFin > 0 ? '+' : ''}${dias(varFin, v.hd)} d)` : ''}` : '';
                     return (
-                      <div key={`a${v.i}`} onClick={() => { setSel(v.i); verFecha(v.resto ?? v.ini); }}
+                      <div key={`a${v.i}`} data-sel-orden={ordenSel >= 0 ? ordenSel + 1 : undefined} onClick={e => {
+                        if (e.ctrlKey || e.metaKey) {
+                          // Ctrl/⌘ + clic: añade (o quita) la actividad; como mucho dos, en el orden en que se eligen
+                          const yaEsta = seleccionadas.includes(v.i);
+                          const nuevas = yaEsta ? seleccionadas.filter(x => x !== v.i) : [...seleccionadas, v.i].slice(-2);
+                          setSelPar(nuevas);
+                          setSel(yaEsta ? (nuevas[nuevas.length - 1] ?? null) : v.i);
+                          return;
+                        }
+                        setSelPar([v.i]); setSel(v.i); verFecha(v.resto ?? v.ini);
+                      }}
                         className={`absolute flex text-[11px] cursor-pointer border-b border-[#F0F2F4] ${seleccionada ? 'bg-[#FFF7D6]' : 'bg-white hover:bg-[#F7F9FA]'}`}
-                        style={{ top, height: FILA, width: ANCHO_IZQ + anchoGantt }}>
+                        style={{ top, height: FILA, width: ANCHO_IZQ + anchoGantt, outline: ordenSel >= 0 ? `1px solid ${ordenSel === 0 ? '#312E81' : '#2B7F52'}` : undefined, outlineOffset: -1 }}
+                        title={ordenSel === 0 ? 'Predecessor (1st selected) — Ctrl/⌘ + click another activity, then «Predecessor»' : ordenSel === 1 ? 'Successor (2nd selected)' : undefined}>
                         <div className={`sticky left-0 z-[5] flex items-center border-r border-[#D5DEE2] ${seleccionada ? 'bg-[#FFF7D6]' : 'bg-white'}`} style={{ width: ANCHO_IZQ }}>
                           {cols.map(c => celdaAct(c, v, fl.nivel, critica, lbDatos, varFin))}
+                          {ordenSel >= 0 && <span className={`absolute left-0 top-0 bottom-0 w-[3px] ${ordenSel === 0 ? 'bg-[#312E81]' : 'bg-[#2B7F52]'}`} title={ordenSel === 0 ? 'Predecessor (1st selected)' : 'Successor (2nd selected)'} />}
                         </div>
                         {/* Barras */}
                         {lb && lb[0] != null && lb[1] != null && (esHito ? (
