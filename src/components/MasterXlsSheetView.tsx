@@ -402,7 +402,7 @@ export function MasterXlsSheetView({
       r.getCell(1).numFmt = 'dd-mmm-yy hh:mm'; r.getCell(18).numFmt = 'dd-mmm-yy hh:mm';
       for (const k of [9, 11, 12]) r.getCell(k).numFmt = '#,##0.00';
       r.getCell(13).numFmt = '0.0%';
-      r.getCell(8).font = { bold: true, color: { argb: n.estado === 'Completed' ? 'FF047857' : 'FFB45309' } };
+      r.getCell(8).font = { bold: true, color: { argb: n.estado === 'Completed' ? 'FF047857' : n.estado === 'No se ejecutará' ? 'FF475569' : 'FFB45309' } };
     }
     [16, 10, 14, 12, 20, 50, 7, 13, 12, 40, 13, 13, 9, 12, 16, 9, 12, 16].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cab.length } };

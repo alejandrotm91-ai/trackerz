@@ -1,12 +1,16 @@
 /**
  * Notas de campo de M₃ (decisión del 3-dic-2026): el anotador de campo deja, sobre una partida de la hoja del Master,
- * el status que ve en obra (In Progress / Completed), una cantidad y un comentario; quedan en el servidor para todos
+ * el status que ve en obra (In Progress / Completed / No se ejecutará), una cantidad y un comentario; quedan en el servidor para todos
  * (`/api/notas-campo`, una fila de kv_docs por nota) y el analista las exporta a Excel para dar el avance que falte y
  * las marca como atendidas (solo el admin).
  */
 import { apiFetch } from './api';
 
-export type EstadoNota = 'In Progress' | 'Completed';
+export type EstadoNota = 'In Progress' | 'Completed' | 'No se ejecutará';
+/** Estados de una nota, en el orden de los botones (decisión del 8-dic-2026: «No se ejecutará»). */
+export const ESTADOS_NOTA: EstadoNota[] = ['In Progress', 'Completed', 'No se ejecutará'];
+/** Clases del distintivo de cada estado. */
+export const COLOR_ESTADO_NOTA: Record<EstadoNota, string> = { 'In Progress': 'bg-amber-100 text-amber-800', 'Completed': 'bg-emerald-100 text-emerald-800', 'No se ejecutará': 'bg-slate-200 text-slate-700' };
 
 export interface NotaCampo {
   id: string;

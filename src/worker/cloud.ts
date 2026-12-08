@@ -136,7 +136,7 @@ prefRoutes.put("/:key", requireAuth, async (c) => {
 // Cada nota es una fila de kv_docs con clave nota_campo_<marca>_<aleatorio> (así varias personas escriben a la vez sin pisarse).
 export const notaRoutes = new Hono<AppEnv>();
 const PREF_NOTA = "nota_campo_";
-const ESTADOS_NOTA = new Set(["In Progress", "Completed"]);
+const ESTADOS_NOTA = new Set(["In Progress", "Completed", "No se ejecutará"]);
 const texto = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
 
 notaRoutes.get("/", requireAuth, async (c) => {
@@ -149,7 +149,7 @@ notaRoutes.post("/", requireAuth, async (c) => {
   const b = await c.req.json().catch(() => null) as Record<string, unknown> | null;
   if (!b) return c.json({ error: "Nota vacía." }, 400);
   const estado = texto(b.estado, 20);
-  if (!ESTADOS_NOTA.has(estado)) return c.json({ error: "Status inválido (In Progress o Completed)." }, 400);
+  if (!ESTADOS_NOTA.has(estado)) return c.json({ error: "Status inválido (In Progress, Completed o No se ejecutará)." }, 400);
   const clave = texto(b.clave, 200);
   if (!clave) return c.json({ error: "Falta la partida." }, 400);
   const cant = b.cantidad == null || b.cantidad === "" ? null : Number(b.cantidad);

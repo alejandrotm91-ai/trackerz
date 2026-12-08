@@ -1,11 +1,11 @@
 /**
  * Ventanita de notas de campo de M₃ (decisión del 3-dic-2026): se abre al hacer clic en la descripción de una partida,
- * junto al clic. El anotador elige el status que ve en obra (In Progress / Completed), la cantidad de obra y un
+ * junto al clic. El anotador elige el status que ve en obra (In Progress / Completed / No se ejecutará), la cantidad de obra y un
  * comentario; abajo, las notas anteriores de esa partida (borrar: el autor o el admin; «Atendida»: solo el admin).
  */
 import React from 'react';
 import { CheckCircle2, Loader2, StickyNote, Trash2, X } from 'lucide-react';
-import type { EstadoNota, NotaCampo, NotaNueva } from '../utils/notasCampo';
+import { ESTADOS_NOTA, COLOR_ESTADO_NOTA, type EstadoNota, type NotaCampo, type NotaNueva } from '../utils/notasCampo';
 
 export interface PartidaNota {
   clave: string; activityId: string; idOrig: string; wbs: string; descripcion: string; unidad: string;
@@ -67,9 +67,9 @@ export const NotaCampoPopup: React.FC<{
       </div>
       <div className="p-3 flex flex-col gap-2">
         <div className="flex gap-1.5">
-          {(['In Progress', 'Completed'] as EstadoNota[]).map(e => (
-            <button key={e} id={`m3-nota-${e === 'Completed' ? 'completed' : 'progress'}`} onClick={() => setEstado(e)}
-              className={`flex-1 px-2 py-1.5 rounded-lg border font-semibold cursor-pointer ${estado === e ? (e === 'Completed' ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-amber-500 border-amber-500 text-white') : 'bg-white border-[#D5DEE2] text-[#5A6A74] hover:bg-[#F5F8F9]'}`}>
+          {ESTADOS_NOTA.map(e => (
+            <button key={e} id={`m3-nota-${e === 'Completed' ? 'completed' : e === 'In Progress' ? 'progress' : 'no-ejecuta'}`} onClick={() => setEstado(e)}
+              className={`flex-1 px-1.5 py-1.5 rounded-lg border font-semibold cursor-pointer whitespace-nowrap ${estado === e ? (e === 'Completed' ? 'bg-emerald-600 border-emerald-600 text-white' : e === 'In Progress' ? 'bg-amber-500 border-amber-500 text-white' : 'bg-slate-600 border-slate-600 text-white') : 'bg-white border-[#D5DEE2] text-[#5A6A74] hover:bg-[#F5F8F9]'}`}>
               {e}
             </button>
           ))}
@@ -80,7 +80,7 @@ export const NotaCampoPopup: React.FC<{
             className={`flex-1 border rounded px-2 py-1 text-right outline-none ${cantMala ? 'border-red-400 bg-red-50' : 'border-[#D5DEE2] focus:border-indigo-500'}`} />
           <span className="w-8 text-[#5A6A74]">{partida.unidad}</span>
         </label>
-        <textarea id="m3-nota-comentario" value={coment} onChange={e => setComent(e.target.value)} rows={2} placeholder="Comentario (frente, avance observado, pendiente…)"
+        <textarea id="m3-nota-comentario" value={coment} onChange={e => setComent(e.target.value)} rows={2} placeholder={estado === 'No se ejecutará' ? 'Motivo (cambio del Ingeniero, eliminada, otra partida…)' : 'Comentario (frente, avance observado, pendiente…)'}
           className="border border-[#D5DEE2] rounded px-2 py-1 outline-none focus:border-indigo-500 resize-none" />
         {error && <div className="text-red-600">{error}</div>}
         <button id="m3-nota-guardar" disabled={cantMala || ocupado} onClick={guardar}
@@ -93,7 +93,7 @@ export const NotaCampoPopup: React.FC<{
           {notas.map(n => (
             <div key={n.id} className={`px-3 py-1.5 border-b border-[#F3F5F6] ${n.atendida ? 'opacity-60' : ''}`}>
               <div className="flex items-center gap-1.5">
-                <span className={`px-1.5 rounded text-[10px] font-bold ${n.estado === 'Completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{n.estado}</span>
+                <span className={`px-1.5 rounded text-[10px] font-bold ${COLOR_ESTADO_NOTA[n.estado] ?? 'bg-amber-100 text-amber-800'}`}>{n.estado}</span>
                 {n.cantidad != null && <b>{num(n.cantidad)} {n.unidad}</b>}
                 <span className="ml-auto text-[10px] text-[#5A6A74]">{n.autor} · {fecha(n.creadaEn)}</span>
                 {(esAdmin || usuario?.username === n.autor) && (
