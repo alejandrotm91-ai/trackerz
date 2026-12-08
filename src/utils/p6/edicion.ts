@@ -611,6 +611,10 @@ export interface ResumenUnidades {
   aCero: number;
   /** En curso cuyo Remaining Units pasa a Budgeted − Actual. */
   enCursoRem: number;
+  /** Actividades cuyo Actual Units cambia (cantidad ejecutada acumulada de M₃). */
+  realCambian: number;
+  /** Not Started con cantidad ejecutada en M₃: su Actual Units no se toca (se inician con Cut). */
+  sinIniciarConReal: number;
   sinAsignacion: number;
   porEstado: Record<string, number>;
 }
@@ -618,12 +622,15 @@ export interface ResumenUnidades {
 /**
  * Carga en la asignación de recurso material de cada actividad (el recurso «Venta», campo
  * Budgeted Units = TASKRSRC.target_qty) la cantidad del Master, enlazando por Activity ID.
+ * Actual Units (TASKRSRC.act_reg_qty; las horas extra act_ot_qty a 0) = cantidad ejecutada acumulada de M₃ (`real`,
+ * «Cant. Acum.»; decisión del 8-dic-2026) en las iniciadas (In Progress / Completed); en las no iniciadas no se toca
+ * (se cuentan las que tienen ejecución en M₃). Sin `real`, o sin el Activity ID en él, no se toca.
  * Remaining Units: en las no iniciadas = Budgeted; en las en curso = Budgeted − Actual (mínimo 0) o,
- * sin unidades reales registradas, Budgeted × (1 − % físico); en las terminadas no se tocan. Las unidades reales y los costos no se tocan.
+ * sin unidades reales, Budgeted × (1 − % físico); en las terminadas no se tocan. Los costos no se tocan.
  * Con `aplicar = false` solo cuenta lo que cambiaría.
  */
-export function cargarUnidadesMaster(m: ModeloP6, cantidad: Map<string, number | null>, aplicar: boolean, log: Cambio[]): ResumenUnidades {
-  const r: ResumenUnidades = { cambian: 0, iguales: 0, conP6: 0, sinMaster: 0, aCero: 0, sinAsignacion: 0, enCursoRem: 0, porEstado: {} };
+export function cargarUnidadesMaster(m: ModeloP6, cantidad: Map<string, number | null>, aplicar: boolean, log: Cambio[], real?: Map<string, number>): ResumenUnidades {
+  const r: ResumenUnidades = { cambian: 0, iguales: 0, conP6: 0, sinMaster: 0, aCero: 0, sinAsignacion: 0, enCursoRem: 0, realCambian: 0, sinIniciarConReal: 0, porEstado: {} };
   const tr = m.xer.tablas.get('TASKRSRC');
   const t = m.task;
   const asignacion = new Map<string, string[]>();
@@ -647,15 +654,22 @@ export function cargarUnidadesMaster(m: ModeloP6, cantidad: Map<string, number |
     const estado = celda(t, f, 'status_code');
     // Remaining Units: no iniciadas = Budgeted; en curso = Budgeted − Actual (mínimo 0) y, si no tiene
     // unidades reales registradas (casi ninguna las tiene), Budgeted × (1 − % físico); terminadas, sin tocar
-    const real = (Number(celda(tr, fa, 'act_reg_qty')) || 0) + (Number(celda(tr, fa, 'act_ot_qty')) || 0);
+    const realAntes = (Number(celda(tr, fa, 'act_reg_qty')) || 0) + (Number(celda(tr, fa, 'act_ot_qty')) || 0);
+    // Actual Units ← cantidad ejecutada de M₃, solo en las iniciadas
+    const rM3 = real?.get(cod);
+    const rq = rM3 != null && Number.isFinite(rM3) ? Math.max(rM3, 0) : null;
+    if (estado === 'TK_NotStart' && rq != null && rq > 1e-6) r.sinIniciarConReal++;
+    const realQ = estado !== 'TK_NotStart' && rq != null ? rq : realAntes;
+    const cambiaReal = estado !== 'TK_NotStart' && rq != null && Math.abs(realAntes - rq) >= 1e-6;
     const pct = Math.min(Math.max(Number(celda(t, f, 'phys_complete_pct')) || 0, 0), 100);
     const restoAntes = Number(celda(tr, fa, 'remain_qty')) || 0;
-    const resto = estado === 'TK_NotStart' ? q : estado === 'TK_Active' ? (real > 0 ? Math.max(q - real, 0) : q * (1 - pct / 100)) : restoAntes;
+    const resto = estado === 'TK_NotStart' ? q : estado === 'TK_Active' ? (realQ > 0 ? Math.max(q - realQ, 0) : q * (1 - pct / 100)) : restoAntes;
     const cambiaBud = Math.abs(antes - q) >= 1e-6, cambiaRem = Math.abs(restoAntes - resto) >= 1e-6;
-    if (!cambiaBud && !cambiaRem) { r.iguales++; continue; }
+    if (!cambiaBud && !cambiaRem && !cambiaReal) { r.iguales++; continue; }
     r.cambian++;
     r.porEstado[estado] = (r.porEstado[estado] ?? 0) + 1;
     if (estado === 'TK_Active' && cambiaRem) r.enCursoRem++;
+    if (cambiaReal) r.realCambian++;
     if (!aplicar) continue;
     if (cambiaBud) {
       ponerCelda(tr, fa, 'target_qty', numQ(q));
@@ -668,6 +682,11 @@ export function cargarUnidadesMaster(m: ModeloP6, cantidad: Map<string, number |
       const durR = Number(celda(t, f, 'remain_drtn_hr_cnt')) || 0;
       if (durR > 0) ponerCelda(tr, fa, 'remain_qty_per_hr', numQ(resto / durR));
       registrar(log, cod, 'Remaining Units', numQ(restoAntes), numQ(resto));
+    }
+    if (cambiaReal) {
+      ponerCelda(tr, fa, 'act_reg_qty', numQ(realQ));
+      if (Number(celda(tr, fa, 'act_ot_qty')) || 0) ponerCelda(tr, fa, 'act_ot_qty', '0');
+      registrar(log, cod, 'Actual Units', numQ(realAntes), numQ(realQ));
     }
   }
   return r;

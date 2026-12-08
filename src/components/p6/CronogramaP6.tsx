@@ -282,8 +282,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const [verNivel, setVerNivel] = React.useState(false);
   const [verCorte, setVerCorte] = React.useState(false);
   const [verLlegadas, setVerLlegadas] = React.useState(false);
-  // Partidas de M₃ (borrador / nube / Excel), para el Actual Cost del Cut
-  const m3 = useMasterVivo(actividadesMaster ?? [], undefined, verCorte);
+  // Partidas de M₃ (borrador / nube / Excel), para el Actual Cost del Cut y las Actual Units de «Units & attributes ← Master»
+  const [pedirM3, setPedirM3] = React.useState(false);
+  const m3 = useMasterVivo(actividadesMaster ?? [], undefined, verCorte || pedirM3);
   const [verSoloMaster, setVerSoloMaster] = React.useState(false);
   const [verChequeo, setVerChequeo] = React.useState(false);
   const [verCalendarios, setVerCalendarios] = React.useState(false);
@@ -1885,29 +1886,69 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     }
     return a.cantidadCdo ?? null;
   };
+  /**
+   * Actual Units desde M₃ (decisión del 8-dic-2026): «Cant. Acum.» = suma de las cantidades semanales de la partida;
+   * en los «p6» con rubros, la suma de la Cant. Acum. de sus rubros (columna A = ese Activity ID; su propia fila no
+   * suma), con la misma regla de Tub.Aerea que las Budgeted (solo los rubros en «m»). Sin la partida en M₃, 0.
+   */
+  const realDeM3 = (): Map<string, number> | undefined => {
+    if (!m3.items.length) return undefined;
+    const acum = (q?: Record<string, number>) => Object.values(q || {}).reduce((t, v) => t + (Number(v) || 0), 0);
+    const propio = new Map<string, number>();
+    const rubros = new Map<string, { q: number; u: string }[]>();
+    for (const it of m3.items) {
+      if (it.esItemHoja === false) continue;
+      const q = acum(it.cantidadesSemanales);
+      const padre = String(it.parentActivityId || '').trim().toLowerCase();
+      if (padre) { const l = rubros.get(padre); const r = { q, u: String(it.unidad ?? '').trim().toLowerCase() }; if (l) l.push(r); else rubros.set(padre, [r]); }
+      else if (it.activityId) { const k = String(it.activityId).trim().toLowerCase(); propio.set(k, (propio.get(k) || 0) + q); }
+    }
+    const real = new Map<string, number>();
+    for (const [id, a] of idxMaster) {
+      const k = id.trim().toLowerCase();
+      if (/p6/i.test(id) && a.hijosP6?.length) {
+        const soloMetros = valorCampo(a, 'scap', clasifXer.get(id)).trim().toLowerCase() === 'tub.aerea';
+        real.set(id, (rubros.get(k) || []).reduce((t, r) => t + (!soloMetros || r.u === 'm' ? r.q : 0), 0));
+      } else real.set(id, propio.get(k) || 0);
+    }
+    return real;
+  };
+  // Si M₃ aún no está cargado, se carga y el botón sigue solo al terminar
+  const unidadesPendiente = React.useRef<'no' | 'esperando' | 'cargando' | 'listo'>('no');
   const cargarUnidades = () => {
     if (!m) return;
+    if (!m3.items.length && actividadesMaster?.length && unidadesPendiente.current === 'no') {
+      unidadesPendiente.current = 'esperando';
+      setPedirM3(true);
+      mostrar('Loading M₃ quantities (Cant. Acum.) for the Actual Units…');
+      return;
+    }
+    unidadesPendiente.current = 'no';
     const cantidad = new Map<string, number | null>();
     for (const [id, a] of idxMaster) cantidad.set(id, cantidadParaUnits(id, a));
-    const prev = cargarUnidadesMaster(m, cantidad, false, []);
+    const real = realDeM3();
+    const prev = cargarUnidadesMaster(m, cantidad, false, [], real);
     // Atributos: campos de usuario de T₃ que se llaman igual que las columnas del Master (ver atributosMaster.ts)
     const atr = compararAtributosMaster(m, actividadesMaster ?? []);
     // Planned Value: «17.Planned Value» ← «Plan a la fecha» de pg-004 (columna G) por Activity ID
     const pv = compararPlannedValue(m, planAFechaPorId(hojaPG004));
     const pvCambian = pv?.cambios.length ?? 0;
-    if (!prev.cambian && !atr.cambios.length && !pvCambian) { mostrar(`Budgeted Units, attributes${pv ? ' and Planned Value' : ''} already match the Master (${prev.iguales.toLocaleString('en-US')} activities). Nothing to load.`); return; }
+    if (!prev.cambian && !atr.cambios.length && !pvCambian) { mostrar(`Budgeted / Actual Units, attributes${pv ? ' and Planned Value' : ''} already match the Master (${prev.iguales.toLocaleString('en-US')} activities). Nothing to load.`); return; }
     const est = (k: string) => (prev.porEstado[k] ?? 0).toLocaleString('en-US');
     const n = (x: number) => x.toLocaleString('en-US');
     const lineasAtr = atr.porCampo.filter(c => c.cambian || c.soloT3).map(c => `   ${c.etiqueta}: ${n(c.cambian)} change${c.cambian === 1 ? '' : 's'}${c.soloT3 ? ` (${n(c.soloT3)} only in T₃, kept)` : ''}`);
     if (!window.confirm(`Load from the Master (by Activity ID)?\n\n`
-      + `BUDGETED UNITS («Cantidad»)\n`
+      + `UNITS — BUDGETED («Cantidad») AND ACTUAL (M₃ «Cant. Acum.»)\n`
       + (prev.cambian
         ? `• ${n(prev.cambian)} activities will change (Not Started ${est('TK_NotStart')} · In Progress ${est('TK_Active')} · Completed ${est('TK_Complete')})\n`
           + `• ${n(prev.iguales)} already match\n`
           + `• Every activity in the Master is overwritten by Activity ID, «p6» included (${n(prev.conP6)}: sum of the «Cantidad» of the rows whose column A is that ID, as in Control de Ejecución; SCAP Tub.Aerea: only rows in «m»)\n`
           + `• ${n(prev.aCero)} have no «Cantidad» in the Master and will get 0 Budgeted Units\n`
           + `• ${n(prev.sinMaster)} not in the Master (not changed) · ${n(prev.sinAsignacion)} without resource assignment\n`
-          + `Remaining Units: Not Started = Budgeted; In Progress = Budgeted − Actual, or Budgeted × (1 − Physical %) when no actual units are recorded (${n(prev.enCursoRem)} in progress adjusted); Completed unchanged. Actual units and costs are not changed.\n`
+          + (real
+            ? `ACTUAL UNITS (M₃ «Cant. Acum.», ${FUENTE_LABEL[m3.fuente ?? 'excel']}; «p6»: sum of their rows, same rule)\n• ${n(prev.realCambian)} In Progress / Completed activities will change${prev.sinIniciarConReal ? ` · ${n(prev.sinIniciarConReal)} Not Started with quantity in M₃ are not touched (start them with Cut)` : ''}\n`
+            : `ACTUAL UNITS: M₃ could not be loaded, not changed\n`)
+          + `Remaining Units: Not Started = Budgeted; In Progress = Budgeted − Actual, or Budgeted × (1 − Physical %) when there are no actual units (${n(prev.enCursoRem)} in progress adjusted); Completed unchanged. Costs are not changed.\n`
         : `• Already match (${n(prev.iguales)} activities)\n`)
       + `\nATTRIBUTES (User Defined fields with the same name as the Master columns)\n`
       + (atr.cambios.length
@@ -1922,14 +1963,22 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           : `• ${n(pv.enPg)} activities in pg-004 · total ${pv.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`
             + (pvCambian ? `• ${n(pvCambian)} values will change (${n(pv.aCero)} not in pg-004 → 0) · ${n(pv.iguales)} already match` : '• Already match')))) return;
     const log = [...cambios];
-    const res = prev.cambian ? cargarUnidadesMaster(m, cantidad, true, log) : prev;
+    const res = prev.cambian ? cargarUnidadesMaster(m, cantidad, true, log, real) : prev;
     const errores = aplicarAtributosMaster(m, atr.cambios, log);
     if (pv && pvCambian) errores.push(...aplicarPlannedValue(m, pv.cambios, log));
     // El EV y la «Schedule Variance Calc.» (EV − PV) se ponen al día con el nuevo PV
     if (pvCambian) actualizarValorGanado(m, log);
     marcarCambio(log);
-    mostrar(`Loaded from the Master: Budgeted Units in ${n(prev.cambian ? res.cambian : 0)} activities${prev.cambian && res.aCero ? ` (${n(res.aCero)} set to 0)` : ''} · ${n(atr.cambios.length - errores.length)} attribute values${pvCambian ? ` · Planned Value in ${n(pvCambian)} activities` : ''}${errores.length ? ` (${errores.length} with problems: ${errores.slice(0, 2).join('; ')})` : ''}. Press «Save» to keep them.`);
+    mostrar(`Loaded from the Master: Units in ${n(prev.cambian ? res.cambian : 0)} activities${prev.cambian && res.aCero ? ` (${n(res.aCero)} with 0 Budgeted)` : ''}${prev.cambian && res.realCambian ? ` (Actual Units in ${n(res.realCambian)})` : ''} · ${n(atr.cambios.length - errores.length)} attribute values${pvCambian ? ` · Planned Value in ${n(pvCambian)} activities` : ''}${errores.length ? ` (${errores.length} with problems: ${errores.slice(0, 2).join('; ')})` : ''}. Press «Save» to keep them.`);
   };
+
+  // «Units & attributes ← Master» esperando a M₃: sigue cuando llegan sus partidas (o cuando termina de cargar sin ellas)
+  React.useEffect(() => {
+    const st = unidadesPendiente.current;
+    if (st === 'no') return;
+    if (m3.cargando) { unidadesPendiente.current = 'cargando'; return; }
+    if (m3.items.length || st === 'cargando') { unidadesPendiente.current = 'listo'; cargarUnidades(); }
+  });
 
   // El botón Filter se resalta solo con los filtros de su menú (Critical y Longest tienen sus botones)
   const filtroMenuActivo = (filtroEstado !== 'todas' && filtroEstado !== 'criticas' && filtroEstado !== 'longest') || hayFiltroUdf;
@@ -2741,7 +2790,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                 {filtro && <button onClick={() => { setFiltro(''); setFiltroTmp(''); }} className="text-[#5A6A74] hover:text-red-600 cursor-pointer">Clear search ✕</button>}
                 {editable && hayMaster && (
                   <button onClick={cargarUnidades} className="px-2 py-1.5 border border-[#D5DEE2] rounded-lg hover:bg-[#F5F8F9] cursor-pointer flex items-center gap-1"
-                    title="Load from the Master, linked by Activity ID: the Budgeted Units of each activity's material resource («Venta») from the «Cantidad» column (overwrites every activity in the Master, «p6» included; no «Cantidad» = 0) and the attributes — the User Defined fields with the same name as the Master columns: 01.Grupos, 02.Ubicacion, 03.Proceso, 04.Partidas, 05.Tipo, 06.CAP, 07.SCAP, 08.Unit, 10.Componente, 11.SubC, 29. Resp, 30.Unidad (UND), 32. Variacion (id.Orig), 36.P.Ac (empty in the Master = kept) — and «17.Planned Value» from the pg-004 sheet («Plan a la fecha», column G; not in pg-004 = 0), the base of the Earned Value columns (PV, EV, AC, SV, CV, SPI, CPI)">
+                    title="Load from the Master, linked by Activity ID: the Budgeted Units of each activity's material resource («Venta») from the «Cantidad» column (overwrites every activity in the Master, «p6» included; no «Cantidad» = 0) and its Actual Units from the M₃ «Cant. Acum.» (executed quantity, In Progress and Completed only; «p6»: sum of their rows) and the attributes — the User Defined fields with the same name as the Master columns: 01.Grupos, 02.Ubicacion, 03.Proceso, 04.Partidas, 05.Tipo, 06.CAP, 07.SCAP, 08.Unit, 10.Componente, 11.SubC, 29. Resp, 30.Unidad (UND), 32. Variacion (id.Orig), 36.P.Ac (empty in the Master = kept) — and «17.Planned Value» from the pg-004 sheet («Plan a la fecha», column G; not in pg-004 = 0), the base of the Earned Value columns (PV, EV, AC, SV, CV, SPI, CPI)">
                     <Download className="w-3.5 h-3.5" /> Units &amp; attributes ← Master
                   </button>
                 )}
