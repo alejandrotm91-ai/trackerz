@@ -2850,7 +2850,6 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                       {/* Barra «Layout:» encima de Activity ID, a lo ancho de la tabla (como en P6) */}
                       <div id="p6-franja-layout" className="flex items-center px-0.5 border-b border-[#D5DEE2] bg-[#ECEFF1] font-normal text-[10.5px] text-[#14212A] shrink-0" style={{ height: 18 }}>
                             <MenuVistas comoBarra inicio={inicioVistas} mostrar={mostrar} esAdmin={editable} nombreVista={nv}
-                              tituloColumna={id => catalogo.find(c => c.id === id)?.titulo ?? id}
                               actual={(): AjustesVista => ({ agrupacion, niveles, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG, tipos: tiposG })}
                               onAplicar={a => {
                                 if (a.agrupacion === 'wbs' || a.agrupacion === 'ejecucion') {

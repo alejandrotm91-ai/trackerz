@@ -62,43 +62,17 @@ async function escribirCompartidas(vistas: VistaGuardada[]) {
   await apiFetch(CLAVE_COMP, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vistas }) });
 }
 
-/** Resumen legible de una vista, para el menú. */
-function resumen(a: AjustesVista, nombre: (k: ClaveVista) => string = k => NOMBRES_VISTA_DEF[k], columna?: (id: string) => string): string {
-  const partes: string[] = [];
-  partes.push(a.agrupacion === 'ejecucion' ? `${nombre('ejecucion')} view` : nombre('wbs'));
-  // Columnas guardadas (sin Activity ID ni el nombre, que van siempre)
-  if (a.columnas?.length) {
-    const otras = a.columnas.filter(c => c !== 'id' && c !== 'nombre');
-    partes.push(`${a.columnas.length} columns${otras.length ? `: ${otras.map(c => (columna ? columna(c) : c)).join(', ')}` : ''}`);
-  }
-  if (a.agrupacion === 'ejecucion' && a.ambito && a.ambito !== 'todo') partes.push(a.ambito in NOMBRES_VISTA_DEF ? nombre(a.ambito as ClaveVista) : a.ambito);
-  if (a.orden) partes.push(`sorted by ${a.orden.col === 'ini' ? 'Start' : 'Finish'} ${a.orden.dir === 1 ? '↑' : '↓'}`);
-  const F: Record<string, string> = { pendientes: 'In Progress + Not Started', noiniciadas: 'Not Started', encurso: 'In Progress', terminadas: 'Completed', criticas: 'Critical', longest: 'Longest Path', soloMaster: 'M₃ Only' };
-  const S: Record<string, string> = { TK_NotStart: 'Not Started', TK_Active: 'In Progress', TK_Complete: 'Completed' };
-  if (a.filtroEstado && a.filtroEstado !== 'todas') partes.push(a.filtroEstado.startsWith('estados:') ? a.filtroEstado.slice(8).split(',').map(k => S[k] ?? k).join(' + ') : F[a.filtroEstado] ?? a.filtroEstado);
-  if (a.filtrosUdf?.length) partes.push(`${a.filtrosUdf.length} UDF filter${a.filtrosUdf.length > 1 ? 's' : ''}`);
-  if (a.verUso !== false && a.uso) {
-    const M: Record<string, string> = { units: 'Units', cost: 'Cost', resources: a.uso.vistaRec === 'crews' ? 'Crews' : 'Personnel' };
-    const FA: Record<string, string> = { procura: 'Procurement', flete: 'Freight', montaje: 'Installation', construccion: 'Construction' };
-    partes.push(`Usage: ${M[a.uso.medida ?? 'cost'] ?? a.uso.medida}${a.uso.fases?.length ? ` (${a.uso.fases.map(f => FA[f] ?? f).join(' + ')})` : ''}${a.uso.acumulado ? ', cumulative' : ''}`);
-  }
-  return partes.join(' · ');
-}
-
 export const MenuVistas: React.FC<{
   actual: () => AjustesVista; onAplicar: (a: AjustesVista) => void; mostrar: (t: string) => void;
   /** Marca de la sesión de T₃: la predeterminada se aplica una sola vez aunque este menú se vuelva a montar. */
   inicio: React.MutableRefObject<{ aplicada: boolean; activa: string | null }>;
   /** El admin puede compartir sus layouts; los demás los ven en «Shared by admin». */
   esAdmin: boolean;
-  /** Nombres de las vistas que el usuario puso (para el resumen de cada layout). */
+  /** Nombres de las vistas que el usuario puso (para los títulos de sección del menú). */
   nombreVista?: (k: ClaveVista) => string;
-  /** Título de una columna por su id (para el resumen de cada layout). */
-  tituloColumna?: (id: string) => string;
   /** Como una barra larga «▾ Layout: nombre» a todo el ancho (encima de la cabecera de la tabla, como en P6). */
   comoBarra?: boolean;
-}> = ({ actual, onAplicar, mostrar, inicio, esAdmin, nombreVista, tituloColumna, comoBarra }) => {
-  const detalle = (a: AjustesVista) => `${resumen(a, nombreVista, tituloColumna)}${a.columnas?.length ? `\n\nColumns (in order): ${a.columnas.map(c => (tituloColumna ? tituloColumna(c) : c)).join(' · ')}` : ''}`;
+}> = ({ actual, onAplicar, mostrar, inicio, esAdmin, nombreVista, comoBarra }) => {
   const [doc, setDoc] = React.useState<DocVistas | null>(null);
   const [compartidas, setCompartidas] = React.useState<VistaGuardada[]>([]);
   const compartida = (n: string) => compartidas.some(x => x.nombre === n);
@@ -248,7 +222,6 @@ export const MenuVistas: React.FC<{
                             className="p-0.5 shrink-0 cursor-grab active:cursor-grabbing text-[#9AA6AD] hover:text-[#312E81]"><GripVertical className="w-3.5 h-3.5" /></span>
                           <button onClick={() => aplicar(v)} className="flex-1 min-w-0 text-left cursor-pointer" title="Apply this layout">
                             <div className="font-semibold truncate">{v.nombre}{doc.porDefecto === v.nombre && <span className="ml-1.5 text-[10px] font-normal text-[#7A5B00] bg-[#FFF3C4] rounded px-1">default</span>}{esAdmin && compartida(v.nombre) && <span className="ml-1.5 text-[10px] font-normal text-[#2B7F52] bg-[#E3F4EA] rounded px-1">shared</span>}</div>
-                            <div className="text-[10.5px] text-[#5A6A74] truncate" title={detalle(v.ajustes)}>{resumen(v.ajustes, nombreVista, tituloColumna)}</div>
                           </button>
                           {esAdmin && (
                             <button onClick={() => alternarCompartir(v.nombre)} disabled={guardando} title={compartida(v.nombre) ? 'Stop sharing this layout' : 'Share this layout with the visitor (and everyone)'} className="p-1 rounded hover:bg-white cursor-pointer">
@@ -278,7 +251,6 @@ export const MenuVistas: React.FC<{
                       <div key={clave} className={`flex items-center gap-1 px-2 py-1.5 rounded border ${activa === v.nombre ? 'border-[#8A8FC9] bg-[#EEF0FB]' : 'border-transparent hover:bg-[#F5F8F9]'}`}>
                         <button onClick={() => aplicar(v)} className="flex-1 min-w-0 text-left cursor-pointer" title="Apply this layout (shared by the admin; read-only)">
                           <div className="font-semibold truncate">{v.nombre}{doc.porDefecto === clave && <span className="ml-1.5 text-[10px] font-normal text-[#7A5B00] bg-[#FFF3C4] rounded px-1">default</span>}</div>
-                          <div className="text-[10.5px] text-[#5A6A74] truncate" title={detalle(v.ajustes)}>{resumen(v.ajustes, nombreVista, tituloColumna)}</div>
                         </button>
                         <button onClick={() => predeterminar(clave, v.nombre)} disabled={guardando} title={doc.porDefecto === clave ? 'Stop opening this layout by default' : 'Open this layout by default'} className="p-1 rounded hover:bg-white cursor-pointer">
                           <Star className={`w-3.5 h-3.5 ${doc.porDefecto === clave ? 'fill-[#E3B505] text-[#C99F00]' : 'text-[#9AA6AD]'}`} />
