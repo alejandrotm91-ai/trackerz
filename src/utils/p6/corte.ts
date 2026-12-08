@@ -90,7 +90,7 @@ export interface Corte {
   yaCerradas: number;
 }
 
-const RE_CORTE = /Actividades Pendientes de confirmar por el Ingeniero/i;
+export const RE_CORTE = /Actividades Pendientes de confirmar por el Ingeniero/i;
 const sinEsp = (s: unknown) => String(s ?? '').replace(/\s+/g, '').toLowerCase();
 
 /** «AAAA-MM-DD» + días, con hora → «AAAA-MM-DD HH:MM». */
@@ -101,7 +101,7 @@ export function masDias(domingo: string, dias: number, hora: string): string {
 }
 
 /** Semanas con ejecución (domingos ordenados). */
-function semanasCon(a: Actividad): string[] {
+export function semanasCon(a: Actividad): string[] {
   const c = (a as unknown as { certificacionesPorFecha?: Record<string, number> }).certificacionesPorFecha || {};
   return Object.keys(c).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && Math.abs(Number(c[k]) || 0) > 0).sort();
 }

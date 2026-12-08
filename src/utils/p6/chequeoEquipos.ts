@@ -17,13 +17,14 @@ import type { ModeloP6 } from './modelo';
 import { aMinutos } from './calendario';
 import { rendimientoDe, CUADRILLA_DISCIPLINA, FACTOR_LOCAL } from './rendimientos';
 
-export type TipoChequeo = 'restante' | 'hh' | 'secuencia' | 'espera' | 'familia';
+export type TipoChequeo = 'restante' | 'hh' | 'secuencia' | 'espera' | 'familia' | 'fechas';
 export const NOMBRE_CHEQUEO: Record<TipoChequeo, string> = {
   restante: 'Remaining too short for its %',
   hh: 'Installation shorter than its work (HH)',
   secuencia: 'Out of sequence',
   espera: 'Remaining work waiting',
   familia: 'Family order (D → E → F)',
+  fechas: 'Dates vs M₃ progress',
 };
 
 export interface Hallazgo {
@@ -32,7 +33,7 @@ export interface Hallazgo {
   cod: string;
   nombre: string;
   familia: string;
-  paquete: 'Procurement' | 'Freight' | 'Installation';
+  paquete: 'Procurement' | 'Freight' | 'Installation' | '';
   subc: string;
   estado: string;
   /** Días (de su calendario). */
@@ -50,6 +51,17 @@ export interface Hallazgo {
   propuestaH: number | null;
   /** Actividades relacionadas (Activity ID) para revisar. */
   otras: string[];
+  /** Año del hallazgo (filtro por año de la ventana). Sin él, el del inicio real o restante. */
+  anio?: number;
+  /** «Dates vs M₃ progress»: fin real, semanas (domingo) con avance en M₃ y fechas reales propuestas (regla del corte). */
+  finReal?: string;
+  m3Primera?: string;
+  m3Ultima?: string;
+  m3Semanas?: number;
+  propInicio?: string | null;
+  propFin?: string | null;
+  /** Avance de M₃ FUERA de las fechas reales (antes del Actual Start o después del Actual Finish): contradicción. */
+  fuera?: boolean;
 }
 
 export interface ResultadoChequeo { hallazgos: Hallazgo[]; familias: number; actividades: number }

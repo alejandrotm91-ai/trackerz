@@ -2358,7 +2358,21 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           }} />
       )}
       {verChequeo && m && (
-        <DialogoChequeo m={m} editable={editable} version={version}
+        <DialogoChequeo m={m} editable={editable} version={version} master={actividadesMaster ?? []}
+          onAplicarFechas={cambiosF => {
+            const mm = modelo.current;
+            if (!mm || !editable) return;
+            const log = [...cambios];
+            for (const c of cambiosF) {
+              // Primero el fin (si el inicio nuevo pasa del fin viejo) y luego el inicio
+              if (c.fin) editarActividad(mm, c.i, { finReal: c.fin }, log);
+              if (c.inicio) editarActividad(mm, c.i, { inicioReal: c.inicio }, log);
+            }
+            marcarCambio(log);
+            programar();
+            setVerChequeo(false);
+            mostrar(`Checks: ${cambiosF.length} activities with Actual Start / Finish from M₃ progress · rescheduled (F9) · Save to keep`);
+          }}
           onIr={i => { setVerChequeo(false); setVista('actividades'); irAActividad(i); }} onCerrar={() => setVerChequeo(false)}
           onAplicar={cambiosCh => {
             const mm = modelo.current;
