@@ -23,6 +23,8 @@ export interface AjustesVista {
   orden?: { col: 'ini' | 'fin'; dir: 1 | -1 } | null;
   filtroEstado?: string;
   filtrosUdf?: unknown[];
+  /** Ventana «Filters»: filtros marcados (por nombre) y cómo se combinan. */
+  filtros?: { sel: string[]; modo: string };
   px?: number;
   verUso?: boolean;
   verRelaciones?: boolean;

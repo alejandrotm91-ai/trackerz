@@ -37,6 +37,8 @@ import { estimarCuadrillas, POR_DEFECTO } from '../../utils/p6/cuadrillas';
 import { CUADRILLA_DISCIPLINA, FACTOR_LOCAL, esPrecomEq, rendimientoDe, type Disciplina } from '../../utils/p6/rendimientos';
 import { aplicarNivelacion } from '../../utils/p6/nivelacion';
 import { ValorUdf } from './valorUdf';
+import { DialogoFiltros, type CampoFiltro } from './filtrosP6';
+import { FILTROS_DEF, ID_M3_ONLY, condicionesValidas, escribirFiltros, leerFiltros, pasaFiltro, type FiltroP6, type SeleccionFiltros, type TipoCampo, type ValorFiltro } from '../../utils/p6/filtrosP6';
 import { actualizarValorGanado, udfEvId, udfPvId, valoresNumUdf, bacPorTarea, valoresGanados, valorGanadoPorTarea, indices, compararPlannedValue, aplicarPlannedValue, type ValorGanadoAct } from '../../utils/p6/valorGanado';
 import { planAFechaPorId, type HojaPG004 } from '../../utils/pg004';
 import { fisicoDesdeCosto, pctCosto, pctProgramado, textoPct } from '../../utils/p6/porcentajes';
@@ -221,6 +223,17 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // Filtros por campos de usuario (User Defined): condiciones que se combinan con AND
   const [filtrosUdf, setFiltrosUdf] = React.useState<FiltroUdf[]>([]);
   const [filtroEstado, setFiltroEstado] = React.useState<FiltroEstado>('todas');
+  // Ventana «Filters» como la de P6 (decisión del 8-dic-2026): filtros del usuario (servidor, `/api/prefs/p6_filtros`)
+  // y predeterminados, marcados y combinados con «All selected filters» / «Any selected filter»
+  const [filtrosP6, setFiltrosP6] = React.useState<FiltroP6[]>([]);
+  const [selFiltros, setSelFiltros] = React.useState<SeleccionFiltros>({ sel: [], modo: 'todas' });
+  const [verFiltros, setVerFiltros] = React.useState(false);
+  React.useEffect(() => { leerFiltros().then(setFiltrosP6).catch(() => { /* sin filtros guardados */ }); }, []);
+  const filtroPorNombre = React.useCallback((n: string) => filtrosP6.find(f => f.nombre === n) ?? FILTROS_DEF.find(f => f.nombre === n) ?? null, [filtrosP6]);
+  const filtrosAplicados = React.useMemo(() => selFiltros.sel.filter(n => n !== ID_M3_ONLY).map(filtroPorNombre).filter((f): f is FiltroP6 => !!f), [selFiltros, filtroPorNombre]);
+  const hayFiltrosP6 = filtrosAplicados.length > 0;
+  // Campos que usan los filtros aplicados (para calcular solo lo necesario: unidades y costos de las asignaciones)
+  const camposFiltroP6 = React.useMemo(() => [...new Set(filtrosAplicados.flatMap(f => condicionesValidas(f).map(c => c.campo)))].join('|'), [filtrosAplicados]);
   const estadosFiltro = React.useMemo(() => estadosDeFiltro(filtroEstado), [filtroEstado]);
   const [vista, setVista] = React.useState<'actividades' | 'wbs' | 'recursos'>('actividades');
   // Orden de las actividades dentro de cada grupo (clic en el encabezado Inicio / Fin)
@@ -377,7 +390,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const unidadesRsrc = React.useMemo(() => {
     const out = new Map<string, { b: number; a: number; r: number; cb: number; ca: number; cr: number }>();
     const tr = m?.xer.tablas.get('TASKRSRC');
-    if (!tr || !cols.some(c => /^[qc](Bud|Act|Rem|AtC)$|^pctCost$|^avance$/.test(c.id))) return out;
+    if (!tr || !(cols.some(c => /^[qc](Bud|Act|Rem|AtC)$|^pctCost$|^avance$/.test(c.id)) || verFiltros || /(^|\|)([qc](Bud|Act|Rem|AtC)|pctCost)(\||$)/.test(camposFiltroP6))) return out;
     const de = (id: string) => out.get(id) ?? { b: 0, a: 0, r: 0, cb: 0, ca: 0, cr: 0 };
     const n = (t: typeof tr, f: string[], c: string) => Number(celda(t, f, c)) || 0;
     for (const f of tr.filas) {
@@ -400,7 +413,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [m, cols, version]);
+  }, [m, cols, version, verFiltros, camposFiltroP6]);
   const udfVals = React.useMemo(() => valoresUdf(m, cols.map(c => c.id)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [m, cols, version]);
@@ -754,12 +767,153 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const arbol: { raices: Nodo[]; nodos: Map<string, Nodo> } = enEjecucion ? arbolEjec : arbolWbs;
 
   const condUdf = React.useMemo(() => filtrosUdf.filter(f => f.campo && (f.op === 'vacio' || f.valor.trim())), [filtrosUdf]);
-  const hayFiltroUdf = condUdf.length > 0;
+  const hayFiltroUdf = condUdf.length > 0 || hayFiltrosP6;
+  /** Texto de los filtros de la ventana Filters y de las condiciones antiguas (exportaciones, tooltip). */
+  const textoFiltrosP6 = [hayFiltrosP6 && `filters ${filtrosAplicados.map(f => f.nombre).join(selFiltros.modo === 'alguna' ? ' OR ' : ' AND ')}`,
+    condUdf.length > 0 && `${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+  /** Abre la ventana Filters; los filtros antiguos de un layout (status y condiciones User Defined) pasan a la ventana:
+   *  el status a los filtros predeterminados y las condiciones a un filtro del usuario «Layout conditions». */
+  const abrirFiltros = () => {
+    setVista('actividades');
+    const sel = selFiltros.sel.filter(n => n !== ID_M3_ONLY);
+    let modo = selFiltros.modo;
+    const est = estadosFiltro;
+    if (est?.size) {
+      const vacia = !sel.length;
+      if (est.size === 2 && est.has('TK_NotStart') && est.has('TK_Active')) sel.push('Not Started + In Progress');
+      else for (const [k, n] of STATUS_T3) if (est.has(k)) sel.push(n);
+      if (vacia && est.size > 1 && sel.length > 1) modo = 'alguna';
+      setFiltroEstado('todas');
+    }
+    if (filtroEstado === 'soloMaster') sel.splice(0, sel.length, ID_M3_ONLY);
+    if (condUdf.length) {
+      const usados = new Set([...filtrosP6, ...FILTROS_DEF].map(f => f.nombre.toLowerCase()));
+      let nombre = 'Layout conditions', k = 2;
+      while (usados.has(nombre.toLowerCase())) nombre = `Layout conditions (${k++})`;
+      const OP: Record<FiltroUdf['op'], 'eq' | 'ne' | 'contiene' | 'vacio'> = { igual: 'eq', distinto: 'ne', contiene: 'contiene', vacio: 'vacio' };
+      const nuevo: FiltroP6 = { nombre, modo: 'todas', conds: condUdf.map(c => ({ campo: `udf:${c.campo}`, op: OP[c.op], valor: c.valor })) };
+      const lista = [...filtrosP6, nuevo];
+      setFiltrosP6(lista);
+      escribirFiltros(lista).catch(e => mostrar(`The filter «${nombre}» could not be saved: ${e instanceof Error ? e.message : String(e)}`));
+      sel.push(nombre);
+      setFiltrosUdf([]);
+    }
+    setSelFiltros({ sel: [...new Set(sel)], modo });
+    setVerFiltros(true);
+  };
   const camposFiltroUdf = filtrosUdf.map(f => f.campo).filter(Boolean).join('|');
   const udfFiltroVals = React.useMemo(() => valoresUdf(m, camposFiltroUdf ? camposFiltroUdf.split('|').map(c => `udf:${c}`) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [m, camposFiltroUdf, version]);
-  const pasaUdf = React.useCallback((v: Vt) => condUdf.every(f => {
+  // Campos de la ventana «Filters»: los del catálogo de columnas que se pueden leer de cada actividad
+  // (sin los que solo se calculan con su columna visible: Schedule / Planned %, comparación y Earned Value)
+  const tipoUdf = React.useMemo(() => {
+    const r = new Map<string, string>();
+    const t = m?.xer.tablas.get('UDFTYPE');
+    for (const f of t?.filas || []) r.set(celda(t!, f, 'udf_type_id'), celda(t!, f, 'logical_data_type'));
+    return r;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m, version]);
+  const camposFiltro = React.useMemo<CampoFiltro[]>(() => {
+    const fuera = /^(pctSched|pctPlan|cmpIni|cmpFin|var(Ini|Dur|Fin|Inc)Cmp|ev[A-Z].*)$/;
+    const fechas = new Set(['restrFecha', 'ini', 'fin', 'es', 'ef', 'ls', 'lf', 'as', 'af', 'ps', 'pf', 'bls', 'blf', 'expf']);
+    return catalogo.filter(c => !fuera.test(c.id)).map(c => {
+      let tipo: TipoCampo = fechas.has(c.id) ? 'fecha' : c.der ? 'numero' : 'texto';
+      if (c.id.startsWith('udf:')) { const lt = tipoUdf.get(c.id.slice(4)) || ''; tipo = lt.includes('DATE') ? 'fecha' : lt === 'FT_TEXT' || lt === 'FT_STATICTYPE' ? 'texto' : 'numero'; }
+      return { id: c.id, titulo: c.titulo, grupo: c.grupo, tipo };
+    });
+  }, [catalogo, tipoUdf]);
+  const tipoCampoFiltro = React.useMemo(() => { const r = new Map(camposFiltro.map(c => [c.id, c.tipo])); return (id: string): TipoCampo => r.get(id) ?? 'texto'; }, [camposFiltro]);
+  // Campos de usuario leídos a demanda (por campo), para filtrar y para los valores sugeridos del editor
+  const udfDe = React.useMemo(() => {
+    const cache = new Map<string, Map<string, string>>();
+    return (id: string) => { let x = cache.get(id); if (!x) { x = valoresUdf(m, [`udf:${id}`]).get(id) ?? new Map(); cache.set(id, x); } return x; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m, version]);
+  /** Valor de un campo de la actividad para los filtros: texto como en la tabla, números (días enteros en duraciones y holguras) y fechas en minutos. */
+  const valorFiltro = React.useCallback((campo: string, v: Vt): ValorFiltro => {
+    if (!m) return null;
+    const t = m.task, f = t.filas[v.i];
+    const g = (k: string) => celda(t, f, k);
+    const fecha = (k: string) => aMinutos(g(k));
+    const nd = (h: number | null) => (h == null ? null : Math.round(h / v.hd) || 0);
+    const u = () => unidadesRsrc.get(v.id);
+    switch (campo) {
+      case 'id': return v.cod;
+      case 'nombre': return v.nombre;
+      case 'tipo': return NOMBRE_TIPO[v.tipo] ?? v.tipo;
+      case 'estado': return NOMBRE_ESTADO[v.estado] ?? v.estado;
+      case 'calendario': return m.calendarios.get(g('clndr_id'))?.nombre ?? '';
+      case 'wbs': return arbolWbs.nodos.get(v.wbs)?.codCompleto ?? '';
+      case 'wbsNombre': return arbolWbs.nodos.get(v.wbs)?.nombre ?? '';
+      case 'restr': return v.cstr ? NOMBRE_RESTR[v.cstr] ?? v.cstr : '';
+      case 'restrFecha': return fecha('cstr_date');
+      case 'lp': return v.lp ? 'Yes' : '';
+      case 'critica': return v.tf != null && v.tf <= 0 ? 'Yes' : '';
+      case 'ini': return v.ini;
+      case 'fin': return v.fin;
+      case 'es': return fecha('early_start_date');
+      case 'ef': return fecha('early_end_date');
+      case 'ls': return fecha('late_start_date');
+      case 'lf': return fecha('late_end_date');
+      case 'as': return fecha('act_start_date');
+      case 'af': return fecha('act_end_date');
+      case 'ps': return fecha('target_start_date');
+      case 'pf': return fecha('target_end_date');
+      case 'expf': return fecha('expect_end_date');
+      case 'bls': return lbPorAct?.[v.i]?.[0] ?? null;
+      case 'blf': return lbPorAct?.[v.i]?.[1] ?? null;
+      case 'varFin': return nd(variacionFin(lbPorAct?.[v.i]?.[1], v.fin));
+      case 'varIni': return nd(variacionFin(lbPorAct?.[v.i]?.[0], v.ini));
+      case 'durO': return nd(v.durO);
+      case 'durR': return nd(v.durR);
+      case 'durA': case 'durC': {
+        const ini = fecha('act_start_date'), cal = m.calendarios.get(g('clndr_id'));
+        const real = ini != null && cal ? cal.entre(ini, v.estado === 'TK_Complete' ? fecha('act_end_date') ?? ini : Math.max(ini, m.fechaDatos)) / 60 : 0;
+        if (campo === 'durA') return ini == null ? null : nd(real);
+        return nd(real + (v.estado === 'TK_Complete' ? 0 : v.durR));
+      }
+      case 'tf': return nd(v.tf);
+      case 'ff': return nd(v.ff);
+      case 'avance': return v.avance;
+      case 'pctCost': { const x = u(); return x ? pctCosto(x.ca, x.cb) : null; }
+      case 'qBud': return u()?.b ?? null;
+      case 'qAct': return u()?.a ?? null;
+      case 'qRem': return u()?.r ?? null;
+      case 'qAtC': { const x = u(); return x ? x.a + x.r : null; }
+      case 'cBud': return u()?.cb ?? null;
+      case 'cAct': return u()?.ca ?? null;
+      case 'cRem': return u()?.cr ?? null;
+      case 'cAtC': { const x = u(); return x ? x.ca + x.cr : null; }
+      case 'uP': return g('target_work_qty') === '' ? null : Number(g('target_work_qty')) || 0;
+      case 'uA': return g('act_work_qty') === '' ? null : Number(g('act_work_qty')) || 0;
+      case 'uR': return g('remain_work_qty') === '' ? null : Number(g('remain_work_qty')) || 0;
+    }
+    if (campo.startsWith('udf:')) {
+      const val = udfDe(campo.slice(4)).get(v.id) ?? '';
+      const tp = tipoCampoFiltro(campo);
+      if (tp === 'fecha') return val ? aMinutos(val) : null;
+      if (tp === 'numero') return val === '' ? null : Number(val) || 0;
+      return val;
+    }
+    return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m, version, arbolWbs, unidadesRsrc, lbPorAct, udfDe, tipoCampoFiltro]);
+  /** ¿Pasa la actividad una selección de la ventana Filters? */
+  const pasaSeleccion = React.useCallback((s: SeleccionFiltros, v: Vt) => {
+    const fs = s.sel.filter(n => n !== ID_M3_ONLY).map(filtroPorNombre).filter((f): f is FiltroP6 => !!f);
+    if (!fs.length) return true;
+    const valor = (c: string) => valorFiltro(c, v);
+    return s.modo === 'alguna' ? fs.some(f => pasaFiltro(f, valor, tipoCampoFiltro)) : fs.every(f => pasaFiltro(f, valor, tipoCampoFiltro));
+  }, [filtroPorNombre, valorFiltro, tipoCampoFiltro]);
+  /** Valores existentes de un campo de texto (más repetidos primero), para el editor de filtros. */
+  const opcionesFiltro = React.useCallback((campo: string): [string, number][] => {
+    if (tipoCampoFiltro(campo) !== 'texto') return [];
+    const n = new Map<string, number>();
+    for (const v of vts) { const x = valorFiltro(campo, v); if (x != null && x !== '') n.set(String(x), (n.get(String(x)) ?? 0) + 1); }
+    return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es', { numeric: true })).slice(0, 300);
+  }, [vts, valorFiltro, tipoCampoFiltro]);
+  const pasaUdfAntiguo = React.useCallback((v: Vt) => condUdf.every(f => {
     const val = (udfFiltroVals.get(f.campo)?.get(v.id) ?? '').trim().toLowerCase();
     const q = f.valor.trim().toLowerCase();
     switch (f.op) {
@@ -770,6 +924,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     }
     return true;
   }), [condUdf, udfFiltroVals]);
+  // Condiciones «User Defined» antiguas (layouts guardados antes de la ventana Filters) y filtros de la ventana Filters
+  const pasaUdf = React.useCallback((v: Vt) => pasaUdfAntiguo(v) && (!hayFiltrosP6 || pasaSeleccion(selFiltros, v)), [pasaUdfAntiguo, hayFiltrosP6, pasaSeleccion, selFiltros]);
   /** Ubicación de cada actividad (Merinos / Progreso / Guayacanes):
    *  1) su clasificación (XER o Master; «Hito», vacío o «0» no cuentan);
    *  2) si no tiene, el WBS MÁS ALTO bajo el proyecto que nombra una ubicación (p. ej. «16 Construccion de la
@@ -1652,7 +1808,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       const filtros = [
         filtro && `search «${filtro}»`,
         filtroEstado !== 'todas' && `status ${nombreFiltro(filtroEstado)}`,
-        hayFiltroUdf && `${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}`,
+        hayFiltroUdf && textoFiltrosP6,
         fasesG.length && `phase ${fasesG.join(', ')}`,
         ubicG.length && `location ${ubicG.join(', ')}`,
         tiposG.length && `type ${tiposG.map(nombreTipo).join(', ')}`,
@@ -1819,7 +1975,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       const filtros = [
         filtro && `search «${filtro}»`,
         filtroEstado !== 'todas' && `status ${nombreFiltro(filtroEstado)}`,
-        hayFiltroUdf && `${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}`,
+        hayFiltroUdf && textoFiltrosP6,
         fasesG.length && `phase ${fasesG.join(', ')}`,
         ubicG.length && `location ${ubicG.join(', ')}`,
         tiposG.length && `type ${tiposG.map(nombreTipo).join(', ')}`,
@@ -1998,7 +2154,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       const a = arbolRef.current, raices = new Set(a.raices.map(r => r.id));
       setCerradosF(new Set([...a.nodos.keys()].filter(id => !raices.has(id))));
     } else setCerradosF(new Set());
-  }, [filtro, filtroEstado, condUdf, fasesG, ubicG, tiposG, agrupacion, hayArbol]);
+  }, [filtro, filtroEstado, condUdf, selFiltros, fasesG, ubicG, tiposG, agrupacion, hayArbol]);
   const alternarEn = (set: React.Dispatch<React.SetStateAction<Set<string>>>) => (id: string) =>
     set(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const alternar = (id: string) => (filtrando ? alternarEn(setCerradosF) : alternarEn(setAbiertos))(id);
@@ -2040,7 +2196,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     if (!v) return;
     // Si el filtro la oculta, se quita el filtro
     if ((filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal) && !pasa(v)) {
-      setFiltro(''); setFiltroTmp(''); setFiltroEstado('todas'); setFiltrosUdf([]);
+      setFiltro(''); setFiltroTmp(''); setFiltroEstado('todas'); setFiltrosUdf([]); setSelFiltros(s => ({ ...s, sel: [] }));
       mostrar(`Filter cleared to show ${v.cod}.`);
     }
     let grupo: string | undefined = v.wbs;
@@ -2306,10 +2462,10 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               </div>
             )}
             {(() => {
-              const hay = !!filtro || filtroEstado !== 'todas' || filtrosUdf.length > 0 || fasesG.length > 0 || ubicG.length > 0 || tiposG.length > 0 || ambito !== 'todo';
+              const hay = !!filtro || filtroEstado !== 'todas' || filtrosUdf.length > 0 || selFiltros.sel.length > 0 || fasesG.length > 0 || ubicG.length > 0 || tiposG.length > 0 || ambito !== 'todo';
               return (
-                <button id="p6-quitar-filtros" disabled={!hay} title="Clear all filters: search, status, User Defined conditions, phase, location, type and scope"
-                  onClick={() => { setFiltro(''); setFiltroTmp(''); setFiltroEstado('todas'); setFiltrosUdf([]); setFasesG([]); setUbicG([]); setTiposG([]); mostrar('All filters cleared.'); }}
+                <button id="p6-quitar-filtros" disabled={!hay} title="Clear all filters: search, Filters (status, User Defined…), phase, location, type and scope"
+                  onClick={() => { setFiltro(''); setFiltroTmp(''); setFiltroEstado('todas'); setFiltrosUdf([]); setSelFiltros(s => ({ ...s, sel: [] })); setFasesG([]); setUbicG([]); setTiposG([]); mostrar('All filters cleared.'); }}
                   className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 ${hay ? 'bg-amber-400 text-[#1E1B4B] hover:bg-amber-300 cursor-pointer' : 'text-indigo-200/60 cursor-default'}`}>
                   <FilterX className="w-3.5 h-3.5" /> Clear filters
                 </button>
@@ -2527,6 +2683,19 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             mostrar(`Progress cut applied: Data Date ${fechaDatos}, ${ini} started, ${fin} finished${rem ? `, ${rem} remaining durations adjusted` : ''}, rescheduled. Review it, press Save and export the XER to Primavera.`);
           }} />
       )}
+      {verFiltros && m && (
+        <DialogoFiltros filtros={filtrosP6} seleccion={{ ...selFiltros, sel: filtroEstado === 'soloMaster' ? [ID_M3_ONLY] : selFiltros.sel.filter(n => n !== ID_M3_ONLY) }}
+          campos={camposFiltro} opcionesDe={opcionesFiltro} total={vts.length}
+          contar={sx => (sx.sel.includes(ID_M3_ONLY) ? 0 : vts.reduce((a, v) => a + (pasaSeleccion(sx, v) ? 1 : 0), 0))}
+          onGuardarFiltros={async fs => { await escribirFiltros(fs); setFiltrosP6(fs); }}
+          onAplicar={sx => {
+            const m3 = sx.sel.includes(ID_M3_ONLY);
+            setSelFiltros({ sel: sx.sel.filter(n => n !== ID_M3_ONLY), modo: sx.modo });
+            setFiltroEstado(fe => (m3 ? 'soloMaster' : fe === 'criticas' || fe === 'longest' ? fe : 'todas'));
+            setFiltrosUdf([]);
+          }}
+          onCerrar={() => setVerFiltros(false)} />
+      )}
       {verColumnas && m && (
         <DialogoColumnas catalogo={catalogo} elegidas={cols.map(c => c.id)} onAplicar={ids => setColumnasSel(ids)} onCerrar={() => setVerColumnas(false)} />
       )}
@@ -2672,91 +2841,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             {/* Expand / Collapse se quitaron de la barra el 7-dic-2026 a pedido del usuario: quedan Ctrl/⌘ + «+» / «−» */}
             <div className="w-7 h-px bg-[#C3C3C3] my-1" />
             <div>
-              <button id="p6-filtro" onClick={e => { setVista('actividades'); if (menuFiltro) setMenuFiltro(false); else { setPosMenu(posJunto(e.currentTarget)); setMenuFiltro(true); } }} title={`Filter · status: ${nombreFiltro(filtroEstado)}${hayFiltroUdf ? ` · ${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}` : ''}`} aria-pressed={filtroMenuActivo}
-                className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${filtroMenuActivo || menuFiltro ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#4A4A4A] hover:bg-white/70'}`}>
+              <button id="p6-filtro" onClick={abrirFiltros} title={`Filters${filtroMenuActivo ? `: ${[filtroEstado !== 'todas' && filtroEstado !== 'criticas' && filtroEstado !== 'longest' ? nombreFiltro(filtroEstado) : '', textoFiltrosP6].filter(Boolean).join(' · ')}` : ' (All Activities)'}`} aria-pressed={filtroMenuActivo}
+                className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${filtroMenuActivo || verFiltros ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#4A4A4A] hover:bg-white/70'}`}>
                 <Filter className={`w-[18px] h-[18px] ${filtroMenuActivo ? 'fill-[#312E81]/25' : ''}`} />
-                <span className="text-[8.5px] leading-none">Filter</span>
+                <span className="text-[8.5px] leading-none">Filters</span>
               </button>
-              {menuFiltro && (
-                <>
-                  <div className="fixed inset-0 z-[60]" onClick={() => setMenuFiltro(false)} />
-                  <div id="p6-filtro-menu" style={{ top: posMenu.top, left: posMenu.left, maxHeight: `calc(100vh - ${posMenu.top + 8}px)` }} className="fixed z-[61] w-[390px] overflow-y-auto bg-white border border-[#C9CDEB] rounded-md shadow-xl text-[11px] text-[#14212A]">
-                    <div className="flex items-center justify-between pl-2.5 pr-1 h-7 bg-[#F4F5FA] border-b border-[#E3E5F0]">
-                      <b className="text-[11.5px] text-[#1E1B4B]">Filter</b>
-                      <button onClick={() => setMenuFiltro(false)} className="p-0.5 hover:bg-white rounded cursor-pointer text-[#5A6A74]"><X className="w-3.5 h-3.5" /></button>
-                    </div>
-                    {/* Status: todas · uno o varios status · M₃ Only, una opción por fila separadas por una línea sutil */}
-                    <div className="px-2.5 pt-1.5 pb-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[#8A959C]">Status <span className="normal-case font-normal tracking-normal">· check one or more</span></div>
-                    <div className="mx-2 mb-2 border border-[#E6E8EE] rounded divide-y divide-[#EEF0F3] overflow-hidden">
-                      {(() => {
-                        const esPendientes = estadosFiltro?.size === 2 && estadosFiltro.has('TK_NotStart') && estadosFiltro.has('TK_Active');
-                        const fila = (on: boolean) => `flex items-center gap-2 pl-2 pr-2 h-[26px] cursor-pointer border-l-2 ${on ? 'border-l-[#312E81] bg-[#EEF0FB] text-[#312E81] font-semibold' : 'border-l-transparent hover:bg-[#F7F8FB]'}`;
-                        return (
-                          <>
-                            <label className={fila(filtroEstado === 'todas')}>
-                              <input type="radio" name="filtroEstado" className="accent-[#312E81]" checked={filtroEstado === 'todas'} onChange={() => setFiltroEstado('todas')} /> All Activities
-                            </label>
-                            {/* Atajo: Not Started + In Progress juntas (lo que falta por terminar) */}
-                            <label className={fila(esPendientes)}>
-                              <input type="radio" id="p6-filtro-pendientes" name="filtroEstado" className="accent-[#312E81]" checked={esPendientes} onChange={() => setFiltroEstado(FILTRO_PENDIENTES)} /> Not Started + In Progress
-                              <span className="ml-auto text-[9.5px] font-normal text-[#8A959C]">not completed</span>
-                            </label>
-                            {STATUS_T3.map(([k, etq]) => {
-                              const on = !!estadosFiltro?.has(k);
-                              return (
-                                <label key={k} className={fila(on)}>
-                                  <input type="checkbox" data-estado-t3={k} className="accent-[#312E81]" checked={on} onChange={() => {
-                                    const sel = new Set(estadosFiltro ?? []);
-                                    if (sel.has(k)) sel.delete(k); else sel.add(k);
-                                    setFiltroEstado(filtroDeEstados(sel));
-                                  }} /> {etq}
-                                </label>
-                              );
-                            })}
-                            <label className={fila(filtroEstado === 'soloMaster')}>
-                              <input type="radio" name="filtroEstado" className="accent-[#312E81]" checked={filtroEstado === 'soloMaster'} onChange={() => setFiltroEstado('soloMaster')} /> {NOMBRE_FILTRO.soloMaster}
-                            </label>
-                          </>
-                        );
-                      })()}
-                    </div>
-                    {/* Filtros por campos de usuario */}
-                    <div className="border-t border-[#E6E8EE] px-2 pt-1.5 pb-2">
-                      <div className="flex items-center gap-1.5 px-0.5 pb-1">
-                        <span className="text-[9.5px] font-semibold uppercase tracking-wide text-[#8A959C]">User Defined</span>
-                        <span className="text-[9.5px] text-[#8A959C]">· all must be met (AND)</span>
-                        {filtrosUdf.length > 0 && <button onClick={() => setFiltrosUdf([])} className="ml-auto text-[10.5px] text-[#312E81] hover:underline cursor-pointer">Clear</button>}
-                      </div>
-                      {filtrosUdf.length > 0 && (
-                        <div className="border border-[#E6E8EE] rounded divide-y divide-[#EEF0F3] mb-1.5">
-                          {filtrosUdf.map((f, k) => {
-                            const vals = udfFiltroVals.get(f.campo);
-                            const distintos = vals ? [...[...vals.values()].reduce((mm, x) => mm.set(x, (mm.get(x) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]).slice(0, 300) : [];
-                            const poner = (cambio: Partial<FiltroUdf>) => setFiltrosUdf(fs => fs.map((x, y) => (y === k ? { ...x, ...cambio } : x)));
-                            return (
-                              <div key={k} data-condicion-udf={k} className="flex items-center gap-1 px-1 py-1">
-                                <select value={f.campo} onChange={e => poner({ campo: e.target.value, valor: '' })} className="h-6 border border-[#D5DEE2] rounded px-0.5 w-[118px] bg-white text-[11px]">
-                                  <option value="">Field…</option>
-                                  {catalogo.filter(c => c.id.startsWith('udf:')).map(c => <option key={c.id} value={c.id.slice(4)}>{c.titulo}</option>)}
-                                </select>
-                                <select value={f.op} onChange={e => poner({ op: e.target.value as FiltroUdf['op'] })} className="h-6 border border-[#D5DEE2] rounded px-0.5 bg-white text-[11px]">
-                                  {OPS_UDF.map(([o, etq]) => <option key={o} value={o}>{etq}</option>)}
-                                </select>
-                                {f.op !== 'vacio' ? <ValorUdf valor={f.valor} onCambiar={v => poner({ valor: v })} opciones={distintos} deshabilitado={!f.campo} /> : <div className="flex-1" />}
-                                <button onClick={() => setFiltrosUdf(fs => fs.filter((_, y) => y !== k))} title="Remove condition" className="p-0.5 text-[#8A959C] hover:text-red-600 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                      <button id="p6-filtro-add" onClick={() => setFiltrosUdf(fs => [...fs, { campo: '', op: 'igual', valor: '' }])} className="h-6 px-2 border border-dashed border-[#C9CDEB] rounded text-[#312E81] hover:bg-[#F4F5FA] cursor-pointer flex items-center gap-1">
-                        <Plus className="w-3 h-3" /> Add condition
-                      </button>
-                      {hayFiltroUdf && <div className="mt-1.5 text-[10px] text-[#8A959C]">Master-only items are hidden while a User Defined filter is active.</div>}
-                    </div>
-                  </div>
-                </>
-              )}
             </div>
             <button onClick={() => { setVista('actividades'); setVerGrupo(true); }} title="Group & Sort: bands, colors and grouping levels"
               className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verGrupo ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#4A4A4A] hover:bg-white/70'}`}>
@@ -2850,7 +2939,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                       {/* Barra «Layout:» encima de Activity ID, a lo ancho de la tabla (como en P6) */}
                       <div id="p6-franja-layout" className="flex items-center px-0.5 border-b border-[#D5DEE2] bg-[#ECEFF1] font-normal text-[10.5px] text-[#14212A] shrink-0" style={{ height: 18 }}>
                             <MenuVistas comoBarra inicio={inicioVistas} mostrar={mostrar} esAdmin={editable} nombreVista={nv}
-                              actual={(): AjustesVista => ({ agrupacion, niveles, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG, tipos: tiposG })}
+                              actual={(): AjustesVista => ({ agrupacion, niveles, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, filtros: selFiltros, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG, tipos: tiposG })}
                               onAplicar={a => {
                                 if (a.agrupacion === 'wbs' || a.agrupacion === 'ejecucion') {
                                   setAgrupacion(a.agrupacion);
@@ -2864,6 +2953,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                 if (a.orden !== undefined) setOrden(a.orden);
                                 if (typeof a.filtroEstado === 'string' && (a.filtroEstado in NOMBRE_FILTRO || estadosDeFiltro(a.filtroEstado))) setFiltroEstado(a.filtroEstado);
                                 if (Array.isArray(a.filtrosUdf)) setFiltrosUdf(a.filtrosUdf as FiltroUdf[]);
+                                // Filtros de la ventana Filters (los layouts antiguos no los traen: sin filtros)
+                                setSelFiltros(a.filtros && Array.isArray(a.filtros.sel) ? { sel: a.filtros.sel.filter(x => typeof x === 'string'), modo: a.filtros.modo === 'alguna' ? 'alguna' : 'todas' } : { sel: [], modo: 'todas' });
                                 if (typeof a.px === 'number' && a.px > 0) setPx(a.px);
                                 if (typeof a.verUso === 'boolean') setVerUso(a.verUso);
                                 if (typeof a.verRelaciones === 'boolean') setVerRelaciones(a.verRelaciones);
