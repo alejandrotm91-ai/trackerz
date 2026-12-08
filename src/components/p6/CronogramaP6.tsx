@@ -297,8 +297,10 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // Filtros globales de la barra superior (tabla, Gantt y Activity Usage): fase por el nombre y ubicación
   const [fasesG, setFasesG] = React.useState<FaseUso[]>(() => leerLS('p6.fases', [] as FaseUso[]));
   const [ubicG, setUbicG] = React.useState<UbicFiltro[]>(() => leerLS('p6.ubicaciones', [] as UbicFiltro[]));
-  React.useEffect(() => { try { localStorage.setItem('p6.fases', JSON.stringify(fasesG)); localStorage.setItem('p6.ubicaciones', JSON.stringify(ubicG)); } catch { /* sin almacenamiento */ } }, [fasesG, ubicG]);
-  const hayFiltroGlobal = fasesG.length > 0 || ubicG.length > 0;
+  // Filtro rápido por tipo (05.Tipo, por su número: 02.Obra Civil → «2»; decisión del 8-dic-2026)
+  const [tiposG, setTiposG] = React.useState<string[]>(() => leerLS('p6.tipos', [] as string[]));
+  React.useEffect(() => { try { localStorage.setItem('p6.fases', JSON.stringify(fasesG)); localStorage.setItem('p6.ubicaciones', JSON.stringify(ubicG)); localStorage.setItem('p6.tipos', JSON.stringify(tiposG)); } catch { /* sin almacenamiento */ } }, [fasesG, ubicG, tiposG]);
+  const hayFiltroGlobal = fasesG.length > 0 || ubicG.length > 0 || tiposG.length > 0;
   const idxMaster = React.useMemo(() => indiceMaster(actividadesMaster), [actividadesMaster]);
   const hayMaster = idxMaster.size > 0;
   const [scrollTop, setScrollTop] = React.useState(0);
@@ -845,6 +847,18 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const ubicNivel = React.useCallback((i: number) => ubicDeAct.get(i) ?? '', [ubicDeAct]);
   const fasesSet = React.useMemo(() => new Set(fasesG), [fasesG]);
   const ubicSet = React.useMemo(() => new Set(ubicG), [ubicG]);
+  const tiposSet = React.useMemo(() => new Set(tiposG), [tiposG]);
+  /** Tipos presentes en el cronograma (por su número), con sus nombres y nº de actividades, para los botones. */
+  const tiposDisp = React.useMemo(() => {
+    const r = new Map<string, { nombres: Map<string, number>; n: number }>();
+    for (const v of vts) {
+      const t = valorCampo(idxMaster.get(v.cod), 'tipo', clasifXer.get(v.cod)), k = claveTipo(t);
+      if (!k) continue;
+      const e = r.get(k) ?? r.set(k, { nombres: new Map(), n: 0 }).get(k)!;
+      e.n++; e.nombres.set(t, (e.nombres.get(t) ?? 0) + 1);
+    }
+    return [...r].sort((a, b) => Number(a[0]) - Number(b[0]));
+  }, [vts, idxMaster, clasifXer]);
   const faseCache = React.useMemo(() => new Map<number, FaseUso>(), [m, version]);
   const pasaGlobal = React.useCallback((v: Vt) => {
     if (fasesSet.size) {
@@ -853,16 +867,18 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       if (!fasesSet.has(f)) return false;
     }
     if (ubicSet.size) { const u = ubicDeAct.get(v.i); if (!u || !ubicSet.has(u)) return false; }
+    if (tiposSet.size && !tiposSet.has(claveTipo(valorCampo(idxMaster.get(v.cod), 'tipo', clasifXer.get(v.cod))))) return false;
     return true;
-  }, [fasesSet, ubicSet, faseCache, ubicDeAct]);
+  }, [fasesSet, ubicSet, tiposSet, faseCache, ubicDeAct, idxMaster, clasifXer]);
   /** Filtros globales para la vista Resources (cashflow), por índice de fila de TASK. */
   const incluirCashflow = React.useCallback((i: number) => !hayFiltroGlobal || (!!vts[i] && pasaGlobal(vts[i])), [hayFiltroGlobal, vts, pasaGlobal]);
   /** Lo mismo para los rubros solo del Master (sin programación en el XER). */
   const pasaGlobalMaster = React.useCallback((a: Actividad) => {
     if (fasesSet.size && !fasesSet.has(faseDe(a.descripcion))) return false;
     if (ubicSet.size) { const u = claveUbicacion(valorCampo(a, 'ubicacion')); if (!u || !ubicSet.has(u)) return false; }
+    if (tiposSet.size && !tiposSet.has(claveTipo(valorCampo(a, 'tipo')))) return false;
     return true;
-  }, [fasesSet, ubicSet]);
+  }, [fasesSet, ubicSet, tiposSet]);
   const pasa = React.useCallback((v: Vt) => {
     if (hayFiltroGlobal && !pasaGlobal(v)) return false;
     if (hayFiltroUdf && !pasaUdf(v)) return false;
@@ -1536,6 +1552,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         hayFiltroUdf && `${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}`,
         fasesG.length && `phase ${fasesG.join(', ')}`,
         ubicG.length && `location ${ubicG.join(', ')}`,
+        tiposG.length && `type ${tiposG.map(nombreTipo).join(', ')}`,
       ].filter(Boolean);
       const t1 = ws.addRow([`${proyecto} · ${nv(agrupacion)}${enEjecucion ? ` · ${nv(ambito)}` : ''} · Data Date ${fCorta(m.fechaDatos)}${filtros.length ? ` · Filters: ${filtros.join(' · ')}` : ''} · exported ${new Date().toLocaleString('en-GB')}`]);
       t1.font = { bold: true, size: 10, color: { argb: 'FF312E81' } };
@@ -1702,6 +1719,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         hayFiltroUdf && `${condUdf.length} User Defined condition${condUdf.length > 1 ? 's' : ''}`,
         fasesG.length && `phase ${fasesG.join(', ')}`,
         ubicG.length && `location ${ubicG.join(', ')}`,
+        tiposG.length && `type ${tiposG.map(nombreTipo).join(', ')}`,
       ].filter(Boolean);
       const paginas = generarPdfGantt({
         titulo: nombreProy || proyecto || 'T₃ Schedule',
@@ -1817,16 +1835,19 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // El botón Filter se resalta solo con los filtros de su menú (Critical y Longest tienen sus botones)
   const filtroMenuActivo = (filtroEstado !== 'todas' && filtroEstado !== 'criticas' && filtroEstado !== 'longest') || hayFiltroUdf;
   const filtrando = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
-  // Cada filtro nuevo empieza desplegado, salvo Critical y Longest (decisión del 8-dic-2026): empiezan plegados,
-  // solo con los primeros niveles (como Ctrl −), y se despliega a mano o con Ctrl +
+  // Todo filtro que se toque empieza plegado (decisión del 8-dic-2026; antes solo Critical y Longest): solo la raíz
+  // y el primer nivel (como Ctrl −); el usuario despliega lo que necesite a mano o con Ctrl +
   const arbolRef = React.useRef(arbol);
   arbolRef.current = arbol;
+  const filtrandoRef = React.useRef(filtrando);
+  filtrandoRef.current = filtrando;
+  const hayArbol = arbol.nodos.size > 0;
   React.useEffect(() => {
-    if (filtroEstado === 'criticas' || filtroEstado === 'longest') {
+    if (filtrandoRef.current) {
       const a = arbolRef.current, raices = new Set(a.raices.map(r => r.id));
       setCerradosF(new Set([...a.nodos.keys()].filter(id => !raices.has(id))));
     } else setCerradosF(new Set());
-  }, [filtro, filtroEstado, condUdf]);
+  }, [filtro, filtroEstado, condUdf, fasesG, ubicG, tiposG, agrupacion, hayArbol]);
   const alternarEn = (set: React.Dispatch<React.SetStateAction<Set<string>>>) => (id: string) =>
     set(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const alternar = (id: string) => (filtrando ? alternarEn(setCerradosF) : alternarEn(setAbiertos))(id);
@@ -2118,11 +2139,26 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                 );
               })}
             </div>
+            {tiposDisp.length > 0 && (
+              <div className="flex items-center gap-0.5 bg-white/10 rounded-lg p-0.5" title="Type filter (05.Tipo); several = any of them">
+                {tiposDisp.map(([k, { nombres, n }]) => {
+                  const activo = tiposG.includes(k);
+                  const lista = [...nombres].sort((a, b) => b[1] - a[1]).map(([t, c]) => `${t} (${c.toLocaleString('en-US')})`).join('\n');
+                  return (
+                    <button key={k} id={`p6-tipo-${k}`} data-tipo-filtro={k} title={`Only type ${k}: ${n.toLocaleString('en-US')} activities${activo ? ' (on)' : ''}\n${lista}`} aria-pressed={activo}
+                      onClick={() => { setVista('actividades'); setTiposG(ts => (ts.includes(k) ? ts.filter(x => x !== k) : [...ts, k])); }}
+                      className={`px-1.5 py-1 rounded-md text-[10px] font-semibold leading-none cursor-pointer ${activo ? 'bg-white text-[#1E1B4B] shadow-sm' : 'text-indigo-100 hover:bg-white/20'}`}>
+                      {nombreTipo(k)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {(() => {
-              const hay = !!filtro || filtroEstado !== 'todas' || filtrosUdf.length > 0 || fasesG.length > 0 || ubicG.length > 0 || ambito !== 'todo';
+              const hay = !!filtro || filtroEstado !== 'todas' || filtrosUdf.length > 0 || fasesG.length > 0 || ubicG.length > 0 || tiposG.length > 0 || ambito !== 'todo';
               return (
-                <button id="p6-quitar-filtros" disabled={!hay} title="Clear all filters: search, status, User Defined conditions, phase, location and scope"
-                  onClick={() => { setFiltro(''); setFiltroTmp(''); setFiltroEstado('todas'); setFiltrosUdf([]); setFasesG([]); setUbicG([]); mostrar('All filters cleared.'); }}
+                <button id="p6-quitar-filtros" disabled={!hay} title="Clear all filters: search, status, User Defined conditions, phase, location, type and scope"
+                  onClick={() => { setFiltro(''); setFiltroTmp(''); setFiltroEstado('todas'); setFiltrosUdf([]); setFasesG([]); setUbicG([]); setTiposG([]); mostrar('All filters cleared.'); }}
                   className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 ${hay ? 'bg-amber-400 text-[#1E1B4B] hover:bg-amber-300 cursor-pointer' : 'text-indigo-200/60 cursor-default'}`}>
                   <FilterX className="w-3.5 h-3.5" /> Clear filters
                 </button>
@@ -2635,7 +2671,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                       <div id="p6-franja-layout" className="flex items-center px-0.5 border-b border-[#D5DEE2] bg-[#ECEFF1] font-normal text-[10.5px] text-[#14212A] shrink-0" style={{ height: 18 }}>
                             <MenuVistas comoBarra inicio={inicioVistas} mostrar={mostrar} esAdmin={editable} nombreVista={nv}
                               tituloColumna={id => catalogo.find(c => c.id === id)?.titulo ?? id}
-                              actual={(): AjustesVista => ({ agrupacion, niveles, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG })}
+                              actual={(): AjustesVista => ({ agrupacion, niveles, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG, tipos: tiposG })}
                               onAplicar={a => {
                                 if (a.agrupacion === 'wbs' || a.agrupacion === 'ejecucion') {
                                   setAgrupacion(a.agrupacion);
@@ -2658,6 +2694,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                 const fasesL = Array.isArray(a.fases) ? a.fases : Array.isArray(a.uso?.fases) ? a.uso!.fases : [];
                                 setFasesG(fasesL.filter((x): x is FaseUso => FASES_GLOBALES.some(([k]) => k === x)));
                                 setUbicG(Array.isArray(a.ubicaciones) ? a.ubicaciones.filter((x): x is UbicFiltro => UBICACIONES_FILTRO.some(([k]) => k === x)) : []);
+                                setTiposG(Array.isArray(a.tipos) ? a.tipos.filter((x): x is string => typeof x === 'string') : []);
                               }} />
                       </div>
                       <div className="flex items-end pb-1 flex-1 min-h-0">
@@ -3305,6 +3342,10 @@ const FASES_GLOBALES = [
 /** Filtro global de ubicación (02.Ubicacion). */
 type UbicFiltro = 'progreso' | 'merinos' | 'guayacanes';
 const UBICACIONES_FILTRO: [UbicFiltro, string][] = [['progreso', 'Progreso'], ['merinos', 'Merinos'], ['guayacanes', 'Guayacanes']];
+/** Filtro rápido por tipo (05.Tipo): la clave es su número (02.Obra Civil → «2», 07.Tuberia_Patio → «7»); «Hito», vacío o «0» sin número = sin tipo. */
+const claveTipo = (t: string): string => { const r = /^\s*(\d+)\s*\./.exec(t); return r ? String(Number(r[1])) : ''; };
+const TIPO_CORTO: Record<string, string> = { '0': 'Study', '1': 'Prelim.', '2': 'Civil', '3': 'Mech.', '4': 'Elec.', '5': 'I&C', '6': 'HVAC', '7': 'Piping', '8': 'Type 8', '9': 'Arch.', '10': 'PMA', '11': 'Commiss.' };
+const nombreTipo = (k: string) => TIPO_CORTO[k] ?? `Type ${k}`;
 const claveUbicacion = (t: string): UbicFiltro | '' => (/merinos/i.test(t) ? 'merinos' : /progreso/i.test(t) ? 'progreso' : /guayacanes/i.test(t) ? 'guayacanes' : '');
 
 const leerLocal = <T,>(k: string, def: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : def; } catch { return def; } };

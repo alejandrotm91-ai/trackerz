@@ -32,6 +32,7 @@ export interface AjustesVista {
   /** Filtros globales de la barra superior: fase (procura/flete/montaje/construccion) y ubicación. */
   fases?: string[];
   ubicaciones?: string[];
+  tipos?: string[];
 }
 export interface VistaGuardada { nombre: string; ajustes: AjustesVista; guardada: string }
 interface DocVistas { vistas: VistaGuardada[]; porDefecto: string | null }
