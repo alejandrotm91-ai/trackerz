@@ -1817,8 +1817,16 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // El botón Filter se resalta solo con los filtros de su menú (Critical y Longest tienen sus botones)
   const filtroMenuActivo = (filtroEstado !== 'todas' && filtroEstado !== 'criticas' && filtroEstado !== 'longest') || hayFiltroUdf;
   const filtrando = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
-  // Cada filtro nuevo empieza desplegado
-  React.useEffect(() => { setCerradosF(new Set()); }, [filtro, filtroEstado, condUdf]);
+  // Cada filtro nuevo empieza desplegado, salvo Critical y Longest (decisión del 8-dic-2026): empiezan plegados,
+  // solo con los primeros niveles (como Ctrl −), y se despliega a mano o con Ctrl +
+  const arbolRef = React.useRef(arbol);
+  arbolRef.current = arbol;
+  React.useEffect(() => {
+    if (filtroEstado === 'criticas' || filtroEstado === 'longest') {
+      const a = arbolRef.current, raices = new Set(a.raices.map(r => r.id));
+      setCerradosF(new Set([...a.nodos.keys()].filter(id => !raices.has(id))));
+    } else setCerradosF(new Set());
+  }, [filtro, filtroEstado, condUdf]);
   const alternarEn = (set: React.Dispatch<React.SetStateAction<Set<string>>>) => (id: string) =>
     set(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const alternar = (id: string) => (filtrando ? alternarEn(setCerradosF) : alternarEn(setAbiertos))(id);

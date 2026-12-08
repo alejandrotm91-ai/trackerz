@@ -1942,14 +1942,15 @@ export default function App() {
                 >
                   <Marca3 letra="M" />
                 </button>
-                <button
+                {/* T₃ solo para el admin (decisión del 8-dic-2026) */}
+                {isAdmin && <button
                   id="btn-cronograma-p6"
                   onClick={() => setShowP6(true)}
                   className="px-4 py-2 rounded-xl font-semibold text-xs flex items-center gap-2 border transition-all cursor-pointer shadow-xs active:scale-95 bg-white text-[#5A6A74] border-[#D5DEE2] hover:bg-[#F5F8F9] hover:text-[#14212A]"
                   title="Abrir Trakciona T₃: el cronograma (XER) para consultar, actualizar, reprogramar y exportar"
                 >
                   <Marca3 letra="T" />
-                </button>
+                </button>}
               </div>
             </div>
 
@@ -2167,7 +2168,7 @@ export default function App() {
         onConfirmar={confirmarClaveReporte}
         onCancelar={() => setClaveReporte({ abierto: false, error: '', verificando: false })}
       />
-      {showP6 && <CronogramaP6 isAdmin={isAdmin} username={username} actividadesMaster={pc.actividades} hojasPlanilla={pc.planillaHojas} hojaPG004={pc.hojaPG004} onClose={() => setShowP6(false)} />}
+      {showP6 && isAdmin && <CronogramaP6 isAdmin={isAdmin} username={username} actividadesMaster={pc.actividades} hojasPlanilla={pc.planillaHojas} hojaPG004={pc.hojaPG004} onClose={() => setShowP6(false)} />}
       <ReportePeriodoModal
         isOpen={showReportePeriodo}
         onClose={() => setShowReportePeriodo(false)}
