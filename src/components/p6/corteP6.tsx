@@ -91,9 +91,10 @@ export const DialogoCorte: React.FC<{
   /** Borra las actividades de T₃ con Actual Cost que no están en M₃ (lista «In T₃, not in M₃»). */
   onBorrarActividades: (filas: FilaSinM3[]) => void;
 }> = ({ m, master, clasif, editable, version, proyecto, onAplicar, onIr, onCerrar, itemsM3, fuenteM3, cargandoM3, onAplicarCostos, onBorrarActividades }) => {
-  const sugerida = React.useMemo(() => calcularCorte(m, master, clasif).fechaDatosSugerida, [m, master, clasif, version]);
-  const [fecha, setFecha] = React.useState<string>(() => (sugerida ?? '').replace(' ', 'T'));
-  const fechaDatos = fecha ? fecha.replace('T', ' ').slice(0, 16) : null;
+  // El corte usa la Current Data Date del cronograma (la de Schedule / F9), sin una «New Data Date» propia (decisión del 8-dic-2026):
+  // para cortar a otra fecha, primero se cambia con Schedule (F9) → «Last cut (Master)»
+  const dd = new Date(m.fechaDatos * 60000).toISOString().slice(0, 16).replace('T', ' ');
+  const fechaDatos: string | null = dd;
   // «No progress»: semanas sin avance para proponer el cierre y % Ex mínimo para marcarlas por defecto
   const [semanasSin, setSemanasSin] = React.useState(4);
   const [pctMin, setPctMin] = React.useState(95);
@@ -140,8 +141,9 @@ export const DialogoCorte: React.FC<{
     else setQuitadas(q => { const n = new Set(q); if (v ?? n.has(clave(f))) n.delete(clave(f)); else n.add(clave(f)); return n; });
   };
   const nOk = (l: FilaCorte[]) => l.filter(f => f.ok && !quitadas.has(clave(f))).length;
-  const dd = new Date(m.fechaDatos * 60000).toISOString().slice(0, 16).replace('T', ' ');
-  const atras = !!fechaDatos && fechaDatos < dd;
+  // M₃ con ejecución después de la fecha de datos: hay que mover la fecha con Schedule (F9) antes del corte
+  const semanaFinM3 = corte.ultimaSemana ? (() => { const d = new Date(`${corte.ultimaSemana}T16:00:00Z`); d.setUTCDate(d.getUTCDate() + 6); return d.toISOString().slice(0, 16).replace('T', ' '); })() : null;
+  const m3Despues = !!semanaFinM3 && semanaFinM3 > dd;
   const semana0 = React.useMemo(() => {
     let s: string | null = null;
     for (const a of master) for (const k of Object.keys((a as unknown as { certificacionesPorFecha?: Record<string, number> }).certificacionesPorFecha || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && (!s || k < s)) s = k;
@@ -187,12 +189,12 @@ export const DialogoCorte: React.FC<{
           <button onClick={onCerrar} className="ml-auto p-1 hover:bg-[#F5F8F9] rounded cursor-pointer" title="Close"><X className="w-4 h-4" /></button>
         </div>
         <div className="px-4 py-2 flex items-center gap-3 flex-wrap border-b border-[#EEF2F3]">
-          <label className="flex items-center gap-1.5">
-            <span className="font-semibold">New Data Date</span>
-            <input type="datetime-local" value={fecha} onChange={e => setFecha(e.target.value)} className="border border-[#D5DEE2] rounded px-1.5 py-1" />
-          </label>
-          <span className="text-[#5A6A74]">current {fP6(dd)} · last week with execution {fP6(corte.ultimaSemana)} (suggested: its Saturday 16:00, never before the current one)</span>
-          {atras && <span className="text-red-600 font-semibold">Earlier than the current Data Date: choose a later one.</span>}
+          <span id="p6-corte-fecha-datos" className="flex items-center gap-1.5" title="The cut uses the schedule's Current Data Date. To cut to another date, change it first with «Schedule (F9)» (e.g. «Last cut (Master)»).">
+            <span className="font-semibold">Data Date</span>
+            <span className="border border-[#D5DEE2] rounded px-1.5 py-1 bg-[#F5F8F9] font-semibold">{fP6(dd)}</span>
+          </span>
+          <span className="text-[#5A6A74]">Current Data Date of the schedule (change it with «Schedule (F9)») · last week with execution in M₃ {fP6(corte.ultimaSemana)}</span>
+          {m3Despues && <span id="p6-corte-aviso-fecha" className="text-[#C9701E] font-semibold">M₃ has execution after the Data Date (up to {fP6(semanaFinM3)}): update it with «Schedule (F9)» → «Last cut (Master)» first; dates after it are not applied.</span>}
           <span className="text-[#5A6A74]">· already started in T₃: {corte.yaIniciadas} · already completed: {corte.yaCerradas}</span>
         </div>
         <div className="px-4 pt-2 flex items-center gap-1">
@@ -358,9 +360,9 @@ export const DialogoCorte: React.FC<{
             </button>
           )}
           {editable && tab !== 'costo' && (
-            <button id="p6-corte-aplicar" disabled={!elegidas.length || !fechaDatos || atras} onClick={() => fechaDatos && !atras && onAplicar(elegidas, fechaDatos)}
+            <button id="p6-corte-aplicar" disabled={!elegidas.length || !fechaDatos} onClick={() => fechaDatos && onAplicar(elegidas, fechaDatos)}
               className="px-3 py-1.5 rounded-lg bg-[#312E81] text-white font-bold cursor-pointer disabled:opacity-50"
-              title={`Applies the checked activities of the Start, Finish and No progress tabs together (${desglose || 'none'}). Sets the new Data Date and the actual dates as unsaved changes, then reschedules (F9). Review and press Save.`}>
+              title={`Applies the checked activities of the Start, Finish and No progress tabs together (${desglose || 'none'}). Sets the actual dates as unsaved changes (the Data Date does not change), then reschedules (F9). Review and press Save.`}>
               Apply {elegidas.length} changes{desglose ? ` (${desglose})` : ''} + F9
             </button>
           )}

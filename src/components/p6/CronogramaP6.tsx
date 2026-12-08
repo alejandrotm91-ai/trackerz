@@ -2508,7 +2508,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             const mm = modelo.current;
             if (!mm || !editable) return;
             const log = [...cambios];
-            ponerFechaDatos(mm, fechaDatos, log);
+            // El corte no mueve la fecha de datos: usa la Current Data Date (decisión del 8-dic-2026)
             let ini = 0, fin = 0, rem = 0;
             for (const f of filas) {
               if (f.i === undefined) continue;
