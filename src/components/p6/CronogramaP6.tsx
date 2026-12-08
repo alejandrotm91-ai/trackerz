@@ -5,7 +5,7 @@
  * Todos consultan; solo el administrador edita, programa y guarda.
  */
 import React from 'react';
-import { ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet, FileText, CalendarClock } from 'lucide-react';
+import { Timer, ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet, FileText, CalendarClock } from 'lucide-react';
 import { leerXer, escribirXer, codificarXer, decodificarXer, celda } from '../../utils/p6/xer';
 import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import type { Actividad, PlanillaItem } from '../../types';
@@ -20,6 +20,8 @@ import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelaci
 import { guardarXerEnNube, leerXerDeNube, type MetaXer } from '../../utils/p6/xerNube';
 import { calcularUso, compacto, faseDe, periodosDeEscala, sumarTramo, type FaseUso, type LineaBaseFilas, type MedidaUso, type SerieUso } from '../../utils/p6/uso';
 import { DialogoNivelacion } from './nivelacionP6';
+import { DialogoRestante } from './restanteP6';
+import { aplicarRestantes } from '../../utils/p6/duracionRestante';
 import { MenuVistas, type AjustesVista } from './vistasP6';
 import { useNombresVistas } from './nombresVistas';
 import { DialogoCorte } from './corteP6';
@@ -280,6 +282,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   };
   const [verColumnas, setVerColumnas] = React.useState(false);
   const [verNivel, setVerNivel] = React.useState(false);
+  const [verRestante, setVerRestante] = React.useState(false);
   const [verCorte, setVerCorte] = React.useState(false);
   const [verLlegadas, setVerLlegadas] = React.useState(false);
   // Partidas de M₃ (borrador / nube / Excel), para el Actual Cost del Cut y las Actual Units de «Units & attributes ← Master»
@@ -775,7 +778,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
    *  3) si tampoco, la más repetida entre sus relacionadas (hitos sueltos, en cadena), como los ubica la Constructiva. */
   const ubicDeAct = React.useMemo(() => {
     const r = new Map<number, UbicFiltro | ''>();
-    if (!ubicG.length && !verNivel) return r; // también para la ventana Level (filtro por ubicación)
+    if (!ubicG.length && !verNivel && !verRestante) return r; // también para las ventanas Level y Rem. Dur. (filtro por ubicación)
     const raices = new Set(arbolWbs.raices.map(n => n.id));
     const porWbs = new Map<string, UbicFiltro | ''>();
     const deWbs = (id: string): UbicFiltro | '' => {
@@ -848,7 +851,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       }
     }
     return r;
-  }, [ubicG.length > 0 || verNivel, vts, idxMaster, clasifXer, arbolWbs, m]);
+  }, [ubicG.length > 0 || verNivel || verRestante, vts, idxMaster, clasifXer, arbolWbs, m]);
   const ubicNivel = React.useCallback((i: number) => ubicDeAct.get(i) ?? '', [ubicDeAct]);
   const fasesSet = React.useMemo(() => new Set(fasesG), [fasesG]);
   const ubicSet = React.useMemo(() => new Set(ubicG), [ubicG]);
@@ -2378,6 +2381,21 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             if (rechazadas.length) window.alert(`${rechazadas.length} relationship(s) of the leveling were not added:\n\n${rechazadas.join('\n')}`);
           }} />
       )}
+      {verRestante && m && (
+        <DialogoRestante m={m} clasif={clasifXer} master={idxMaster} editable={editable} version={version} ubicacion={ubicNivel}
+          onIr={i => { setVerRestante(false); setVista('actividades'); irAActividad(i); }}
+          onCerrar={() => setVerRestante(false)}
+          onAplicar={filasR => {
+            const mm = modelo.current;
+            if (!mm || !editable) return;
+            const log = [...cambios];
+            const n = aplicarRestantes(mm, filasR, log);
+            marcarCambio(log);
+            programar();
+            setVerRestante(false);
+            mostrar(`Remaining Duration by productivity: ${n.toLocaleString('en-US')} activities updated and rescheduled. Review them and press Save to keep them.`);
+          }} />
+      )}
       {verCalendarios && m && <DialogoCalendarios m={m} onCerrar={() => setVerCalendarios(false)} />}
       {verSoloMaster && m && (
         <DialogoSoloMaster m={m} master={actividadesMaster ?? []} editable={editable} version={version} onCerrar={() => setVerSoloMaster(false)}
@@ -3252,6 +3270,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verNivel ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#4A4A4A] hover:bg-white/70'}`}>
               <svg width="22" height="16" viewBox="0 0 22 16"><rect x="1" y="9" width="4" height="6" fill="#B8C0C6" /><rect x="6" y="3" width="4" height="12" fill="#B8C0C6" /><rect x="11" y="7" width="4" height="8" fill="#B8C0C6" /><rect x="16" y="1" width="4" height="14" fill="#B8C0C6" /><path d="M1 6.5 H21" stroke="#312E81" strokeWidth="1.6" strokeDasharray="2 1.2" /></svg>
               <span className="text-[8.5px] leading-none">Level</span>
+            </button>
+            <button id="p6-duracion-restante" onClick={() => { setVista('actividades'); setVerRestante(true); }} title="Remaining Duration by productivity: for the In Progress activities you select (subcontractor / SCAP / phase / location), productivity = Budgeted Units ÷ Original Duration and Remaining Duration = Remaining Units ÷ productivity"
+              className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verRestante ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#312E81] hover:bg-white hover:border-[#8A8FC9]'}`}>
+              <Timer className="w-5 h-5" />
+              <span className="text-[8.5px] leading-none text-[#4A4A4A]">Rem. Dur.</span>
             </button>
             <button id="p6-corte" onClick={() => { setVista('actividades'); setVerCorte(true); }} title="Progress Cut: start and finish activities from the Master weekly execution (NotStarted / DEF_100) and move the Data Date"
               className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verCorte ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#312E81] hover:bg-white hover:border-[#8A8FC9]'}`}>
