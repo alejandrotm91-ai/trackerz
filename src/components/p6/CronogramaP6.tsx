@@ -15,6 +15,7 @@ import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } fro
 import { predecesorasConductoras } from '../../utils/p6/conductoras';
 import { holguraRelacion, type TipoRel } from '../../utils/p6/cpm';
 import { aMinutos, aTexto } from '../../utils/p6/calendario';
+import { COLS_PEGAR, NOMBRE_CLASE, leerValor, pegarEnCelda, valoresPortapapeles } from '../../utils/p6/pegarCeldas';
 import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, listaWbs, moverActividadWbs, relacionesDeBucles, type OpcionWbs, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
 import { guardarXerEnNube, leerXerDeNube, type MetaXer } from '../../utils/p6/xerNube';
 import { calcularUso, compacto, faseDe, periodosDeEscala, sumarTramo, type FaseUso, type LineaBaseFilas, type MedidaUso, type SerieUso } from '../../utils/p6/uso';
@@ -201,6 +202,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // Panel del Export PDF A3 (tabla + Gantt): orientación, escala de tiempo (meses AAAA-MM) y barras de línea base
   const [pdfPanel, setPdfPanel] = React.useState<{ top: number; desde: string; hasta: string; horizontal: boolean; lb: boolean; rel: boolean; p6: boolean } | null>(null);
   const [sel, setSel] = React.useState<number | null>(null);
+  // Selección de celdas de UNA columna para copiar y pegar como en Excel (decisión del 8-dic-2026): clic en una celda
+  // y Mayús + clic en otra de la misma columna; `ancla` y `fin` son índices de TASK, el rango sigue el orden de la tabla
+  const [selCeldas, setSelCeldas] = React.useState<{ col: string; ancla: number; fin: number } | null>(null);
   // Selección de dos actividades para «Predecessor» (decisión del 7-dic-2026): Ctrl/⌘ + clic añade la segunda;
   // la primera elegida es la predecesora de la segunda. Si `sel` no está en la lista, la selección es solo `sel`.
   const [selPar, setSelPar] = React.useState<number[]>([]);
@@ -971,6 +975,19 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     return out;
   }, [arbol, abiertos, cerradosF, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, orden, enEjecucion, opcGrupo]);
 
+  /** Actividades de la selección de celdas, en el orden de la tabla. */
+  const celdasSel = React.useMemo(() => {
+    const r: Vt[] = [];
+    if (!selCeldas) return r;
+    let a = -1, b = -1;
+    filas.forEach((fl, k) => { if (fl.tipo === 'act') { if (fl.vt.i === selCeldas.ancla) a = k; if (fl.vt.i === selCeldas.fin) b = k; } });
+    if (a < 0) return r;
+    if (b < 0) b = a;
+    for (let k = Math.min(a, b); k <= Math.max(a, b); k++) { const fl = filas[k]; if (fl.tipo === 'act') r.push(fl.vt); }
+    return r;
+  }, [selCeldas, filas]);
+  const celdasSelSet = React.useMemo(() => new Set(celdasSel.map(v => v.i)), [celdasSel]);
+
   // ── Escala del Gantt ──
   const rango = React.useMemo(() => {
     let ini = Infinity, fin = -Infinity;
@@ -1341,8 +1358,90 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           title = val;
         }
     }
-    return <div key={c.id} className={`px-1 truncate shrink-0 ${c.der ? 'text-right' : ''} ${clase}`} style={{ width: c.ancho }} title={title}>{txt}</div>;
+    // Celdas que se pueden copiar y pegar (duraciones, fechas, Physical %): clic / Mayús + clic, Ctrl+C / Ctrl+V
+    const pegable = c.id in COLS_PEGAR;
+    const marcada = pegable && selCeldas?.col === c.id && celdasSelSet.has(v.i);
+    return <div key={c.id} data-celda={pegable ? c.id : undefined} data-celda-sel={marcada ? '1' : undefined}
+      className={`px-1 truncate shrink-0 ${c.der ? 'text-right' : ''} ${clase} ${marcada ? 'bg-[#D6E2FA] outline outline-1 outline-[#3C64C8] -outline-offset-1' : ''}`} style={{ width: c.ancho }} title={title}>{txt}</div>;
   };
+
+  /** Texto de una celda copiada (como se ve, sin separador de miles en las duraciones). */
+  const textoCopia = (col: string, v: Vt): string => {
+    const g = (k: string) => celda(m!.task, m!.task.filas[v.i], k);
+    switch (col) {
+      case 'durO': return String(Math.round(v.durO / v.hd) || 0);
+      case 'durR': return String(Math.round(v.durR / v.hd) || 0);
+      case 'ini': return `${fCorta(v.ini)}${v.iniA ? ' A' : ''}`;
+      case 'fin': return `${fCorta(v.fin)}${v.finA ? ' A' : ''}`;
+      case 'as': return fCorta(aMinutos(g('act_start_date')));
+      case 'af': return fCorta(aMinutos(g('act_end_date')));
+      case 'avance': return v.avance ? String(Math.round(v.avance * 100) / 100) : '0';
+    }
+    return '';
+  };
+  /**
+   * Pega en la selección de celdas (solo el admin): un valor llena todas las celdas elegidas; varios se pegan desde la
+   * primera hacia abajo (o en mosaico si la selección es múltiplo de lo copiado), como Excel. Solo valores de la clase
+   * de la columna (`COLS_PEGAR`): si alguno no lo es, no se cambia nada. Luego F9.
+   */
+  const pegarCeldas = (texto: string) => {
+    const mm = modelo.current;
+    if (!mm || !selCeldas || !celdasSel.length) return;
+    const col = selCeldas.col, clase = COLS_PEGAR[col];
+    const titulo = cols.find(c => c.id === col)?.titulo ?? col;
+    if (!editable) { mostrar('Only the admin can paste values in the table.'); return; }
+    const vals = valoresPortapapeles(texto);
+    if (!vals.length) return;
+    const leidos = vals.map(x => leerValor(clase, x));
+    const malo = leidos.findIndex(x => x == null);
+    if (malo >= 0) {
+      window.alert(`«${vals[malo].trim()}» is not a ${NOMBRE_CLASE[clase]}: it can't be pasted in «${titulo}». Nothing was changed.`);
+      return;
+    }
+    let destino: Vt[];
+    if (leidos.length === 1 || (celdasSel.length > 1 && celdasSel.length % leidos.length === 0)) destino = celdasSel;
+    else {
+      const acts = filas.flatMap(fl => (fl.tipo === 'act' ? [fl.vt] : []));
+      const k0 = acts.findIndex(v => v.i === celdasSel[0].i);
+      destino = acts.slice(k0, k0 + leidos.length);
+    }
+    const l = [...cambios];
+    const errores: string[] = [];
+    let n = 0;
+    destino.forEach((v, k) => {
+      const antes = l.length;
+      const err = pegarEnCelda(mm, v.i, col, leidos[k % leidos.length]!, l);
+      if (err) errores.push(`${v.cod}: ${err}`);
+      else if (l.length > antes) n++;
+    });
+    if (n) { marcarCambio(l); programar(); }
+    setSelCeldas({ col, ancla: destino[0].i, fin: destino[destino.length - 1].i });
+    mostrar(`Pasted in «${titulo}»: ${n} of ${destino.length} cell(s) changed${n ? ' · rescheduled (F9) · Save to keep' : ''}${errores.length ? ` · ${errores.length} not pasted` : ''}`);
+    if (errores.length) window.alert(`Not pasted in ${errores.length} cell(s) of «${titulo}»:\n\n${errores.slice(0, 25).join('\n')}${errores.length > 25 ? `\n… and ${errores.length - 25} more` : ''}`);
+  };
+  const pegarRef = React.useRef(pegarCeldas);
+  pegarRef.current = pegarCeldas;
+  const copiarRef = React.useRef<() => string>(() => '');
+  copiarRef.current = () => celdasSel.map(v => textoCopia(selCeldas!.col, v)).join('\n');
+  React.useEffect(() => {
+    if (!selCeldas) return;
+    const enCampo = () => { const a = document.activeElement; return a instanceof HTMLElement && !!a.closest('input, textarea, select, [contenteditable="true"]'); };
+    const copiar = (e: ClipboardEvent) => {
+      if (enCampo() || window.getSelection()?.toString()) return;
+      e.clipboardData?.setData('text/plain', copiarRef.current());
+      e.preventDefault();
+    };
+    const pegar = (e: ClipboardEvent) => {
+      if (enCampo()) return;
+      e.preventDefault();
+      pegarRef.current(e.clipboardData?.getData('text/plain') ?? '');
+    };
+    const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape' && !enCampo()) setSelCeldas(null); };
+    document.addEventListener('copy', copiar);
+    document.addEventListener('paste', pegar);
+    window.addEventListener('keydown', tecla);
+    return () => { document.removeEventListener('copy', copiar); document.removeEventListener('paste', pegar); window.removeEventListener('keydown', tecla); };
+  }, [selCeldas]);
 
   const proyecto = m ? celda(m.xer.tablas.get('PROJECT')!, m.xer.tablas.get('PROJECT')!.filas[0], 'proj_short_name') : '';
 
@@ -2862,7 +2961,14 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                     const varFin = variacionFin(lbDatos?.[1], v.fin);
                     const tituloLB = lb ? ` · Baseline ${fCorta(lb[0])} → ${fCorta(lb[1])}${varFin != null ? ` (finish variance ${varFin > 0 ? '+' : ''}${dias(varFin, v.hd)} d)` : ''}` : '';
                     return (
-                      <div key={`a${v.i}`} data-sel-orden={ordenSel >= 0 ? ordenSel + 1 : undefined} onClick={e => {
+                      <div key={`a${v.i}`} data-sel-orden={ordenSel >= 0 ? ordenSel + 1 : undefined} onMouseDown={e => { if (e.shiftKey) e.preventDefault(); }} onClick={e => {
+                        // Celda copiable / pegable: clic la elige, Mayús + clic extiende el rango en la misma columna
+                        const celdaEl = (e.target as HTMLElement).closest('[data-celda]') as HTMLElement | null;
+                        if (celdaEl && !(e.ctrlKey || e.metaKey)) {
+                          const col = celdaEl.dataset.celda!;
+                          if (e.shiftKey && selCeldas?.col === col) { setSelCeldas({ ...selCeldas, fin: v.i }); return; }
+                          setSelCeldas({ col, ancla: v.i, fin: v.i });
+                        } else if (!e.shiftKey) setSelCeldas(null);
                         if (e.ctrlKey || e.metaKey) {
                           // Ctrl/⌘ + clic: añade (o quita) la actividad; como mucho dos, en el orden en que se eligen
                           const yaEsta = seleccionadas.includes(v.i);
