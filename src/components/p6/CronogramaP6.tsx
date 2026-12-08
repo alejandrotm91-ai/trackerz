@@ -1843,7 +1843,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           let k = 0;
           while (k < nCol - 1 && !conTotalBanda(cols[k].id)) k++;
           if (k === 0) k = Math.min(2, nCol);
-          const etq = `${opcGrupo.codigo && n.codCompleto ? `${n.codCompleto}  ` : ''}${opcGrupo.nombre || !n.codCompleto ? n.nombre : ''} (${filtroEstado === 'soloMaster' ? `${n.nSolo ?? 0} M₃ only` : n.n})${opcGrupo.totales && n.criticas > 0 && filtroEstado !== 'soloMaster' ? ` · ${n.criticas} critical` : ''}`;
+          const etq = `${opcGrupo.codigo && n.codCompleto ? `${n.codCompleto}  ` : ''}${opcGrupo.nombre || !n.codCompleto ? n.nombre : ''} (${filtroEstado === 'soloMaster' ? `${n.nSolo ?? 0} M₃ only` : nBanda(n)})${opcGrupo.totales && critBanda(n) > 0 && filtroEstado !== 'soloMaster' ? ` · ${critBanda(n)} critical` : ''}`;
           for (let x = 1; x <= nCol; x++) fila.getCell(x).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(fondo) } };
           const c0 = fila.getCell(1);
           c0.value = etq.trim();
@@ -1933,8 +1933,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           const abierta = filtrando ? !cerradosF.has(n.id) : abiertos.has(n.id);
           filasPdf.push({
             tipo: 'banda', nivel: fl.nivel, fondo, texto, desdeCol: k, sangria: sangriaBanda(fl.nivel), abierta,
-            etiqueta: `${opcGrupo.codigo && n.codCompleto ? `${n.codCompleto}  ` : ''}${opcGrupo.nombre || !n.codCompleto ? n.nombre : ''} (${filtroEstado === 'soloMaster' ? `${n.nSolo ?? 0} M₃ only` : n.n})`.trim(),
-            criticas: opcGrupo.totales && n.criticas > 0 && filtroEstado !== 'soloMaster' ? `${n.criticas} critical` : '',
+            etiqueta: `${opcGrupo.codigo && n.codCompleto ? `${n.codCompleto}  ` : ''}${opcGrupo.nombre || !n.codCompleto ? n.nombre : ''} (${filtroEstado === 'soloMaster' ? `${n.nSolo ?? 0} M₃ only` : nBanda(n)})`.trim(),
+            criticas: opcGrupo.totales && critBanda(n) > 0 && filtroEstado !== 'soloMaster' ? `${critBanda(n)} critical` : '',
             colorCriticas: claro ? '#B30000' : '#FFD2D2',
             celdas: cols.slice(k).map(c => textoDeNodo(totalBanda(c.id, n, claro))),
             resumen: rs ? { ini: rs.ini, fin: rs.fin, realIni: rs.realIni, realFin: rs.realFin, restIni: rs.restIni, restFin: rs.restFin, roja: rs.roja, lbIni: rs.lbIni, lbFin: rs.lbFin, tramos: rs.tramos } : null,
@@ -2255,6 +2255,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // Resumen de cada WBS para su barra (solo las actividades que pasan el filtro)
   const resumenWbs = React.useMemo(() => {
     type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number; ev: number; hayEv: boolean; vg: ValorGanadoAct; hayVg: boolean; sT: number; sD: number; hayS: boolean; pPv: number; pBac: number; hayP: boolean; fc: number; wc: number; fd: number; wd: number;
+      /** Nº de actividades y de críticas de la banda que pasan los filtros (etiqueta «(n) · n critical»). */
+      nAct: number; nCrit: number;
       /** Tramos con trabajo (decisión del 4-dic-2026): la barra de la banda plegada deja ver los huecos entre sus actividades. */
       tramos: Tramo[]; tReal: Tramo[]; tRest: Tramo[] };
     const out = new Map<string, R>();
@@ -2263,7 +2265,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     const mn = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.min(a, b));
     const mx = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.max(a, b));
     const ver = (n: Nodo): R => {
-      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false, vg: { pv: 0, ev: 0, ac: 0 }, hayVg: false, sT: 0, sD: 0, hayS: false, pPv: 0, pBac: 0, hayP: false, fc: 0, wc: 0, fd: 0, wd: 0, tramos: [], tReal: [], tRest: [] };
+      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false, vg: { pv: 0, ev: 0, ac: 0 }, hayVg: false, sT: 0, sD: 0, hayS: false, pPv: 0, pBac: 0, hayP: false, fc: 0, wc: 0, fd: 0, wd: 0, nAct: 0, nCrit: 0, tramos: [], tReal: [], tRest: [] };
       const juntar = (o: R) => {
         r.tramos.push(...o.tramos); r.tReal.push(...o.tReal); r.tRest.push(...o.tRest);
         r.ini = mn(r.ini, o.ini); r.fin = mx(r.fin, o.fin);
@@ -2275,7 +2277,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         r.qb += o.qb; r.qa += o.qa; r.qr += o.qr; r.cb += o.cb; r.ca += o.ca; r.cr += o.cr; r.hayQ ||= o.hayQ;
         r.ev += o.ev; r.hayEv ||= o.hayEv;
         r.vg.pv += o.vg.pv; r.vg.ev += o.vg.ev; r.vg.ac += o.vg.ac; r.hayVg ||= o.hayVg;
-        r.sT += o.sT; r.sD += o.sD; r.hayS ||= o.hayS; r.pPv += o.pPv; r.pBac += o.pBac; r.hayP ||= o.hayP; r.fc += o.fc; r.wc += o.wc; r.fd += o.fd; r.wd += o.wd;
+        r.sT += o.sT; r.sD += o.sD; r.hayS ||= o.hayS; r.pPv += o.pPv; r.pBac += o.pBac; r.hayP ||= o.hayP; r.fc += o.fc; r.wc += o.wc; r.fd += o.fd; r.wd += o.wd; r.nAct += o.nAct; r.nCrit += o.nCrit;
         if (o.tf != null && (r.tf == null || o.tf < r.tf)) { r.tf = o.tf; r.hdTf = o.hdTf; }
       };
       for (const h of n.hijos) juntar(ver(h));
@@ -2286,6 +2288,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       }
       for (const v of n.tareas) {
         if (filtrandoR && !pasa(v)) continue;
+        r.nAct++; if (v.tf != null && v.tf <= 0) r.nCrit++;
         r.ini = mn(r.ini, v.ini); r.fin = mx(r.fin, v.fin);
         // Total Float del grupo: la menor (más negativa) de sus actividades no terminadas, como «BL Finish Var.»
         if (v.tf != null && v.estado !== 'TK_Complete' && (r.tf == null || v.tf < r.tf)) { r.tf = v.tf; r.hdTf = v.hd; }
@@ -2332,6 +2335,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     arbol.raices.forEach(ver);
     return out;
   }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc, evVivo, vgVivo, pctSchedPorAct, pvBacPorTarea]);
+  /** Nº de actividades y de críticas de una banda: solo las que pasan los filtros (decisión del 8-dic-2026). */
+  const nBanda = (n: Nodo) => resumenWbs.get(n.id)?.nAct ?? n.n;
+  const critBanda = (n: Nodo) => resumenWbs.get(n.id)?.nCrit ?? n.criticas;
   /**
    * «Cmp. Incr. Var.» de las bandas (decisión del 2-dic-2026): lo que añade el grupo a la desviación que le entra =
    * Cmp. Finish Var. de la banda (su fin más tardío contra el de la comparación, como las otras columnas) − la mayor
@@ -3046,9 +3052,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                                   <div className="flex items-center gap-1 min-w-0 shrink-0 pr-1" style={{ paddingLeft: sangriaBanda(fl.nivel), width: anchoEtq }}>
                                     {abierto ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
                                     <span className="truncate" title={`${n.codCompleto} · ${n.nombre}`}>{opcGrupo.codigo && n.codCompleto && <><span className={claro ? 'opacity-70' : 'opacity-80'}>{n.codCompleto}</span>&nbsp; </>}{(opcGrupo.nombre || !n.codCompleto) && n.nombre}</span>
-                                    <span className={`text-[9.5px] font-normal shrink-0 ${claro ? 'opacity-70' : 'opacity-80'}`}>({filtroEstado === 'soloMaster' ? `${n.nSolo ?? 0} M₃ only` : n.n})</span>
-                                    {opcGrupo.totales && n.criticas > 0 && filtroEstado !== 'soloMaster' && (
-                                      <span className={`ml-auto shrink-0 text-[10px] font-semibold ${claro ? 'text-[#B30000]' : 'text-[#FFD2D2]'}`}>{n.criticas} critical</span>
+                                    <span className={`text-[9.5px] font-normal shrink-0 ${claro ? 'opacity-70' : 'opacity-80'}`}>({filtroEstado === 'soloMaster' ? `${n.nSolo ?? 0} M₃ only` : nBanda(n)})</span>
+                                    {opcGrupo.totales && critBanda(n) > 0 && filtroEstado !== 'soloMaster' && (
+                                      <span className={`ml-auto shrink-0 text-[10px] font-semibold ${claro ? 'text-[#B30000]' : 'text-[#FFD2D2]'}`}>{critBanda(n)} critical</span>
                                     )}
                                   </div>
                                   {cols.slice(k).map(c => (
