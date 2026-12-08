@@ -116,7 +116,12 @@ export const DialogoCorte: React.FC<{
   const [quitadas, setQuitadas] = React.useState<Set<string>>(new Set());
   const clave = (f: FilaCorte) => `${f.accion}:${f.cod}`;
   const estElegidas = estVisibles.filter(marcadaEst);
-  const elegidas = [...[...corte.iniciar, ...corte.cerrar].filter(f => f.ok && !quitadas.has(clave(f))), ...estElegidas];
+  const iniElegidas = corte.iniciar.filter(f => f.ok && !quitadas.has(clave(f)));
+  const cerElegidas = corte.cerrar.filter(f => f.ok && !quitadas.has(clave(f)));
+  // Un solo botón aplica lo marcado en Start, Finish y No progress a la vez: la etiqueta dice cuántas de cada pestaña (decisión del 8-dic-2026)
+  const elegidas = [...iniElegidas, ...cerElegidas, ...estElegidas];
+  const desglose = [['Start', iniElegidas.length], ['Finish', cerElegidas.length], ['No progress', estElegidas.length]]
+    .filter(([, n]) => n).map(([t, n]) => `${t} ${n}`).join(' · ');
   // «No progress»: primero las que se marcan por defecto (% Ex ≥ mínimo), luego por semanas sin avance
   const estOrden = React.useMemo(() => [...estVisibles].sort((x, y) =>
     Number(y.ok) - Number(x.ok) || (y.semanasSin ?? 0) - (x.semanasSin ?? 0) || (y.pctEx ?? 0) - (x.pctEx ?? 0)), [estVisibles]);
@@ -353,10 +358,10 @@ export const DialogoCorte: React.FC<{
             </button>
           )}
           {editable && tab !== 'costo' && (
-            <button disabled={!elegidas.length || !fechaDatos || atras} onClick={() => fechaDatos && !atras && onAplicar(elegidas, fechaDatos)}
+            <button id="p6-corte-aplicar" disabled={!elegidas.length || !fechaDatos || atras} onClick={() => fechaDatos && !atras && onAplicar(elegidas, fechaDatos)}
               className="px-3 py-1.5 rounded-lg bg-[#312E81] text-white font-bold cursor-pointer disabled:opacity-50"
-              title="Set the new Data Date and the actual dates as unsaved changes, then reschedule (F9). Review and press Save.">
-              Apply {elegidas.length} changes + F9
+              title={`Applies the checked activities of the Start, Finish and No progress tabs together (${desglose || 'none'}). Sets the new Data Date and the actual dates as unsaved changes, then reschedules (F9). Review and press Save.`}>
+              Apply {elegidas.length} changes{desglose ? ` (${desglose})` : ''} + F9
             </button>
           )}
         </div>
