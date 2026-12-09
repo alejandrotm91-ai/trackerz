@@ -52,18 +52,31 @@ export const DialogoChequeo: React.FC<{
   }, [m, version, master]);
   // Filtro por año (decisión del 8-dic-2026): 0 = todos
   const [anio, setAnio] = React.useState(0);
+  // Búsqueda por Activity ID o nombre (decisión del 9-dic-2026): solo se aplica con Enter; varios términos separados por coma = cualquiera
+  const [buscar, setBuscar] = React.useState('');
+  const [borrador, setBorrador] = React.useState('');
+  const terminos = React.useMemo(() => buscar.toLowerCase().split(',').map(t => t.trim()).filter(Boolean), [buscar]);
+  const pasaBusqueda = React.useCallback((h: Hallazgo) => !terminos.length || terminos.some(t => (h.cod || '').toLowerCase().includes(t) || (h.nombre || '').toLowerCase().includes(t)), [terminos]);
   const anios = React.useMemo(() => {
     const c = new Map<number, number>();
-    for (const h of res.hallazgos) { const a = anioDe(h); if (a) c.set(a, (c.get(a) ?? 0) + 1); }
+    for (const h of res.hallazgos) { if (!pasaBusqueda(h)) continue; const a = anioDe(h); if (a) c.set(a, (c.get(a) ?? 0) + 1); }
     return [...c].sort((a, b) => a[0] - b[0]);
-  }, [res]);
-  const vistos = React.useMemo(() => (anio ? res.hallazgos.filter(h => anioDe(h) === anio) : res.hallazgos), [res, anio]);
+  }, [res, pasaBusqueda]);
+  const nBuscados = React.useMemo(() => res.hallazgos.filter(pasaBusqueda).length, [res, pasaBusqueda]);
+  const vistos = React.useMemo(() => res.hallazgos.filter(h => (!anio || anioDe(h) === anio) && pasaBusqueda(h)), [res, anio, pasaBusqueda]);
   const porTipo = React.useMemo(() => {
     const r = new Map<TipoChequeo, Hallazgo[]>(TIPOS.map(t => [t, []]));
     for (const h of vistos) r.get(h.tipo)!.push(h);
     return r;
   }, [vistos]);
   const [tab, setTab] = React.useState<TipoChequeo>(() => TIPOS.find(t => (porTipo.get(t)?.length ?? 0) > 0) ?? 'restante');
+  // Tras buscar, si la pestaña abierta queda vacía, se abre la primera con resultados
+  React.useEffect(() => {
+    if (!buscar || (porTipo.get(tab)?.length ?? 0) > 0) return;
+    const t = TIPOS.find(x => (porTipo.get(x)?.length ?? 0) > 0);
+    if (t) setTab(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buscar, porTipo]);
   // «Dates vs M₃ progress»: avance fuera de las fechas reales (contradicción, por defecto) o fechas más amplias que el avance
   const [modoFechas, setModoFechas] = React.useState<'fuera' | 'amplias' | 'todas'>('fuera');
   const fechasTodas = porTipo.get('fechas') ?? [];
@@ -99,7 +112,7 @@ export const DialogoChequeo: React.FC<{
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cab.length } };
     const buf = await wb.xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    const a = document.createElement('a'); a.href = url; a.download = `T3_checks_${anio ? `${anio}_` : ''}${new Date().toISOString().slice(0, 10)}.xlsx`; a.click();
+    const a = document.createElement('a'); a.href = url; a.download = `T3_checks_${anio ? `${anio}_` : ''}${buscar ? 'search_' : ''}${new Date().toISOString().slice(0, 10)}.xlsx`; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
 
@@ -111,15 +124,25 @@ export const DialogoChequeo: React.FC<{
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-[#D5DEE2]">
           <ShieldAlert className="w-4 h-4 text-[#312E81]" />
           <b className="text-sm">Checks</b>
-          <span className="text-[#5A6A74]">{res.familias} equipment families (.D / .E / .F, without the «.D» WBS of items pending confirmation) · dates vs M₃ progress · {vistos.length} findings{anio ? ` in ${anio}` : ''}</span>
+          <span className="text-[#5A6A74]">{res.familias} equipment families (.D / .E / .F, without the «.D» WBS of items pending confirmation) · dates vs M₃ progress · {vistos.length} findings{anio ? ` in ${anio}` : ''}{buscar ? ` matching «${buscar}»` : ''}</span>
           {/* Filtro por año (decisión del 8-dic-2026) */}
           <div id="p6-chequeo-anio" className="ml-3 flex items-center gap-0.5 bg-[#F5F8F9] border border-[#D5DEE2] rounded-lg p-0.5" title="Year of each finding: for «Dates vs M₃ progress», the year of the M₃ week in question; for the others, the year of the actual or remaining start">
-            {[[0, res.hallazgos.length] as [number, number], ...anios].map(([a, n]) => (
+            {[[0, nBuscados] as [number, number], ...anios].map(([a, n]) => (
               <button key={a} data-chequeo-anio={a || 'todos'} onClick={() => setAnio(a)}
                 className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer ${anio === a ? 'bg-[#312E81] text-white' : 'text-[#3A4A54] hover:bg-white'}`}>
                 {a || 'All years'} <span className={anio === a ? 'text-white/70' : 'text-[#8A99A3]'}>{n}</span>
               </button>
             ))}
+          </div>
+          {/* Búsqueda por Activity ID o nombre: solo con Enter (decisión del 9-dic-2026) */}
+          <div className="ml-3 flex items-center gap-1">
+            <input id="p6-chequeo-buscar" value={borrador} onChange={e => setBorrador(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); setBuscar(borrador.trim()); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setBorrador(buscar); } }}
+              placeholder="Find Activity ID or Name (Enter)" title="Contains, not case-sensitive; several separated by commas = any. Press Enter to search, Esc to undo the typing"
+              className={`w-56 px-2 py-1 border rounded-md outline-none focus:border-[#312E81] ${borrador.trim() !== buscar ? 'bg-amber-50 border-amber-400' : buscar ? 'bg-[#FFF8C5] border-[#D5DEE2]' : 'border-[#D5DEE2]'}`} />
+            {buscar && (
+              <button id="p6-chequeo-buscar-quitar" onClick={() => { setBuscar(''); setBorrador(''); }} className="p-1 hover:bg-[#F5F8F9] rounded cursor-pointer" title="Clear search"><X className="w-3.5 h-3.5" /></button>
+            )}
           </div>
           <button onClick={onCerrar} className="ml-auto p-1 hover:bg-[#F5F8F9] rounded cursor-pointer" title="Close"><X className="w-4 h-4" /></button>
         </div>
