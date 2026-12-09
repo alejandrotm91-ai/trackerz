@@ -37,15 +37,18 @@ const ESCALAS: [Escala, string][] = [['weeks', 'Weeks'], ['months', 'Months'], [
 interface FiltroRem {
   // Varios valores a la vez en cada desplegable (decisión del 9-dic-2026); vacío = cualquiera
   tipo: string[]; fase: FaseUso[]; ubic: UbicNivel[]; subc: string[]; scap: string[]; texto: string;
-  agrupar: CampoAgrupacion; escala: Escala; vista: 'personnel' | 'crews'; sinD: boolean;
+  // agrupar: niveles de agrupación (decisión del 9-dic-2026), el primero apila los gráficos
+  agrupar: CampoAgrupacion[]; escala: Escala; vista: 'personnel' | 'crews'; sinD: boolean;
 }
-const POR_DEF: FiltroRem = { tipo: [], fase: ['montaje'], ubic: [], subc: [], scap: [], texto: '', agrupar: 'scap', escala: 'months', vista: 'personnel', sinD: true };
+const POR_DEF: FiltroRem = { tipo: [], fase: ['montaje'], ubic: [], subc: [], scap: [], texto: '', agrupar: ['scap'], escala: 'months', vista: 'personnel', sinD: true };
 const CLAVE_LS = 'p6.remanente';
 const leerLocal = <T,>(k: string, def: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : def; } catch { return def; } };
 const num = (v: number, d = 1) => v.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d });
 /** Colores de los grupos apilados (corporativo primero, luego contrastes). */
 const PALETA = ['#312E81', '#E3A008', '#0F766E', '#C0392B', '#5B8DEF', '#8E44AD', '#2E9E3A', '#D35400', '#A5B4FC', '#16A085', '#7F8C8D', '#F1C40F', '#1E1B4B', '#E67E22', '#27AE60', '#9B59B6', '#34495E', '#E74C3C', '#3498DB', '#B7950B'];
 const SIN = '(none)';
+/** Opciones de los desplegables de mayor a menor nº de actividades (decisión del 9-dic-2026); empate, alfabético. */
+const porCuenta = (a: [string, number], b: [string, number]) => b[1] - a[1] || a[0].localeCompare(b[0], 'es', { numeric: true });
 
 /** Límites de los períodos (minutos UTC) desde el que contiene `desde` hasta pasar `hasta`. Semanas de domingo a sábado, como el cdo. */
 function limites(desde: number, hasta: number, escala: Escala): number[] {
@@ -73,7 +76,8 @@ const etiqueta = (t: number, escala: Escala) => {
   return `${MES[d.getUTCMonth()]} ${a}`;
 };
 
-interface Grupo { clave: string; acts: number[]; units: Float64Array; pers: Float64Array; remU: number; unidades: Map<string, number> }
+interface Grupo { clave: string; ruta: string; nivel: number; acts: number[]; units: Float64Array; pers: Float64Array; remU: number; unidades: Map<string, number>; hijos: Grupo[] | null }
+const SEP = ' › ';
 
 export const DialogoRemanente: React.FC<{
   m: ModeloP6; clasif: Map<string, Clasificacion>; master: Map<string, Actividad>; version: number;
@@ -89,7 +93,7 @@ export const DialogoRemanente: React.FC<{
   const tipos = React.useMemo(() => {
     const c = new Map<string, number>();
     t.filas.forEach((fl, i) => { if (celda(t, fl, 'status_code') === 'TK_Complete' || !esTarea(fl)) return; const v = campo(i, 'tipo'); if (v) c.set(v, (c.get(v) ?? 0) + 1); });
-    return [...c].sort((a, b) => a[0].localeCompare(b[0], 'es', { numeric: true }));
+    return [...c].sort(porCuenta);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t, campo, version]);
   const [f, setF] = React.useState<FiltroRem>(() => {
@@ -97,6 +101,7 @@ export const DialogoRemanente: React.FC<{
     if (guardado) return {
       ...POR_DEF, ...guardado, texto: guardado.texto ?? '',
       tipo: aLista(guardado.tipo), fase: aLista(guardado.fase), ubic: aLista(guardado.ubic), subc: aLista(guardado.subc), scap: aLista(guardado.scap),
+      agrupar: aLista<CampoAgrupacion>(guardado.agrupar).length ? aLista<CampoAgrupacion>(guardado.agrupar) : POR_DEF.agrupar,
     };
     return POR_DEF;
   });
@@ -130,6 +135,28 @@ export const DialogoRemanente: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m, version]);
 
+  // Recuentos de fase y ubicación para sus desplegables (cada uno con los demás filtros)
+  const cuentasFU = React.useMemo(() => {
+    const fase = new Map<string, number>(), ubic = new Map<string, number>();
+    const txt = f.texto.trim().toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+    t.filas.forEach((fl, i) => {
+      if (!esTarea(fl) || celda(t, fl, 'status_code') === 'TK_Complete') return;
+      if (f.tipo.length && !f.tipo.includes(campo(i, 'tipo'))) return;
+      if (f.sinD && esPartidaD(i)) return;
+      if (txt.length) {
+        const cod = celda(t, fl, 'task_code').toLowerCase(), nom = celda(t, fl, 'task_name').toLowerCase();
+        if (!txt.some(x => cod.includes(x) || nom.includes(x))) return;
+      }
+      const fa = faseDe(celda(t, fl, 'task_name')), ub = ubicacion(i);
+      if (!f.ubic.length || f.ubic.includes(ub as UbicNivel)) fase.set(fa, (fase.get(fa) ?? 0) + 1);
+      if (ub && (!f.fase.length || f.fase.includes(fa))) ubic.set(ub, (ubic.get(ub) ?? 0) + 1);
+    });
+    return { fase, ubic };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [t, campo, f.tipo, f.fase, f.ubic, f.sinD, f.texto, ubicacion, esPartidaD, version]);
+  const opcFase = FASES.map(([v, etq]) => ({ v, etq, n: cuentasFU.fase.get(v) ?? 0 })).sort((a, b) => b.n - a.n);
+  const opcUbic = UBICS.map(([v, etq]) => ({ v, etq, n: cuentasFU.ubic.get(v) ?? 0 })).sort((a, b) => b.n - a.n);
+
   // Conjunto antes de SubC / SCAP (para los recuentos de esos desplegables)
   const base = React.useMemo(() => {
     const out: number[] = [];
@@ -155,7 +182,7 @@ export const DialogoRemanente: React.FC<{
       const s = campo(i, 'subcontratista'); if (s) subc.set(s, (subc.get(s) ?? 0) + 1);
       if (!f.subc.length || f.subc.includes(s)) { const c = campo(i, 'scap'); if (c) scap.set(c, (scap.get(c) ?? 0) + 1); }
     }
-    const orden = (x: Map<string, number>) => [...x].sort((a, b) => a[0].localeCompare(b[0], 'es', { numeric: true }));
+    const orden = (x: Map<string, number>) => [...x].sort(porCuenta);
     return { subc: orden(subc), scap: orden(scap) };
   }, [base, campo, f.subc]);
   const conjunto = React.useMemo(() => base.filter(i => (!f.subc.length || f.subc.includes(campo(i, 'subcontratista'))) && (!f.scap.length || f.scap.includes(campo(i, 'scap')))), [base, campo, f.subc, f.scap]);
@@ -211,30 +238,38 @@ export const DialogoRemanente: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [m, lim, incluirRec, personasDe, hhAct, tamDisc, f.vista, version]);
 
-  // Grupos
+  // Grupos: un nivel por campo de f.agrupar (p. ej. SCAP › SubC), cada nivel ordenado por personas-mes
   const { grupos, sinTrabajo } = React.useMemo(() => {
-    const g = new Map<string, Grupo>();
-    const tot: Grupo = { clave: 'All selected', acts: [], units: new Float64Array(nPer), pers: new Float64Array(nPer), remU: 0, unidades: new Map() };
     let sinTrabajo = 0;
+    const conTrabajo: number[] = [];
     for (const i of conjunto) {
       const ru = usoU.get(i)?.r, rp = usoP.get(i)?.r;
-      const sumU = ru ? ru.vals.reduce((s, v) => s + v, 0) : 0;
-      const sumP = rp ? rp.vals.reduce((s, v) => s + v, 0) : 0;
+      const sumU = ru ? ru.vals.reduce((s2, v) => s2 + v, 0) : 0;
+      const sumP = rp ? rp.vals.reduce((s2, v) => s2 + v, 0) : 0;
       if (sumU <= 1e-9 && sumP <= 1e-9) { sinTrabajo++; continue; }
-      const k = campo(i, f.agrupar) || SIN;
-      const x = g.get(k) ?? g.set(k, { clave: k, acts: [], units: new Float64Array(nPer), pers: new Float64Array(nPer), remU: 0, unidades: new Map() }).get(k)!;
-      const u = (masterDe(i)?.unidad || '').trim() || '?';
-      for (const y of [x, tot]) {
-        y.acts.push(i);
-        sumarTramo(y.units, ru); sumarTramo(y.pers, rp);
-        y.remU += sumU;
-        if (sumU > 1e-9) y.unidades.set(u, (y.unidades.get(u) ?? 0) + sumU);
-      }
+      conTrabajo.push(i);
     }
-    const sumaP = (x: Grupo) => x.pers.reduce((s, v) => s + v, 0);
-    const lista = [...g.values()].sort((a, b) => (a.clave === SIN ? 1 : b.clave === SIN ? -1 : sumaP(b) - sumaP(a) || b.remU - a.remU || a.clave.localeCompare(b.clave)));
-    return { grupos: lista, total: tot, sinTrabajo };
+    const sumaP = (x: Grupo) => x.pers.reduce((s2, v) => s2 + v, 0);
+    const armar = (acts: number[], nivel: number, padre: string): Grupo[] => {
+      const g = new Map<string, Grupo>();
+      for (const i of acts) {
+        const ru = usoU.get(i)?.r, rp = usoP.get(i)?.r;
+        const sumU = ru ? ru.vals.reduce((s2, v) => s2 + v, 0) : 0;
+        const k = campo(i, f.agrupar[nivel]) || SIN;
+        const x = g.get(k) ?? g.set(k, { clave: k, ruta: padre ? padre + SEP + k : k, nivel, acts: [], units: new Float64Array(nPer), pers: new Float64Array(nPer), remU: 0, unidades: new Map(), hijos: null }).get(k)!;
+        const u = (masterDe(i)?.unidad || '').trim() || '?';
+        x.acts.push(i);
+        sumarTramo(x.units, ru); sumarTramo(x.pers, rp);
+        x.remU += sumU;
+        if (sumU > 1e-9) x.unidades.set(u, (x.unidades.get(u) ?? 0) + sumU);
+      }
+      const lista = [...g.values()].sort((a2, b2) => (a2.clave === SIN ? 1 : b2.clave === SIN ? -1 : sumaP(b2) - sumaP(a2) || b2.remU - a2.remU || a2.clave.localeCompare(b2.clave)));
+      if (nivel + 1 < f.agrupar.length) for (const x of lista) x.hijos = armar(x.acts, nivel + 1, x.ruta);
+      return lista;
+    };
+    return { grupos: armar(conTrabajo, 0, ''), sinTrabajo };
   }, [conjunto, usoU, usoP, campo, masterDe, f.agrupar, nPer]);
+  const etqNiveles = f.agrupar.map(k => CAMPOS_AGRUPACION.find(c => c.k === k)?.etq ?? k).join(SEP);
 
   const [abiertos, setAbiertos] = React.useState<Set<string>>(new Set());
   const alternar = (k: string) => setAbiertos(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
@@ -250,8 +285,8 @@ export const DialogoRemanente: React.FC<{
     // están desplegadas en pantalla), con Total, Peak y una columna por período.
     const ws = wb.addWorksheet('Remaining work', { views: [{ state: 'frozen', xSplit: 3, ySplit: 2 }] });
     ws.properties.outlineProperties = { summaryBelow: false, summaryRight: false };
-    ws.properties.outlineLevelRow = 1;
-    const grupoEtq = CAMPOS_AGRUPACION.find(c => c.k === f.agrupar)?.etq ?? 'Group';
+    ws.properties.outlineLevelRow = f.agrupar.length;
+    const grupoEtq = etqNiveles;
     ws.addRow([`Remaining work (current logic) · Data Date ${fCorta(m.fechaDatos)} · ${[f.tipo.join(' + '), f.fase.map(k => FASES.find(x => x[0] === k)?.[1]).join(' + '), f.ubic.map(k => UBICS.find(x => x[0] === k)?.[1]).join(' + '), f.subc.join(' + '), f.scap.join(' + '), f.texto && `«${f.texto}»`].filter(Boolean).join(' · ')} · grouped by ${grupoEtq}${ocultos.size ? ` · ${ocultos.size} hidden: ${[...ocultos].join(', ')}` : ''}`]);
     ws.getRow(1).font = { bold: true };
     const cab = ['', grupoEtq, 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Rem. Start', 'Finish', 'Act.', 'Unit', 'Measure', 'Total', 'Peak', ...etiquetas];
@@ -266,7 +301,7 @@ export const DialogoRemanente: React.FC<{
       return r;
     };
     const par = (p2: { color?: string; grupo: string; id?: string; nombre?: string; subc?: string; estado?: string; ini?: string; fin?: string; acts?: number | null; unidad: string;
-      u: (number | null)[]; pr: (number | null)[]; fondo: string; fondo2: string; negrita?: boolean; nivel?: number; oculta?: boolean }) => {
+      u: (number | null)[]; pr: (number | null)[]; fondo: string; fondo2: string; negrita?: boolean; nivel?: number; oculta?: boolean; sangria?: number }) => {
       const suma = (v: (number | null)[]) => v.reduce<number>((a2, x) => a2 + (x ?? 0), 0);
       const pico = (v: (number | null)[]) => v.reduce<number>((a2, x) => Math.max(a2, x ?? 0), 0);
       const filas2 = [
@@ -285,36 +320,42 @@ export const DialogoRemanente: React.FC<{
         r.getCell(12).font = { bold: true, color: { argb: k ? 'FF0F766E' : 'FF14212A' } };
         r.getCell(13).border = { right: { style: 'thin', color: { argb: 'FFD5DEE2' } } };
         if (!k) r.eachCell({ includeEmpty: true }, c => { c.border = { ...c.border, top: { style: 'thin', color: { argb: 'FFE2E6E9' } } }; });
+        if (p2.sangria) r.getCell(2).alignment = { indent: p2.sangria };
         if (p2.nivel) { r.outlineLevel = p2.nivel; r.hidden = !!p2.oculta; }
       });
     };
     par({ grupo: 'Total shown', acts: visiblesG.reduce((a2, x) => a2 + x.acts.length, 0), unidad: unidadesVis.join(', '),
       u: Array.from(totU), pr: Array.from(totP), fondo: '#E3E5F6', fondo2: '#E3E5F6', negrita: true });
-    for (const x of visiblesG) {
-      par({ color: colorDe.get(x.clave), grupo: x.clave, acts: x.acts.length, unidad: unidadDe(x).join(', '),
-        u: Array.from(x.units), pr: Array.from(x.pers), fondo: '#FFFFFF', fondo2: '#F7F8FC', negrita: true });
-      const ordenadas = [...x.acts].sort((a2, b2) => (aMinutos(celda(t, t.filas[a2], 'early_start_date')) ?? 0) - (aMinutos(celda(t, t.filas[b2], 'early_start_date')) ?? 0));
-      for (const i of ordenadas) {
+    // Cada nivel con su sangría de Excel y en el esquema; se ve desplegado lo que está desplegado en pantalla
+    const exportarGrupo = (x: Grupo, color: string, visible: boolean) => {
+      const arriba = x.nivel === 0;
+      par({ color: arriba ? color : undefined, grupo: x.clave, acts: x.acts.length, unidad: unidadDe(x).join(', '), u: Array.from(x.units), pr: Array.from(x.pers),
+        fondo: arriba ? '#FFFFFF' : '#FBFCFE', fondo2: arriba ? '#F7F8FC' : '#F3F5FA', negrita: arriba, nivel: x.nivel, oculta: !visible, sangria: x.nivel });
+      const abierto = visible && abiertos.has(x.ruta);
+      if (x.hijos) { for (const h of x.hijos) exportarGrupo(h, color, abierto); return; }
+      for (const i of [...x.acts].sort(porInicio)) {
         const fl = t.filas[i];
         const activa = celda(t, fl, 'status_code') === 'TK_Active';
-        par({ grupo: x.clave, id: celda(t, fl, 'task_code'), nombre: celda(t, fl, 'task_name'), subc: campo(i, 'subcontratista'), estado: activa ? 'In Progress' : 'Not Started',
+        par({ grupo: x.ruta, id: celda(t, fl, 'task_code'), nombre: celda(t, fl, 'task_name'), subc: campo(i, 'subcontratista'), estado: activa ? 'In Progress' : 'Not Started',
           ini: fCorta(activa ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date'))), fin: fCorta(aMinutos(celda(t, fl, 'early_end_date'))), unidad: masterDe(i)?.unidad || '',
-          u: enPer(usoU.get(i)?.r), pr: enPer(usoP.get(i)?.r), fondo: '#FFFDF5', fondo2: '#FBF8EC', nivel: 1, oculta: !abiertos.has(x.clave) });
+          u: enPer(usoU.get(i)?.r), pr: enPer(usoP.get(i)?.r), fondo: '#FFFDF5', fondo2: '#FBF8EC', nivel: x.nivel + 1, oculta: !abierto });
       }
-    }
+    };
+    for (const x of visiblesG) exportarGrupo(x, colorDe.get(x.clave)!, true);
     [2.5, 30, 16, 44, 14, 11, 11, 11, 7, 9, 11, 11, 10].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     for (let k = P0; k <= cab.length; k++) ws.getColumn(k).width = 10;
     ws.autoFilter = { from: { row: 2, column: 2 }, to: { row: 2, column: cab.length } };
     const wa = wb.addWorksheet('Activities', { views: [{ state: 'frozen', ySplit: 1 }] });
-    const cabA = ['Group', 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Remaining Units', 'Unit', 'Remaining Start', 'Finish', `${etqPers} (peak)`];
+    const cabA = [etqNiveles, 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Remaining Units', 'Unit', 'Remaining Start', 'Finish', `${etqPers} (peak)`];
     wa.addRow(cabA);
     wa.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     wa.getRow(1).eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } }; });
-    for (const x of grupos) for (const i of x.acts) {
+    const hojas = (x: Grupo): Grupo[] => (x.hijos ? x.hijos.flatMap(hojas) : [x]);
+    for (const x of grupos.flatMap(hojas)) for (const i of x.acts) {
       const fl = t.filas[i];
       const ru = usoU.get(i)?.r, rp = usoP.get(i)?.r;
       const ini = celda(t, fl, 'status_code') === 'TK_Active' ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date'));
-      wa.addRow([x.clave, celda(t, fl, 'task_code'), celda(t, fl, 'task_name'), campo(i, 'subcontratista'), celda(t, fl, 'status_code') === 'TK_Active' ? 'In Progress' : 'Not Started',
+      wa.addRow([x.ruta, celda(t, fl, 'task_code'), celda(t, fl, 'task_name'), campo(i, 'subcontratista'), celda(t, fl, 'status_code') === 'TK_Active' ? 'In Progress' : 'Not Started',
         ru ? ru.vals.reduce((s, v) => s + v, 0) : 0, masterDe(i)?.unidad || '', fCorta(ini), fCorta(aMinutos(celda(t, fl, 'early_end_date'))), rp ? Math.max(0, ...rp.vals) : 0]);
     }
     wa.getColumn(6).numFmt = '#,##0.00'; wa.getColumn(10).numFmt = '#,##0.0';
@@ -329,7 +370,8 @@ export const DialogoRemanente: React.FC<{
   const sel = 'border border-[#D5DEE2] rounded px-1.5 py-1 bg-white';
   // Grupos ocultos con clic en la leyenda (no se apilan ni suman)
   const [ocultos, setOcultos] = React.useState<Set<string>>(new Set());
-  React.useEffect(() => { setOcultos(new Set()); setAbiertos(new Set()); }, [f.agrupar]);
+  const claveAgrupar = f.agrupar.join('|');
+  React.useEffect(() => { setOcultos(new Set()); setAbiertos(new Set()); }, [claveAgrupar]);
   const colorDe = React.useMemo(() => new Map(grupos.map((x, k) => [x.clave, x.clave === SIN ? '#B8C0C6' : PALETA[k % PALETA.length]])), [grupos]);
   const visiblesG = grupos.filter(x => !ocultos.has(x.clave));
   const sumar = (k: 'units' | 'pers') => { const r = new Float64Array(nPer); for (const x of visiblesG) for (let j = 0; j < nPer; j++) r[j] += x[k][j]; return r; };
@@ -385,6 +427,56 @@ export const DialogoRemanente: React.FC<{
     </React.Fragment>
   );
   const vacio = new Float64Array(0);
+  const porInicio = (a2: number, b2: number) => (aMinutos(celda(t, t.filas[a2], 'early_start_date')) ?? 0) - (aMinutos(celda(t, t.filas[b2], 'early_start_date')) ?? 0);
+  // Un grupo (de cualquier nivel), y si está desplegado sus subgrupos o, en el último nivel, sus actividades
+  const filasGrupo = (x: Grupo, oculto: boolean, color: string): React.ReactNode => {
+    const abierto = abiertos.has(x.ruta), arriba = x.nivel === 0;
+    const sangria = x.nivel * 12;
+    return (
+      <React.Fragment key={x.ruta}>
+        {filasPar({
+          clave: x.ruta, fondo: arriba ? '#FFFFFF' : '#FBFCFE', fondo2: arriba ? '#F7F8FC' : '#F3F5FA', clase: oculto ? 'opacity-45' : '',
+          attrs: arriba ? { 'data-remanente-grupo': x.clave } : { 'data-rem-subgrupo': x.ruta },
+          flecha: (
+            <button onClick={() => alternar(x.ruta)} className="p-0.5 hover:bg-[#EEF0FB] rounded cursor-pointer" title={x.hijos ? 'Show the next level' : 'Show the activities'}>
+              {abierto ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+            </button>
+          ),
+          nombre: arriba ? (
+            <button data-rem-leyenda={x.clave} onClick={() => setOcultos(o => { const n = new Set(o); if (n.has(x.clave)) n.delete(x.clave); else n.add(x.clave); return n; })}
+              className="flex items-center gap-1.5 cursor-pointer font-semibold text-[#1E1B4B] max-w-full text-left" title={oculto ? 'Show in the charts' : 'Hide from the charts'}>
+              <span className="inline-block w-3 h-3 rounded-sm shrink-0" style={{ background: oculto ? 'transparent' : color, border: `1.5px solid ${color}` }} />
+              <span className={`truncate ${oculto ? 'line-through' : ''}`}>{x.clave}</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5 min-w-0 text-[#1E1B4B]" style={{ paddingLeft: sangria }} title={x.ruta}>
+              <button onClick={() => alternar(x.ruta)} className="inline-block w-2 h-2 rounded-full shrink-0 cursor-pointer" style={{ background: color, opacity: 0.55 }} />
+              <span className="truncate">{x.clave}</span>
+            </div>
+          ),
+          acts: num(x.acts.length, 0), unidad: unidadDe(x).join(', '), u: x.units, uDesde: 0, pr: x.pers, pDesde: 0,
+        })}
+        {abierto && (x.hijos ? x.hijos.map(h => filasGrupo(h, oculto, color)) : [...x.acts].sort(porInicio).map(i => {
+          const fl = t.filas[i];
+          const ru = usoU.get(i)?.r, rp = usoP.get(i)?.r;
+          const activa = celda(t, fl, 'status_code') === 'TK_Active';
+          const cod = celda(t, fl, 'task_code'), nom = celda(t, fl, 'task_name');
+          const detalle = `${campo(i, 'subcontratista') || '—'} · ${activa ? 'In Progress' : 'Not Started'} · ${fCorta(activa ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date')))} → ${fCorta(aMinutos(celda(t, fl, 'early_end_date')))}`;
+          return filasPar({
+            clave: `${x.ruta}|${i}`, fondo: '#FFFDF5', fondo2: '#FBF8EC', clase: `text-[10.5px] ${oculto ? 'opacity-45' : ''}`, attrs: { 'data-remanente-act': cod },
+            nombre: (
+              <div className="min-w-0" style={{ paddingLeft: sangria + 12 }} title={`${cod} · ${nom}\n${detalle}`}>
+                <div className="truncate"><button onClick={() => onIr(i)} className="text-[#312E81] hover:underline cursor-pointer font-mono" title="Go to the activity">{cod}</button> <span>{nom}</span></div>
+                <div className="truncate text-[#5A6A74] text-[9.5px]">{detalle}</div>
+              </div>
+            ),
+            acts: '', unidad: masterDe(i)?.unidad || '',
+            u: ru?.vals ?? vacio, uDesde: ru?.desde ?? 0, pr: rp?.vals ?? vacio, pDesde: rp?.desde ?? 0,
+          });
+        }))}
+      </React.Fragment>
+    );
+  };
   const tablaGrupos = () => (
     <div id="p6-rem-tabla" className="overflow-auto bg-white border border-[#E2E6E9] rounded h-full">
       <table id="p6-rem-leyenda" className="border-collapse text-[11px]" style={{ tableLayout: 'fixed', width: anchoTabla }}>
@@ -395,7 +487,7 @@ export const DialogoRemanente: React.FC<{
         <thead className="bg-[#EEF0FB] text-[#1E1B4B] text-[10.5px] sticky top-0 z-[3]">
           <tr className="[&>th]:bg-[#EEF0FB]">
             <th className="sticky left-0 z-[4] py-1" />
-            <th className="sticky left-[22px] z-[4] px-1 text-left border-r border-[#D5DEE2] truncate" title="Click the color of a group to show / hide it in the charts">{CAMPOS_AGRUPACION.find(c => c.k === f.agrupar)?.etq}</th>
+            <th className="sticky left-[22px] z-[4] px-1 text-left border-r border-[#D5DEE2] truncate" title="Click the color of a group to show / hide it in the charts">{etqNiveles}</th>
             <th className="px-1 text-right">Act.</th><th className="px-1 text-left">Unit</th><th className="px-1 text-left">Measure</th>
             <th className="px-1 text-right" title={`Units: remaining units · ${etqPers}: ${f.vista === 'personnel' ? `person-${per}s` : 'not added up'}`}>Total</th>
             <th className="px-1 text-right border-r border-[#D5DEE2]">Peak</th>
@@ -409,47 +501,7 @@ export const DialogoRemanente: React.FC<{
             acts: num(visiblesG.reduce((a2, x) => a2 + x.acts.length, 0), 0), unidad: unidadesVis.join(', '),
             u: totU, uDesde: 0, pr: totP, pDesde: 0,
           })}
-          {grupos.map(x => {
-            const oculto = ocultos.has(x.clave), abierto = abiertos.has(x.clave);
-            return (
-              <React.Fragment key={x.clave}>
-                {filasPar({
-                  clave: x.clave, fondo: '#FFFFFF', fondo2: '#F7F8FC', clase: oculto ? 'opacity-45' : '', attrs: { 'data-remanente-grupo': x.clave },
-                  flecha: (
-                    <button onClick={() => alternar(x.clave)} className="p-0.5 hover:bg-[#EEF0FB] rounded cursor-pointer" title="Show the activities">
-                      {abierto ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                    </button>
-                  ),
-                  nombre: (
-                    <button data-rem-leyenda={x.clave} onClick={() => setOcultos(o => { const n = new Set(o); if (n.has(x.clave)) n.delete(x.clave); else n.add(x.clave); return n; })}
-                      className="flex items-center gap-1.5 cursor-pointer font-semibold text-[#1E1B4B] max-w-full text-left" title={oculto ? 'Show in the charts' : 'Hide from the charts'}>
-                      <span className="inline-block w-3 h-3 rounded-sm shrink-0" style={{ background: oculto ? 'transparent' : colorDe.get(x.clave), border: `1.5px solid ${colorDe.get(x.clave)}` }} />
-                      <span className={`truncate ${oculto ? 'line-through' : ''}`}>{x.clave}</span>
-                    </button>
-                  ),
-                  acts: num(x.acts.length, 0), unidad: unidadDe(x).join(', '), u: x.units, uDesde: 0, pr: x.pers, pDesde: 0,
-                })}
-                {abierto && [...x.acts].sort((a2, b2) => (aMinutos(celda(t, t.filas[a2], 'early_start_date')) ?? 0) - (aMinutos(celda(t, t.filas[b2], 'early_start_date')) ?? 0)).map(i => {
-                  const fl = t.filas[i];
-                  const ru = usoU.get(i)?.r, rp = usoP.get(i)?.r;
-                  const activa = celda(t, fl, 'status_code') === 'TK_Active';
-                  const cod = celda(t, fl, 'task_code'), nom = celda(t, fl, 'task_name');
-                  const detalle = `${campo(i, 'subcontratista') || '—'} · ${activa ? 'In Progress' : 'Not Started'} · ${fCorta(activa ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date')))} → ${fCorta(aMinutos(celda(t, fl, 'early_end_date')))}`;
-                  return filasPar({
-                    clave: `${x.clave}|${i}`, fondo: '#FFFDF5', fondo2: '#FBF8EC', clase: `text-[10.5px] ${oculto ? 'opacity-45' : ''}`, attrs: { 'data-remanente-act': cod },
-                    nombre: (
-                      <div className="pl-3 min-w-0" title={`${cod} · ${nom}\n${detalle}`}>
-                        <div className="truncate"><button onClick={() => onIr(i)} className="text-[#312E81] hover:underline cursor-pointer font-mono" title="Go to the activity">{cod}</button> <span>{nom}</span></div>
-                        <div className="truncate text-[#5A6A74] text-[9.5px]">{detalle}</div>
-                      </div>
-                    ),
-                    acts: '', unidad: masterDe(i)?.unidad || '',
-                    u: ru?.vals ?? vacio, uDesde: ru?.desde ?? 0, pr: rp?.vals ?? vacio, pDesde: rp?.desde ?? 0,
-                  });
-                })}
-              </React.Fragment>
-            );
-          })}
+          {grupos.map(x => filasGrupo(x, ocultos.has(x.clave), colorDe.get(x.clave)!))}
         </tbody>
       </table>
     </div>
@@ -468,9 +520,9 @@ export const DialogoRemanente: React.FC<{
             <Multi id="p6-rem-tipo" todos="Any type" plural="types" titulo="Type (05.Tipo); count = activities not completed" valor={f.tipo} onCambio={v => setF({ ...f, tipo: v })}
               opciones={tipos.map(([v, n]) => ({ v, etq: v, n }))} />
             <Multi id="p6-rem-fase" todos="Any phase" plural="phases" titulo="Phase by activity name" valor={f.fase} onCambio={v => setF({ ...f, fase: v as FaseUso[] })}
-              opciones={FASES.map(([v, etq]) => ({ v, etq }))} />
+              opciones={opcFase} />
             <Multi id="p6-rem-ubic" todos="Any location" plural="locations" titulo="Location, the same as the location filter of the top bar" valor={f.ubic} onCambio={v => setF({ ...f, ubic: v as UbicNivel[] })}
-              opciones={UBICS.map(([v, etq]) => ({ v, etq }))} />
+              opciones={opcUbic} />
             <Multi id="p6-rem-subc" todos="Any subcontractor" plural="subcontractors" titulo="Subcontractor (11.SubC)" valor={f.subc} onCambio={v => setF({ ...f, subc: v })}
               opciones={valores.subc.map(([v, n]) => ({ v, etq: v, n }))} />
             <Multi id="p6-rem-scap" todos="Any SCAP" plural="SCAP" titulo="SCAP (07.SCAP)" valor={f.scap} onCambio={v => setF({ ...f, scap: v })}
@@ -486,9 +538,27 @@ export const DialogoRemanente: React.FC<{
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-semibold">Group by:</span>
-            <select id="p6-rem-agrupar" value={f.agrupar} onChange={e => { setF({ ...f, agrupar: e.target.value as CampoAgrupacion }); setAbiertos(new Set()); }} className={sel}>
-              {CAMPOS_AGRUPACION.map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
-            </select>
+            {f.agrupar.map((k, n) => (
+              <span key={n} data-rem-nivel={n} className="flex items-center gap-0.5">
+                {n > 0 && <span className="text-[#5A6A74] mr-0.5">›</span>}
+                <select id={n ? `p6-rem-agrupar-${n}` : 'p6-rem-agrupar'} value={k} className={sel}
+                  onChange={e => { const a2 = [...f.agrupar]; a2[n] = e.target.value as CampoAgrupacion; setF({ ...f, agrupar: a2 }); }}>
+                  {CAMPOS_AGRUPACION.filter(c => c.k === k || !f.agrupar.includes(c.k)).map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
+                </select>
+                {f.agrupar.length > 1 && (
+                  <button data-rem-nivel-quitar={n} onClick={() => setF({ ...f, agrupar: f.agrupar.filter((_, j) => j !== n) })} className="p-0.5 hover:bg-white rounded cursor-pointer" title="Remove this level">
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </span>
+            ))}
+            {f.agrupar.length < 4 && (
+              <select id="p6-rem-agrupar-mas" value="" className={`${sel} text-[#5A6A74]`} title="Add a grouping level (the first level stacks the charts)"
+                onChange={e => { if (e.target.value) setF({ ...f, agrupar: [...f.agrupar, e.target.value as CampoAgrupacion] }); }}>
+                <option value="">+ level</option>
+                {CAMPOS_AGRUPACION.filter(c => !f.agrupar.includes(c.k)).map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
+              </select>
+            )}
             <div className="flex items-center border border-[#D5DEE2] rounded overflow-hidden bg-white">
               {ESCALAS.map(([k, etq]) => (
                 <button key={k} data-rem-escala={k} onClick={() => setF({ ...f, escala: k })}
