@@ -452,6 +452,9 @@ export function MasterXlsSheetView({
   // Al aplicar o cambiar un filtro (decisión del 2-dic-2026): se despliegan los niveles con coincidencias, pero las
   // actividades p6 quedan plegadas (sus rubros se ven al desplegarlas); «Colapsar todo», los niveles y las flechas
   // funcionan también con filtros. Al quitar todos los filtros vuelve lo desplegado de antes.
+  // Texto escrito en «Filtrar partida / WBS» sin aplicar: se aplica con Enter; sigue a searchTerm si cambia desde fuera (p. ej. «Quitar filtros»)
+  const [borradorBusqueda, setBorradorBusqueda] = useState(searchTerm);
+  useEffect(() => { setBorradorBusqueda(searchTerm); }, [searchTerm]);
   const hayFiltroHoja = !!searchTerm.trim() || filterSubc !== 'all' || filterAvance !== 'all' || !!predicadoHoja;
   const firmaFiltro = hayFiltroHoja ? JSON.stringify([searchTerm.trim(), filterSubc, filterAvance, filterStatus, filtrosActivos]) : '';
   const desplegadoSinFiltro = useRef<Set<string> | null>(null);
@@ -1569,13 +1572,24 @@ export function MasterXlsSheetView({
             {/* Search Input */}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              {/* Filtra solo al pulsar Enter (decisión del 9-dic-2026): escribir no recalcula la hoja; Esc vuelve a lo aplicado */}
               <input
+                id="m3-filtro-partida"
                 type="text"
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                placeholder="Filtrar partida / WBS..."
-                className="pl-8 pr-3 py-1 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-emerald-500/20 w-44"
+                value={borradorBusqueda}
+                onChange={e => setBorradorBusqueda(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') { e.preventDefault(); setSearchTerm(borradorBusqueda.trim()); }
+                  else if (e.key === 'Escape') { e.preventDefault(); setBorradorBusqueda(searchTerm); }
+                }}
+                placeholder="Filtrar partida / WBS (Enter)..."
+                title="Escribe y pulsa Enter para filtrar; Esc deshace lo escrito"
+                className={`pl-8 ${searchTerm ? 'pr-6' : 'pr-3'} py-1 border rounded-xl text-xs outline-none focus:ring-2 focus:ring-emerald-500/20 w-44 ${borradorBusqueda.trim() !== searchTerm.trim() ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200'}`}
               />
+              {searchTerm && (
+                <button id="m3-filtro-partida-quitar" type="button" title="Quitar este filtro" onClick={() => { setSearchTerm(''); setBorradorBusqueda(''); }}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-xs leading-none cursor-pointer">✕</button>
+              )}
             </div>
             {(() => {
               const hay = !!searchTerm || filterSubc !== 'all' || filterAvance !== 'all' || filterStatus.length > 0 || filtrosActivos.length > 0 || soloNotas || !!filtroTodas;
