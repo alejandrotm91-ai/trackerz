@@ -190,7 +190,7 @@ export function calcularLlegadas(m: ModeloP6, filasMatriz: FilaMatriz[]): Result
       filas.push({ ...base, tipo: 'llegada' });
       continue;
     }
-    if (clase === 'Close') { filas.push({ ...base, tipo: 'cercana' }); continue; }
+    // Close (|Δ| ≤ 7) también propone los mismos cambios que Gap / Review (decisión del 9-dic-2026), en su pestaña
 
     // Cambios: procura .D hasta el embarque y flete .E del embarque a la llegada
     const finAw = `${diaSiguiente(aw)} 00:00`;
@@ -220,7 +220,7 @@ export function calcularLlegadas(m: ModeloP6, filasMatriz: FilaMatriz[]): Result
         if (Math.abs(nuevo - antes) > 0.01) base.cambios.push({ i: e.i, cod: e.cod, campo: 'durRestante', antesH: antes, nuevoH: nuevo, horasDia: hdE, nota: `finish on the arrival ${aw}` });
       }
     }
-    filas.push({ ...base, tipo: 'cambio' });
+    filas.push({ ...base, tipo: clase === 'Close' ? 'cercana' : 'cambio' });
   }
 
   // T₃ sin pareja: fletes pendientes con «32. Variacion» que no están en la matriz

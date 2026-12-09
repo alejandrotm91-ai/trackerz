@@ -103,7 +103,7 @@ export const DialogoLlegadas: React.FC<{
   };
   const conCambiosDe = (k: Pestana) => filasDe(k).filter(f => f.cambios.length);
   const elegidasDe = (k: Pestana) => conCambiosDe(k).filter(f => !quitadas.has(f.clave));
-  const deCambios = tab === 'gap' || tab === 'review';
+  const deCambios = tab === 'gap' || tab === 'review' || tab === 'cercana';
   const lista = filasDe(tab);
   const conCambios = conCambiosDe(tab);
   const elegidas = elegidasDe(tab);
@@ -128,7 +128,7 @@ export const DialogoLlegadas: React.FC<{
   const tabs: [Pestana, string][] = [
     ['gap', `Gap > 30 d · ${elegidasDe('gap').length}/${conCambiosDe('gap').length}`],
     ['review', `Review 8–30 d · ${elegidasDe('review').length}/${conCambiosDe('review').length}`],
-    ['cercana', `Close (|Δ| ≤ 7) · ${filasDe('cercana').length}`],
+    ['cercana', `Close (|Δ| ≤ 7) · ${elegidasDe('cercana').length}/${conCambiosDe('cercana').length}`],
     ['llegada', `Arrived – confirm · ${filasDe('llegada').length}`],
     ['completada', `Completed · ${filasDe('completada').length}`],
     ['sinMatriz', `Not in matrix – procurement · ${smElegidas.length}/${sinMatriz.filter(r => r.cambio).length}`],
@@ -138,7 +138,7 @@ export const DialogoLlegadas: React.FC<{
   const ayuda: Record<string, string> = {
     gap: `${ayudaCambio} Each tab is applied on its own.`,
     review: `${ayudaCambio} Each tab is applied on its own.`,
-    cercana: 'Finish of the freight in T₃ within 7 days of the matrix arrival: nothing to change.',
+    cercana: `Finish of the freight in T₃ within 7 days of the matrix arrival. ${ayudaCambio.replace('with |Δ| > 7 days', 'with |Δ| ≤ 7 days')} Each tab is applied on its own.`,
     llegada: 'The matrix arrival (AW) is on or before the Data Date and the freight is not finished in T₃: confirm on site and update it with the Cut. Not changed here.',
     completada: 'Freight already finished in T₃: never changed. Flagged if the matrix still shows it as not arrived.',
     sinMatriz: 'Equipment procurement (.D) not finished whose freight (.E) cannot be followed with the import matrix (no key, not in the matrix, no arrival AW, or excluded as pipe / valve). Without an arrival date the procurement keeps whatever remaining it has: it is raised to the minimum (Remaining Duration if In Progress, Original if Not Started). Valves and the «.D» WBS (pending confirmation) are left out.',
