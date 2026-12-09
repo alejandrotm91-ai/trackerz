@@ -21,6 +21,7 @@ import { guardarXerEnNube, leerXerDeNube, type MetaXer } from '../../utils/p6/xe
 import { calcularUso, compacto, faseDe, periodosDeEscala, sumarTramo, type FaseUso, type LineaBaseFilas, type MedidaUso, type SerieUso } from '../../utils/p6/uso';
 import { DialogoNivelacion } from './nivelacionP6';
 import { DialogoRestante } from './restanteP6';
+import { DialogoRemanente } from './remanenteP6';
 import { aplicarRestantes } from '../../utils/p6/duracionRestante';
 import { MenuVistas, type AjustesVista } from './vistasP6';
 import { useNombresVistas } from './nombresVistas';
@@ -296,6 +297,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const [verColumnas, setVerColumnas] = React.useState(false);
   const [verNivel, setVerNivel] = React.useState(false);
   const [verRestante, setVerRestante] = React.useState(false);
+  // Ventana «Remaining work» (botón junto a Schedule (F9), decisión del 9-dic-2026)
+  const [verRemanente, setVerRemanente] = React.useState(false);
   const [verCorte, setVerCorte] = React.useState(false);
   const [verLlegadas, setVerLlegadas] = React.useState(false);
   // Partidas de M₃ (borrador / nube / Excel), para el Actual Cost del Cut y las Actual Units de «Units & attributes ← Master»
@@ -934,7 +937,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
    *  3) si tampoco, la más repetida entre sus relacionadas (hitos sueltos, en cadena), como los ubica la Constructiva. */
   const ubicDeAct = React.useMemo(() => {
     const r = new Map<number, UbicFiltro | ''>();
-    if (!ubicG.length && !verNivel && !verRestante) return r; // también para las ventanas Level y Rem. Dur. (filtro por ubicación)
+    if (!ubicG.length && !verNivel && !verRestante && !verRemanente) return r; // también para las ventanas Level, Rem. Dur. y Remaining work (filtro por ubicación)
     const raices = new Set(arbolWbs.raices.map(n => n.id));
     const porWbs = new Map<string, UbicFiltro | ''>();
     const deWbs = (id: string): UbicFiltro | '' => {
@@ -1007,7 +1010,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       }
     }
     return r;
-  }, [ubicG.length > 0 || verNivel || verRestante, vts, idxMaster, clasifXer, arbolWbs, m]);
+  }, [ubicG.length > 0 || verNivel || verRestante || verRemanente, vts, idxMaster, clasifXer, arbolWbs, m]);
   const ubicNivel = React.useCallback((i: number) => ubicDeAct.get(i) ?? '', [ubicDeAct]);
   const fasesSet = React.useMemo(() => new Set(fasesG), [fasesG]);
   const ubicSet = React.useMemo(() => new Set(ubicG), [ubicG]);
@@ -2480,6 +2483,12 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           </div>
         )}
         <div className="ml-auto flex items-center gap-1.5">
+          {m && (
+            <button id="p6-remanente" onClick={() => setVerRemanente(true)} title="Remaining work with the current logic: Remaining Units and the personnel (or crews) required per month, by SCAP or any other field"
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${verRemanente ? 'bg-white text-[#312E81]' : 'bg-white/15 hover:bg-white/25'}`}>
+              <BarChart3 className="w-3.5 h-3.5" /> Remaining work
+            </button>
+          )}
           {editable && m && (
             <button id="p6-programar" onClick={() => setDlgF9(true)} title="Schedule the project (F9): choose the Data Date of the cut first"
               className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${pendienteF9 ? 'bg-amber-400 text-[#1E1B4B] animate-pulse' : 'bg-white/15 hover:bg-white/25'}`}>
@@ -2542,6 +2551,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             mostrar(`New crew logic applied (${resumen}) and rescheduled. Review it and press Save to keep it.`);
             if (rechazadas.length) window.alert(`${rechazadas.length} relationship(s) of the leveling were not added:\n\n${rechazadas.join('\n')}`);
           }} />
+      )}
+      {verRemanente && m && (
+        <DialogoRemanente m={m} clasif={clasifXer} master={idxMaster} version={version} ubicacion={ubicNivel}
+          onIr={i => { setVerRemanente(false); setVista('actividades'); irAActividad(i); }}
+          onCerrar={() => setVerRemanente(false)} />
       )}
       {verRestante && m && (
         <DialogoRestante m={m} clasif={clasifXer} master={idxMaster} editable={editable} version={version} ubicacion={ubicNivel}
