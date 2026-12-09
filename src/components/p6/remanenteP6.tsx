@@ -206,7 +206,7 @@ export const DialogoRemanente: React.FC<{
     [m, lim, incluirRec, personasDe, hhAct, tamDisc, f.vista, version]);
 
   // Grupos
-  const { grupos, total, sinTrabajo } = React.useMemo(() => {
+  const { grupos, sinTrabajo } = React.useMemo(() => {
     const g = new Map<string, Grupo>();
     const tot: Grupo = { clave: 'All selected', acts: [], units: new Float64Array(nPer), pers: new Float64Array(nPer), remU: 0, unidades: new Map() };
     let sinTrabajo = 0;
@@ -239,24 +239,66 @@ export const DialogoRemanente: React.FC<{
   const exportar = async () => {
     const ExcelJS = (await import('exceljs')).default;
     const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet('Remaining work', { views: [{ state: 'frozen', xSplit: 4, ySplit: 2 }] });
-    ws.addRow([`Remaining work (current logic) · Data Date ${fCorta(m.fechaDatos)} · ${[f.tipo, FASES.find(x => x[0] === f.fase)?.[1], UBICS.find(x => x[0] === f.ubic)?.[1], f.subc, f.scap, f.texto && `«${f.texto}»`].filter(Boolean).join(' · ')} · grouped by ${CAMPOS_AGRUPACION.find(c => c.k === f.agrupar)?.etq}`]);
+    // Hoja «Remaining work» = la tabla de la ventana (decisión del 9-dic-2026): Total shown, cada grupo visible con dos
+    // filas (Units y Personnel / Crews) y sus actividades debajo en el esquema de Excel (+/−; desplegadas solo las que
+    // están desplegadas en pantalla), con Total, Peak y una columna por período.
+    const ws = wb.addWorksheet('Remaining work', { views: [{ state: 'frozen', xSplit: 3, ySplit: 2 }] });
+    ws.properties.outlineProperties = { summaryBelow: false, summaryRight: false };
+    ws.properties.outlineLevelRow = 1;
+    const grupoEtq = CAMPOS_AGRUPACION.find(c => c.k === f.agrupar)?.etq ?? 'Group';
+    ws.addRow([`Remaining work (current logic) · Data Date ${fCorta(m.fechaDatos)} · ${[f.tipo, FASES.find(x => x[0] === f.fase)?.[1], UBICS.find(x => x[0] === f.ubic)?.[1], f.subc, f.scap, f.texto && `«${f.texto}»`].filter(Boolean).join(' · ')} · grouped by ${grupoEtq}${ocultos.size ? ` · ${ocultos.size} hidden: ${[...ocultos].join(', ')}` : ''}`]);
     ws.getRow(1).font = { bold: true };
-    const cab = ['Group', 'Measure', 'Unit', 'Activities', 'Total / Peak', ...etiquetas];
+    const cab = ['', grupoEtq, 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Rem. Start', 'Finish', 'Act.', 'Unit', 'Measure', 'Total', 'Peak', ...etiquetas];
+    const P0 = 14; // primera columna de período
     ws.addRow(cab);
     ws.getRow(2).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     ws.getRow(2).eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } }; });
-    const fila = (x: Grupo, medida: 'u' | 'p') => {
-      const vals = Array.from(medida === 'u' ? x.units : x.pers);
-      const r = ws.addRow([x.clave, medida === 'u' ? 'Remaining Units' : `${etqPers} (avg per period)`, medida === 'u' ? unidadDe(x).join(', ') : '', x.acts.length,
-        medida === 'u' ? x.remU : Math.max(0, ...vals), ...vals]);
-      r.eachCell((c, k) => { if (k >= 5) c.numFmt = '#,##0.0'; });
-      if (x === total) r.font = { bold: true };
+    const argb = (hex: string) => 'FF' + hex.replace('#', '').toUpperCase();
+    const enPer = (tramo: { desde: number; vals: ArrayLike<number> } | undefined) => {
+      const r = new Array<number | null>(nPer).fill(null);
+      if (tramo) for (let k = 0; k < tramo.vals.length; k++) { const v = tramo.vals[k]; if (Math.abs(v) > 0.005) r[tramo.desde + k] = v; }
+      return r;
     };
-    fila(total, 'u'); fila(total, 'p');
-    for (const x of grupos) { fila(x, 'u'); fila(x, 'p'); }
-    ws.getColumn(1).width = 30; ws.getColumn(2).width = 26; ws.getColumn(3).width = 8; ws.getColumn(4).width = 10; ws.getColumn(5).width = 12;
-    for (let k = 6; k <= cab.length; k++) ws.getColumn(k).width = 10;
+    const par = (p2: { color?: string; grupo: string; id?: string; nombre?: string; subc?: string; estado?: string; ini?: string; fin?: string; acts?: number | null; unidad: string;
+      u: (number | null)[]; pr: (number | null)[]; fondo: string; fondo2: string; negrita?: boolean; nivel?: number; oculta?: boolean }) => {
+      const suma = (v: (number | null)[]) => v.reduce<number>((a2, x) => a2 + (x ?? 0), 0);
+      const pico = (v: (number | null)[]) => v.reduce<number>((a2, x) => Math.max(a2, x ?? 0), 0);
+      const filas2 = [
+        ws.addRow(['', p2.grupo, p2.id ?? '', p2.nombre ?? '', p2.subc ?? '', p2.estado ?? '', p2.ini ?? '', p2.fin ?? '', p2.acts ?? null, p2.unidad, 'Units', suma(p2.u), pico(p2.u), ...p2.u]),
+        ws.addRow(['', p2.grupo, p2.id ?? '', p2.nombre ?? '', p2.subc ?? '', p2.estado ?? '', p2.ini ?? '', p2.fin ?? '', p2.acts ?? null, p2.unidad, etqPers, f.vista === 'personnel' ? suma(p2.pr) : null, pico(p2.pr), ...p2.pr]),
+      ];
+      filas2.forEach((r, k) => {
+        for (let c = 2; c <= cab.length; c++) {
+          const cel = r.getCell(c);
+          cel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(k ? p2.fondo2 : p2.fondo) } };
+          if (c >= 12) cel.numFmt = '#,##0.0';
+          cel.font = { bold: !!p2.negrita, color: { argb: k && c >= 11 ? 'FF0F766E' : 'FF14212A' } };
+        }
+        if (p2.color) r.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(p2.color) } };
+        r.getCell(11).font = { color: { argb: k ? 'FF0F766E' : 'FF5A6A74' } };
+        r.getCell(12).font = { bold: true, color: { argb: k ? 'FF0F766E' : 'FF14212A' } };
+        r.getCell(13).border = { right: { style: 'thin', color: { argb: 'FFD5DEE2' } } };
+        if (!k) r.eachCell({ includeEmpty: true }, c => { c.border = { ...c.border, top: { style: 'thin', color: { argb: 'FFE2E6E9' } } }; });
+        if (p2.nivel) { r.outlineLevel = p2.nivel; r.hidden = !!p2.oculta; }
+      });
+    };
+    par({ grupo: 'Total shown', acts: visiblesG.reduce((a2, x) => a2 + x.acts.length, 0), unidad: unidadesVis.join(', '),
+      u: Array.from(totU), pr: Array.from(totP), fondo: '#E3E5F6', fondo2: '#E3E5F6', negrita: true });
+    for (const x of visiblesG) {
+      par({ color: colorDe.get(x.clave), grupo: x.clave, acts: x.acts.length, unidad: unidadDe(x).join(', '),
+        u: Array.from(x.units), pr: Array.from(x.pers), fondo: '#FFFFFF', fondo2: '#F7F8FC', negrita: true });
+      const ordenadas = [...x.acts].sort((a2, b2) => (aMinutos(celda(t, t.filas[a2], 'early_start_date')) ?? 0) - (aMinutos(celda(t, t.filas[b2], 'early_start_date')) ?? 0));
+      for (const i of ordenadas) {
+        const fl = t.filas[i];
+        const activa = celda(t, fl, 'status_code') === 'TK_Active';
+        par({ grupo: x.clave, id: celda(t, fl, 'task_code'), nombre: celda(t, fl, 'task_name'), subc: campo(i, 'subcontratista'), estado: activa ? 'In Progress' : 'Not Started',
+          ini: fCorta(activa ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date'))), fin: fCorta(aMinutos(celda(t, fl, 'early_end_date'))), unidad: masterDe(i)?.unidad || '',
+          u: enPer(usoU.get(i)?.r), pr: enPer(usoP.get(i)?.r), fondo: '#FFFDF5', fondo2: '#FBF8EC', nivel: 1, oculta: !abiertos.has(x.clave) });
+      }
+    }
+    [2.5, 30, 16, 44, 14, 11, 11, 11, 7, 9, 11, 11, 10].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
+    for (let k = P0; k <= cab.length; k++) ws.getColumn(k).width = 10;
+    ws.autoFilter = { from: { row: 2, column: 2 }, to: { row: 2, column: cab.length } };
     const wa = wb.addWorksheet('Activities', { views: [{ state: 'frozen', ySplit: 1 }] });
     const cabA = ['Group', 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Remaining Units', 'Unit', 'Remaining Start', 'Finish', `${etqPers} (peak)`];
     wa.addRow(cabA);
