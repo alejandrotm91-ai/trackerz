@@ -2474,7 +2474,7 @@ export const ControlSemanalTabla: React.FC<ControlSemanalTablaProps> = ({
     const pctNode = nodeTot.plan > 0 ? (nodeTot.ejec / nodeTot.plan * 100) : (nodeTot.ejec > 0 ? 100 : 0);
     const csNode = getAccumulatedCheckSet(node.items);
     const levelStyle = LEVEL_STYLES[Math.min(node.levelIndex, LEVEL_STYLES.length - 1)];
-    const indentPx = Math.max(1, node.levelIndex * 2 + 1);
+    const indentPx = node.levelIndex * 10 + 1; // 10 px por nivel (decisión del 9-dic-2026: con 2 px no se notaba la jerarquía); las partidas, igual que antes
     const isTerminalLevel = !node.children || node.children.length === 0;
 
     return (
