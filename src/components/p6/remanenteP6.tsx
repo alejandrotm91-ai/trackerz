@@ -289,74 +289,108 @@ export const DialogoRemanente: React.FC<{
   const unidadesVis = [...new Set(visiblesG.flatMap(x => unidadDe(x)))];
   const per = f.escala === 'weeks' ? 'week' : f.escala === 'quarters' ? 'quarter' : 'month';
   const series = (k: 'units' | 'pers') => visiblesG.map(x => ({ clave: x.clave, color: colorDe.get(x.clave)!, vals: x[k] }));
+  // Tabla bajo los gráficos: por grupo (y sus actividades) una fila de Remaining Units y otra de personal
+  // (o cuadrillas) con el valor de cada período, alineada con las barras por su etiqueta (decisión del 9-dic-2026).
+  const ANCHO_PER = 64;
+  const celdas = (vals: ArrayLike<number>, desde: number, dec: number, extra = '') => Array.from({ length: nPer }, (_, k) => {
+    const v = k >= desde && k - desde < vals.length ? vals[k - desde] : 0;
+    return <td key={k} className={`px-1 text-right tabular-nums ${extra}`}>{Math.abs(v) > 0.005 ? v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : ''}</td>;
+  });
+  const maxDe = (vals: ArrayLike<number>) => { let mx = 0; for (let k = 0; k < vals.length; k++) if (vals[k] > mx) mx = vals[k]; return mx; };
+  const sumaDe = (vals: ArrayLike<number>) => { let s2 = 0; for (let k = 0; k < vals.length; k++) s2 += vals[k]; return s2; };
+  const fijo = 'sticky z-[1]';
+  const filasPar = (p: {
+    clave: string; nombre: React.ReactNode; flecha?: React.ReactNode; acts: React.ReactNode; unidad: string;
+    u: ArrayLike<number>; uDesde: number; pr: ArrayLike<number>; pDesde: number; fondo: string; fondo2: string; clase?: string; attrs?: Record<string, string>;
+  }) => (
+    <React.Fragment key={p.clave}>
+      <tr {...p.attrs} data-rem-medida="units" className={`border-t border-[#E2E6E9] ${p.clase ?? ''}`} style={{ background: p.fondo }}>
+        <td rowSpan={2} className={`${fijo} left-0 px-0.5 text-center align-middle`} style={{ background: p.fondo }}>{p.flecha}</td>
+        <td rowSpan={2} className={`${fijo} left-[22px] px-1 align-middle border-r border-[#D5DEE2]`} style={{ background: p.fondo, width: 260, maxWidth: 260 }}>{p.nombre}</td>
+        <td rowSpan={2} className="px-1 text-right align-middle">{p.acts}</td>
+        <td rowSpan={2} className="px-1 align-middle truncate max-w-[60px]" title={p.unidad}>{p.unidad}</td>
+        <td className="px-1 text-[#5A6A74]">Units</td>
+        <td className="px-1 text-right font-semibold tabular-nums">{num(sumaDe(p.u), 1)}</td>
+        <td className="px-1 text-right tabular-nums border-r border-[#D5DEE2]">{num(maxDe(p.u), 1)}</td>
+        {celdas(p.u, p.uDesde, 1)}
+      </tr>
+      <tr data-rem-medida="pers" className={p.clase ?? ''} style={{ background: p.fondo2 }}>
+        <td className="px-1 text-[#0F766E]">{etqPers}</td>
+        <td className="px-1 text-right font-semibold tabular-nums">{f.vista === 'personnel' ? num(sumaDe(p.pr), 1) : ''}</td>
+        <td className="px-1 text-right tabular-nums border-r border-[#D5DEE2]">{num(maxDe(p.pr), 1)}</td>
+        {celdas(p.pr, p.pDesde, 1, 'text-[#0F766E]')}
+      </tr>
+    </React.Fragment>
+  );
+  const vacio = new Float64Array(0);
   const tablaGrupos = () => (
-    <table id="p6-rem-leyenda" className="w-full border-collapse bg-white border border-[#E2E6E9] text-[11px]">
-      <thead className="bg-[#EEF0FB] text-[#1E1B4B] text-[10.5px] sticky top-0">
-        <tr>
-          <th className="px-1 py-1 w-6" /><th className="px-1 text-left">{CAMPOS_AGRUPACION.find(c => c.k === f.agrupar)?.etq} <span className="font-normal text-[#5A6A74]">(click to show / hide in the charts)</span></th>
-          <th className="px-1 text-right">Activities</th><th className="px-1 text-right">Remaining Units</th><th className="px-1 text-left">Unit</th>
-          <th className="px-1 text-right">Peak {etqPers.toLowerCase()}</th>{f.vista === 'personnel' && <th className="px-1 text-right">Person-{per}s</th>}
-        </tr>
-      </thead>
-      <tbody>
-        {grupos.map(x => {
-          const oculto = ocultos.has(x.clave), abierto = abiertos.has(x.clave);
-          return (
-            <React.Fragment key={x.clave}>
-              <tr data-remanente-grupo={x.clave} className={`border-t border-[#EEF2F3] hover:bg-[#F7F8FC] ${oculto ? 'opacity-45' : ''}`}>
-                <td className="px-1 text-center">
-                  <button onClick={() => alternar(x.clave)} className="p-0.5 hover:bg-[#EEF0FB] rounded cursor-pointer" title="Show the activities">
-                    {abierto ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                  </button>
-                </td>
-                <td className="px-1">
-                  <button data-rem-leyenda={x.clave} onClick={() => setOcultos(o => { const n = new Set(o); if (n.has(x.clave)) n.delete(x.clave); else n.add(x.clave); return n; })}
-                    className="flex items-center gap-1.5 cursor-pointer font-semibold text-[#1E1B4B]" title={oculto ? 'Show in the charts' : 'Hide from the charts'}>
-                    <span className="inline-block w-3 h-3 rounded-sm" style={{ background: oculto ? 'transparent' : colorDe.get(x.clave), border: `1.5px solid ${colorDe.get(x.clave)}` }} />
-                    <span className={oculto ? 'line-through' : ''}>{x.clave}</span>
-                  </button>
-                </td>
-                <td className="px-1 text-right">{num(x.acts.length, 0)}</td>
-                <td className="px-1 text-right font-semibold">{num(x.remU, 1)}</td>
-                <td className="px-1">{unidadDe(x).join(', ')}</td>
-                <td className="px-1 text-right">{num(Math.max(0, ...x.pers), 1)}</td>
-                {f.vista === 'personnel' && <td className="px-1 text-right">{num(x.pers.reduce((a, v) => a + v, 0), 1)}</td>}
-              </tr>
-              {abierto && (
-                <tr><td /><td colSpan={f.vista === 'personnel' ? 6 : 5} className="pb-1">
-                  <table className="w-full border-collapse text-[10.5px]">
-                    <thead className="text-[#5A6A74]">
-                      <tr><th className="px-1 text-left">Activity ID</th><th className="px-1 text-left">Activity Name</th><th className="px-1 text-left">SubC</th><th className="px-1 text-left">Status</th>
-                        <th className="px-1 text-right">Rem. Units</th><th className="px-1 text-left">Unit</th><th className="px-1 text-left">Rem. Start</th><th className="px-1 text-left">Finish</th><th className="px-1 text-right">{etqPers} (peak)</th></tr>
-                    </thead>
-                    <tbody>
-                      {[...x.acts].sort((a, b) => (aMinutos(celda(t, t.filas[a], 'early_start_date')) ?? 0) - (aMinutos(celda(t, t.filas[b], 'early_start_date')) ?? 0)).map(i => {
-                        const fl = t.filas[i];
-                        const ru = usoU.get(i)?.r, rp = usoP.get(i)?.r;
-                        const activa = celda(t, fl, 'status_code') === 'TK_Active';
-                        return (
-                          <tr key={i} data-remanente-act={celda(t, fl, 'task_code')} className="border-t border-[#F1F3F4] hover:bg-[#F7F8FC]">
-                            <td className="px-1 whitespace-nowrap"><button onClick={() => onIr(i)} className="text-[#312E81] hover:underline cursor-pointer font-mono" title="Go to the activity">{celda(t, fl, 'task_code')}</button></td>
-                            <td className="px-1 max-w-[340px] truncate" title={celda(t, fl, 'task_name')}>{celda(t, fl, 'task_name')}</td>
-                            <td className="px-1">{campo(i, 'subcontratista')}</td>
-                            <td className="px-1">{activa ? 'In Progress' : 'Not Started'}</td>
-                            <td className="px-1 text-right">{num(ru ? ru.vals.reduce((a, v) => a + v, 0) : 0, 2)}</td>
-                            <td className="px-1">{masterDe(i)?.unidad || ''}</td>
-                            <td className="px-1 whitespace-nowrap">{fCorta(activa ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date')))}</td>
-                            <td className="px-1 whitespace-nowrap">{fCorta(aMinutos(celda(t, fl, 'early_end_date')))}</td>
-                            <td className="px-1 text-right">{num(rp ? Math.max(0, ...rp.vals) : 0, 1)}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </td></tr>
-              )}
-            </React.Fragment>
-          );
-        })}
-      </tbody>
-    </table>
+    <div className="overflow-x-auto bg-white border border-[#E2E6E9]">
+      <table id="p6-rem-leyenda" className="border-collapse text-[11px] mx-auto" style={{ tableLayout: 'fixed', width: 22 + 260 + 46 + 60 + 70 + 70 + 56 + nPer * ANCHO_PER }}>
+        <colgroup>
+          <col style={{ width: 22 }} /><col style={{ width: 260 }} /><col style={{ width: 46 }} /><col style={{ width: 60 }} /><col style={{ width: 70 }} /><col style={{ width: 70 }} /><col style={{ width: 56 }} />
+          {etiquetas.map((_, k) => <col key={k} style={{ width: ANCHO_PER }} />)}
+        </colgroup>
+        <thead className="bg-[#EEF0FB] text-[#1E1B4B] text-[10.5px]">
+          <tr>
+            <th className={`${fijo} left-0 bg-[#EEF0FB] py-1`} />
+            <th className={`${fijo} left-[22px] bg-[#EEF0FB] px-1 text-left border-r border-[#D5DEE2]`}>{CAMPOS_AGRUPACION.find(c => c.k === f.agrupar)?.etq} <span className="font-normal text-[#5A6A74]">(click the color: show / hide)</span></th>
+            <th className="px-1 text-right">Act.</th><th className="px-1 text-left">Unit</th><th className="px-1 text-left">Measure</th>
+            <th className="px-1 text-right" title={`Units: remaining units · ${etqPers}: ${f.vista === 'personnel' ? `person-${per}s` : 'not added up'}`}>Total</th>
+            <th className="px-1 text-right border-r border-[#D5DEE2]">Peak</th>
+            {etiquetas.map((e, k) => <th key={k} data-rem-periodo={e} className="px-1 text-right whitespace-nowrap">{e}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {filasPar({
+            clave: '__total', fondo: '#E3E5F6', fondo2: '#E3E5F6', clase: 'font-semibold', attrs: { 'data-rem-total': '1' },
+            nombre: <span className="text-[#1E1B4B]">Total shown{ocultos.size ? ` (${ocultos.size} hidden)` : ''}</span>,
+            acts: num(visiblesG.reduce((a2, x) => a2 + x.acts.length, 0), 0), unidad: unidadesVis.join(', '),
+            u: totU, uDesde: 0, pr: totP, pDesde: 0,
+          })}
+          {grupos.map(x => {
+            const oculto = ocultos.has(x.clave), abierto = abiertos.has(x.clave);
+            return (
+              <React.Fragment key={x.clave}>
+                {filasPar({
+                  clave: x.clave, fondo: '#FFFFFF', fondo2: '#F7F8FC', clase: oculto ? 'opacity-45' : '', attrs: { 'data-remanente-grupo': x.clave },
+                  flecha: (
+                    <button onClick={() => alternar(x.clave)} className="p-0.5 hover:bg-[#EEF0FB] rounded cursor-pointer" title="Show the activities">
+                      {abierto ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    </button>
+                  ),
+                  nombre: (
+                    <button data-rem-leyenda={x.clave} onClick={() => setOcultos(o => { const n = new Set(o); if (n.has(x.clave)) n.delete(x.clave); else n.add(x.clave); return n; })}
+                      className="flex items-center gap-1.5 cursor-pointer font-semibold text-[#1E1B4B] max-w-full text-left" title={oculto ? 'Show in the charts' : 'Hide from the charts'}>
+                      <span className="inline-block w-3 h-3 rounded-sm shrink-0" style={{ background: oculto ? 'transparent' : colorDe.get(x.clave), border: `1.5px solid ${colorDe.get(x.clave)}` }} />
+                      <span className={`truncate ${oculto ? 'line-through' : ''}`}>{x.clave}</span>
+                    </button>
+                  ),
+                  acts: num(x.acts.length, 0), unidad: unidadDe(x).join(', '), u: x.units, uDesde: 0, pr: x.pers, pDesde: 0,
+                })}
+                {abierto && [...x.acts].sort((a2, b2) => (aMinutos(celda(t, t.filas[a2], 'early_start_date')) ?? 0) - (aMinutos(celda(t, t.filas[b2], 'early_start_date')) ?? 0)).map(i => {
+                  const fl = t.filas[i];
+                  const ru = usoU.get(i)?.r, rp = usoP.get(i)?.r;
+                  const activa = celda(t, fl, 'status_code') === 'TK_Active';
+                  const cod = celda(t, fl, 'task_code'), nom = celda(t, fl, 'task_name');
+                  const detalle = `${campo(i, 'subcontratista') || '—'} · ${activa ? 'In Progress' : 'Not Started'} · ${fCorta(activa ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date')))} → ${fCorta(aMinutos(celda(t, fl, 'early_end_date')))}`;
+                  return filasPar({
+                    clave: `${x.clave}|${i}`, fondo: '#FFFDF5', fondo2: '#FBF8EC', clase: `text-[10.5px] ${oculto ? 'opacity-45' : ''}`, attrs: { 'data-remanente-act': cod },
+                    nombre: (
+                      <div className="pl-3 min-w-0" title={`${cod} · ${nom}\n${detalle}`}>
+                        <div className="truncate"><button onClick={() => onIr(i)} className="text-[#312E81] hover:underline cursor-pointer font-mono" title="Go to the activity">{cod}</button> <span>{nom}</span></div>
+                        <div className="truncate text-[#5A6A74] text-[9.5px]">{detalle}</div>
+                      </div>
+                    ),
+                    acts: '', unidad: masterDe(i)?.unidad || '',
+                    u: ru?.vals ?? vacio, uDesde: ru?.desde ?? 0, pr: rp?.vals ?? vacio, pDesde: rp?.desde ?? 0,
+                  });
+                })}
+              </React.Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 
   return (
@@ -429,13 +463,13 @@ export const DialogoRemanente: React.FC<{
             {grupos.length ? (
               <>
                 <div className="bg-white border border-[#8A8FC9] rounded p-2 flex flex-col gap-2">
-                  <div className="text-[#5A6A74]">
+                  <div className="text-[#5A6A74] text-center">
                     <b className="text-[#1E1B4B]">{num(visiblesG.reduce((a, x) => a + x.acts.length, 0), 0)}</b> activities · <b className="text-[#14212A]">{num(visiblesG.reduce((a, x) => a + x.remU, 0), 1)}</b> remaining units{unidadesVis.length ? ` (${unidadesVis.join(', ')})` : ''}
                     {' '}· peak <b className="text-[#14212A]">{num(Math.max(0, ...totP), 1)}</b> {etqPers.toLowerCase()}
                     {f.vista === 'personnel' ? ` · ${num(totP.reduce((a, v) => a + v, 0), 1)} person-${per}s` : ''}
                     {ocultos.size ? ` · ${ocultos.size} hidden` : ''}
                   </div>
-                  <div id="p6-rem-leyenda-chips" className="flex flex-wrap gap-x-3 gap-y-1 text-[10.5px]">
+                  <div id="p6-rem-leyenda-chips" className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10.5px]">
                     {grupos.map(x => {
                       const oculto = ocultos.has(x.clave);
                       return (
@@ -470,9 +504,9 @@ const Apiladas: React.FC<{ id: string; titulo: string; series: { clave: string; 
   const f1 = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(1));
   return (
     <div id={id} className="min-w-0">
-      <div className="text-[10.5px] font-semibold mb-0.5">{titulo}</div>
+      <div className="text-[10.5px] font-semibold mb-0.5 text-center">{titulo}</div>
       <div className="overflow-x-auto">
-        <svg width={ancho} height={alto} className="block">
+        <svg width={ancho} height={alto} className="block mx-auto">
           {Array.from({ length: n }, (_, k) => {
             const x = 30 + k * w + (w - bw) / 2;
             let base = alto - pie;
