@@ -5,7 +5,9 @@
  * ejecutarlo, con la misma estimación que Activity Usage › Resources (cuadrilla por SubC con la matriz de
  * personal, o horas-hombre de montaje en 04.Precom_Eq). El usuario elige el conjunto (tipo, fase, ubicación,
  * SubC, SCAP y texto —con Enter—) y cómo agruparlo (por defecto SCAP: p. ej. en 03.Equipo Mecanico ·
- * Installation, Compuertas / Bombas / Equipos de izaje), y ve una tarjeta por grupo y otra con el total.
+ * Installation, Compuertas / Bombas / Equipos de izaje): un solo gráfico de Remaining Units con barras apiladas por
+ * grupo (decisión del 9-dic-2026: p. ej. febrero = compuertas + bombas + izaje en una barra) y otro igual de personal,
+ * con una tabla-leyenda por grupo (clic = mostrar / ocultar en los gráficos; ▸ = sus actividades).
  */
 import React from 'react';
 import { X, ChevronRight, ChevronDown, FileSpreadsheet } from 'lucide-react';
@@ -38,8 +40,8 @@ const POR_DEF: FiltroRem = { tipo: '', fase: 'montaje', ubic: '', subc: '', scap
 const CLAVE_LS = 'p6.remanente';
 const leerLocal = <T,>(k: string, def: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : def; } catch { return def; } };
 const num = (v: number, d = 1) => v.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d });
-const COLOR_UNID = '#312E81';
-const COLOR_PERS = '#0F766E';
+/** Colores de los grupos apilados (corporativo primero, luego contrastes). */
+const PALETA = ['#312E81', '#E3A008', '#0F766E', '#C0392B', '#5B8DEF', '#8E44AD', '#2E9E3A', '#D35400', '#A5B4FC', '#16A085', '#7F8C8D', '#F1C40F', '#1E1B4B', '#E67E22', '#27AE60', '#9B59B6', '#34495E', '#E74C3C', '#3498DB', '#B7950B'];
 const SIN = '(none)';
 
 /** Límites de los períodos (minutos UTC) desde el que contiene `desde` hasta pasar `hasta`. Semanas de domingo a sábado, como el cdo. */
@@ -251,7 +253,7 @@ export const DialogoRemanente: React.FC<{
       r.eachCell((c, k) => { if (k >= 5) c.numFmt = '#,##0.0'; });
       if (x === total) r.font = { bold: true };
     };
-    fila(total, 'p'); if (total.unidades.size === 1) fila(total, 'u');
+    fila(total, 'u'); fila(total, 'p');
     for (const x of grupos) { fila(x, 'u'); fila(x, 'p'); }
     ws.getColumn(1).width = 30; ws.getColumn(2).width = 26; ws.getColumn(3).width = 8; ws.getColumn(4).width = 10; ws.getColumn(5).width = 12;
     for (let k = 6; k <= cab.length; k++) ws.getColumn(k).width = 10;
@@ -277,64 +279,85 @@ export const DialogoRemanente: React.FC<{
   };
 
   const sel = 'border border-[#D5DEE2] rounded px-1.5 py-1 bg-white';
-  const tarjeta = (x: Grupo, esTotal = false) => {
-    const us = unidadDe(x);
-    const picoP = Math.max(0, ...x.pers);
-    const mesesP = x.pers.reduce((s, v) => s + v, 0);
-    const abierto = abiertos.has(x.clave);
-    return (
-      <div key={x.clave} data-remanente-grupo={esTotal ? 'total' : x.clave} className={`bg-white border rounded p-2 ${esTotal ? 'border-[#8A8FC9]' : 'border-[#E2E6E9]'}`}>
-        <div className="flex items-center gap-2 mb-1 flex-wrap">
-          {!esTotal && (
-            <button onClick={() => alternar(x.clave)} className="p-0.5 hover:bg-[#EEF0FB] rounded cursor-pointer" title="Show the activities">
-              {abierto ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            </button>
-          )}
-          <b className="text-[12.5px] text-[#1E1B4B]">{x.clave}</b>
-          <span className="text-[#5A6A74]">
-            {num(x.acts.length, 0)} activities · <b className="text-[#14212A]">{num(x.remU, 1)}</b> {us.length === 1 ? us[0] : us.length ? `(${us.join(', ')})` : ''} remaining
-            · peak <b className="text-[#14212A]">{num(picoP, 1)}</b> {etqPers.toLowerCase()}
-            {f.vista === 'personnel' ? ` · ${num(mesesP, 1)} person-${f.escala === 'weeks' ? 'weeks' : f.escala === 'quarters' ? 'quarters' : 'months'}` : ''}
-          </span>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-        {(!esTotal || us.length === 1) && (
-          <Barras vals={x.units} etiquetas={etiquetas} color={COLOR_UNID} titulo={`Remaining Units per ${f.escala === 'weeks' ? 'week' : f.escala === 'quarters' ? 'quarter' : 'month'}${us.length === 1 ? ` (${us[0]})` : us.length > 1 ? ` (mixed: ${us.join(', ')})` : ''}`} />
-        )}
-        {esTotal && us.length > 1 && <div className="text-[#5A6A74] text-[10.5px] self-center">Remaining Units are not added up across groups: different units ({us.join(', ')}). See each group below.</div>}
-        <Barras vals={x.pers} etiquetas={etiquetas} color={COLOR_PERS} titulo={`${etqPers} required (average per ${f.escala === 'weeks' ? 'week' : f.escala === 'quarters' ? 'quarter' : 'month'})`} />
-        </div>
-        {abierto && (
-          <table className="w-full border-collapse mt-1 text-[10.5px]">
-            <thead className="bg-[#EEF0FB] text-[#1E1B4B]">
-              <tr><th className="px-1 text-left">Activity ID</th><th className="px-1 text-left">Activity Name</th><th className="px-1 text-left">SubC</th><th className="px-1 text-left">Status</th>
-                <th className="px-1 text-right">Rem. Units</th><th className="px-1 text-left">Unit</th><th className="px-1 text-left">Rem. Start</th><th className="px-1 text-left">Finish</th><th className="px-1 text-right">{etqPers} (peak)</th></tr>
-            </thead>
-            <tbody>
-              {[...x.acts].sort((a, b) => (aMinutos(celda(t, t.filas[a], 'early_start_date')) ?? 0) - (aMinutos(celda(t, t.filas[b], 'early_start_date')) ?? 0)).map(i => {
-                const fl = t.filas[i];
-                const ru = usoU.get(i)?.r, rp = usoP.get(i)?.r;
-                const activa = celda(t, fl, 'status_code') === 'TK_Active';
-                return (
-                  <tr key={i} data-remanente-act={celda(t, fl, 'task_code')} className="border-t border-[#EEF2F3] hover:bg-[#F7F8FC]">
-                    <td className="px-1 whitespace-nowrap"><button onClick={() => onIr(i)} className="text-[#312E81] hover:underline cursor-pointer font-mono" title="Go to the activity">{celda(t, fl, 'task_code')}</button></td>
-                    <td className="px-1 max-w-[340px] truncate" title={celda(t, fl, 'task_name')}>{celda(t, fl, 'task_name')}</td>
-                    <td className="px-1">{campo(i, 'subcontratista')}</td>
-                    <td className="px-1">{activa ? 'In Progress' : 'Not Started'}</td>
-                    <td className="px-1 text-right">{num(ru ? ru.vals.reduce((s, v) => s + v, 0) : 0, 2)}</td>
-                    <td className="px-1">{masterDe(i)?.unidad || ''}</td>
-                    <td className="px-1 whitespace-nowrap">{fCorta(activa ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date')))}</td>
-                    <td className="px-1 whitespace-nowrap">{fCorta(aMinutos(celda(t, fl, 'early_end_date')))}</td>
-                    <td className="px-1 text-right">{num(rp ? Math.max(0, ...rp.vals) : 0, 1)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
-    );
-  };
+  // Grupos ocultos con clic en la leyenda (no se apilan ni suman)
+  const [ocultos, setOcultos] = React.useState<Set<string>>(new Set());
+  React.useEffect(() => { setOcultos(new Set()); setAbiertos(new Set()); }, [f.agrupar]);
+  const colorDe = React.useMemo(() => new Map(grupos.map((x, k) => [x.clave, x.clave === SIN ? '#B8C0C6' : PALETA[k % PALETA.length]])), [grupos]);
+  const visiblesG = grupos.filter(x => !ocultos.has(x.clave));
+  const sumar = (k: 'units' | 'pers') => { const r = new Float64Array(nPer); for (const x of visiblesG) for (let j = 0; j < nPer; j++) r[j] += x[k][j]; return r; };
+  const totU = sumar('units'), totP = sumar('pers');
+  const unidadesVis = [...new Set(visiblesG.flatMap(x => unidadDe(x)))];
+  const per = f.escala === 'weeks' ? 'week' : f.escala === 'quarters' ? 'quarter' : 'month';
+  const series = (k: 'units' | 'pers') => visiblesG.map(x => ({ clave: x.clave, color: colorDe.get(x.clave)!, vals: x[k] }));
+  const tablaGrupos = () => (
+    <table id="p6-rem-leyenda" className="w-full border-collapse bg-white border border-[#E2E6E9] text-[11px]">
+      <thead className="bg-[#EEF0FB] text-[#1E1B4B] text-[10.5px] sticky top-0">
+        <tr>
+          <th className="px-1 py-1 w-6" /><th className="px-1 text-left">{CAMPOS_AGRUPACION.find(c => c.k === f.agrupar)?.etq} <span className="font-normal text-[#5A6A74]">(click to show / hide in the charts)</span></th>
+          <th className="px-1 text-right">Activities</th><th className="px-1 text-right">Remaining Units</th><th className="px-1 text-left">Unit</th>
+          <th className="px-1 text-right">Peak {etqPers.toLowerCase()}</th>{f.vista === 'personnel' && <th className="px-1 text-right">Person-{per}s</th>}
+        </tr>
+      </thead>
+      <tbody>
+        {grupos.map(x => {
+          const oculto = ocultos.has(x.clave), abierto = abiertos.has(x.clave);
+          return (
+            <React.Fragment key={x.clave}>
+              <tr data-remanente-grupo={x.clave} className={`border-t border-[#EEF2F3] hover:bg-[#F7F8FC] ${oculto ? 'opacity-45' : ''}`}>
+                <td className="px-1 text-center">
+                  <button onClick={() => alternar(x.clave)} className="p-0.5 hover:bg-[#EEF0FB] rounded cursor-pointer" title="Show the activities">
+                    {abierto ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                  </button>
+                </td>
+                <td className="px-1">
+                  <button data-rem-leyenda={x.clave} onClick={() => setOcultos(o => { const n = new Set(o); if (n.has(x.clave)) n.delete(x.clave); else n.add(x.clave); return n; })}
+                    className="flex items-center gap-1.5 cursor-pointer font-semibold text-[#1E1B4B]" title={oculto ? 'Show in the charts' : 'Hide from the charts'}>
+                    <span className="inline-block w-3 h-3 rounded-sm" style={{ background: oculto ? 'transparent' : colorDe.get(x.clave), border: `1.5px solid ${colorDe.get(x.clave)}` }} />
+                    <span className={oculto ? 'line-through' : ''}>{x.clave}</span>
+                  </button>
+                </td>
+                <td className="px-1 text-right">{num(x.acts.length, 0)}</td>
+                <td className="px-1 text-right font-semibold">{num(x.remU, 1)}</td>
+                <td className="px-1">{unidadDe(x).join(', ')}</td>
+                <td className="px-1 text-right">{num(Math.max(0, ...x.pers), 1)}</td>
+                {f.vista === 'personnel' && <td className="px-1 text-right">{num(x.pers.reduce((a, v) => a + v, 0), 1)}</td>}
+              </tr>
+              {abierto && (
+                <tr><td /><td colSpan={f.vista === 'personnel' ? 6 : 5} className="pb-1">
+                  <table className="w-full border-collapse text-[10.5px]">
+                    <thead className="text-[#5A6A74]">
+                      <tr><th className="px-1 text-left">Activity ID</th><th className="px-1 text-left">Activity Name</th><th className="px-1 text-left">SubC</th><th className="px-1 text-left">Status</th>
+                        <th className="px-1 text-right">Rem. Units</th><th className="px-1 text-left">Unit</th><th className="px-1 text-left">Rem. Start</th><th className="px-1 text-left">Finish</th><th className="px-1 text-right">{etqPers} (peak)</th></tr>
+                    </thead>
+                    <tbody>
+                      {[...x.acts].sort((a, b) => (aMinutos(celda(t, t.filas[a], 'early_start_date')) ?? 0) - (aMinutos(celda(t, t.filas[b], 'early_start_date')) ?? 0)).map(i => {
+                        const fl = t.filas[i];
+                        const ru = usoU.get(i)?.r, rp = usoP.get(i)?.r;
+                        const activa = celda(t, fl, 'status_code') === 'TK_Active';
+                        return (
+                          <tr key={i} data-remanente-act={celda(t, fl, 'task_code')} className="border-t border-[#F1F3F4] hover:bg-[#F7F8FC]">
+                            <td className="px-1 whitespace-nowrap"><button onClick={() => onIr(i)} className="text-[#312E81] hover:underline cursor-pointer font-mono" title="Go to the activity">{celda(t, fl, 'task_code')}</button></td>
+                            <td className="px-1 max-w-[340px] truncate" title={celda(t, fl, 'task_name')}>{celda(t, fl, 'task_name')}</td>
+                            <td className="px-1">{campo(i, 'subcontratista')}</td>
+                            <td className="px-1">{activa ? 'In Progress' : 'Not Started'}</td>
+                            <td className="px-1 text-right">{num(ru ? ru.vals.reduce((a, v) => a + v, 0) : 0, 2)}</td>
+                            <td className="px-1">{masterDe(i)?.unidad || ''}</td>
+                            <td className="px-1 whitespace-nowrap">{fCorta(activa ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date')))}</td>
+                            <td className="px-1 whitespace-nowrap">{fCorta(aMinutos(celda(t, fl, 'early_end_date')))}</td>
+                            <td className="px-1 text-right">{num(rp ? Math.max(0, ...rp.vals) : 0, 1)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </td></tr>
+              )}
+            </React.Fragment>
+          );
+        })}
+      </tbody>
+    </table>
+  );
 
   return (
     <div className="fixed inset-0 z-[70] bg-black/30 flex items-center justify-center p-4" onClick={onCerrar}>
@@ -403,8 +426,32 @@ export const DialogoRemanente: React.FC<{
             Remaining Units of the material assignment (load them with «Units &amp; attributes ← Master») spread over the working time of each activity from its remaining start to its early finish; {etqPers.toLowerCase()} as Activity Usage › Resources (Installation and Construction activities; 04.Precom_Eq from installation man-hours). Nothing is changed in the schedule.
           </div>
           <div id="p6-rem-graficos" className="overflow-auto min-h-0 flex-1 flex flex-col gap-2">
-            {grupos.length ? <>{tarjeta(total, true)}{grupos.map(x => tarjeta(x))}</>
-              : <div className="px-2 py-6 text-center text-[#5A6A74] bg-white border border-[#E2E6E9] rounded">No remaining work with this selection.</div>}
+            {grupos.length ? (
+              <>
+                <div className="bg-white border border-[#8A8FC9] rounded p-2 flex flex-col gap-2">
+                  <div className="text-[#5A6A74]">
+                    <b className="text-[#1E1B4B]">{num(visiblesG.reduce((a, x) => a + x.acts.length, 0), 0)}</b> activities · <b className="text-[#14212A]">{num(visiblesG.reduce((a, x) => a + x.remU, 0), 1)}</b> remaining units{unidadesVis.length ? ` (${unidadesVis.join(', ')})` : ''}
+                    {' '}· peak <b className="text-[#14212A]">{num(Math.max(0, ...totP), 1)}</b> {etqPers.toLowerCase()}
+                    {f.vista === 'personnel' ? ` · ${num(totP.reduce((a, v) => a + v, 0), 1)} person-${per}s` : ''}
+                    {ocultos.size ? ` · ${ocultos.size} hidden` : ''}
+                  </div>
+                  <div id="p6-rem-leyenda-chips" className="flex flex-wrap gap-x-3 gap-y-1 text-[10.5px]">
+                    {grupos.map(x => {
+                      const oculto = ocultos.has(x.clave);
+                      return (
+                        <button key={x.clave} data-rem-chip={x.clave} onClick={() => setOcultos(o => { const n = new Set(o); if (n.has(x.clave)) n.delete(x.clave); else n.add(x.clave); return n; })}
+                          className={`flex items-center gap-1 cursor-pointer ${oculto ? 'opacity-45 line-through' : ''}`} title={oculto ? 'Show in the charts' : 'Hide from the charts'}>
+                          <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: oculto ? 'transparent' : colorDe.get(x.clave), border: `1.5px solid ${colorDe.get(x.clave)}` }} />{x.clave}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <Apiladas id="p6-rem-graf-units" titulo={`Remaining Units per ${per}${unidadesVis.length > 1 ? ` (mixed units: ${unidadesVis.join(', ')})` : unidadesVis.length ? ` (${unidadesVis[0]})` : ''}`} series={series('units')} totales={totU} etiquetas={etiquetas} />
+                  <Apiladas id="p6-rem-graf-pers" titulo={`${etqPers} required (average per ${per})`} series={series('pers')} totales={totP} etiquetas={etiquetas} />
+                </div>
+                {tablaGrupos()}
+              </>
+            ) : <div className="px-2 py-6 text-center text-[#5A6A74] bg-white border border-[#E2E6E9] rounded">No remaining work with this selection.</div>}
           </div>
         </div>
       </div>
@@ -412,27 +459,39 @@ export const DialogoRemanente: React.FC<{
   );
 };
 
-/** Barras por período de una sola serie (la lógica actual), con el valor encima. */
-const Barras: React.FC<{ vals: Float64Array; etiquetas: string[]; color: string; titulo: string }> = ({ vals, etiquetas, color, titulo }) => {
-  const n = vals.length;
-  const max = Math.max(1e-9, ...vals);
-  const w = Math.max(34, Math.min(90, 520 / Math.max(1, n)));
-  const ancho = 30 + n * w, alto = 130, pie = 18, cab = 14;
-  const y = (v: number) => cab + (alto - pie - cab) * (1 - v / max);
-  const bw = Math.min(30, w - 8);
+/** Barras apiladas por período: un segmento por grupo (con su valor dentro si cabe) y el total encima. */
+const Apiladas: React.FC<{ id: string; titulo: string; series: { clave: string; color: string; vals: Float64Array }[]; totales: Float64Array; etiquetas: string[] }> = ({ id, titulo, series, totales, etiquetas }) => {
+  const n = totales.length;
+  const max = Math.max(1e-9, ...totales);
+  const w = Math.max(30, Math.min(130, 1100 / Math.max(1, n)));
+  const ancho = 30 + n * w, alto = 230, pie = 18, cab = 16;
+  const esc = (alto - pie - cab) / max;
+  const bw = Math.min(64, w - 8);
+  const f1 = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(1));
   return (
-    <div className="mb-1 min-w-0">
-      <div className="flex items-center gap-1.5 text-[10.5px] min-w-0"><span className="inline-block w-3 h-3" style={{ background: color }} /> <span className="font-semibold">{titulo}</span></div>
+    <div id={id} className="min-w-0">
+      <div className="text-[10.5px] font-semibold mb-0.5">{titulo}</div>
       <div className="overflow-x-auto">
         <svg width={ancho} height={alto} className="block">
           {Array.from({ length: n }, (_, k) => {
-            const x = 30 + k * w;
-            const v = vals[k];
+            const x = 30 + k * w + (w - bw) / 2;
+            let base = alto - pie;
             return (
               <g key={k} data-rem-barra={etiquetas[k]}>
-                {v > 1e-9 && <rect x={x + (w - bw) / 2} y={y(v)} width={bw} height={Math.max(0, alto - pie - y(v))} fill={color}><title>{`${etiquetas[k]}: ${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}`}</title></rect>}
-                {v > 0.05 && <text x={x + w / 2} y={y(v) - 2} fontSize="9" textAnchor="middle" fill={color} fontWeight="bold">{v >= 100 ? v.toFixed(0) : v.toFixed(1)}</text>}
-                <text x={x + w / 2} y={alto - 4} fontSize="9.5" textAnchor="middle" fill="#14212A">{etiquetas[k]}</text>
+                {series.map(s => {
+                  const v = s.vals[k];
+                  if (v <= 1e-9) return null;
+                  const h = v * esc;
+                  base -= h;
+                  return (
+                    <g key={s.clave} data-rem-segmento={s.clave}>
+                      <rect x={x} y={base} width={bw} height={h} fill={s.color} stroke="#fff" strokeWidth={h > 2 ? 0.6 : 0}><title>{`${etiquetas[k]} · ${s.clave}: ${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}`}</title></rect>
+                      {h >= 12 && bw >= 22 && <text x={x + bw / 2} y={base + h / 2 + 3} fontSize="8.5" textAnchor="middle" fill="#fff" pointerEvents="none">{f1(v)}</text>}
+                    </g>
+                  );
+                })}
+                {totales[k] > 0.05 && <text x={x + bw / 2} y={base - 3} fontSize="9.5" textAnchor="middle" fill="#14212A" fontWeight="bold">{f1(totales[k])}</text>}
+                <text x={30 + k * w + w / 2} y={alto - 4} fontSize="9.5" textAnchor="middle" fill="#14212A">{etiquetas[k]}</text>
               </g>
             );
           })}
