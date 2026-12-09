@@ -289,8 +289,10 @@ export const DialogoRemanente: React.FC<{
     const grupoEtq = etqNiveles;
     ws.addRow([`Remaining work (current logic) · Data Date ${fCorta(m.fechaDatos)} · ${[f.tipo.join(' + '), f.fase.map(k => FASES.find(x => x[0] === k)?.[1]).join(' + '), f.ubic.map(k => UBICS.find(x => x[0] === k)?.[1]).join(' + '), f.subc.join(' + '), f.scap.join(' + '), f.texto && `«${f.texto}»`].filter(Boolean).join(' · ')} · grouped by ${grupoEtq}${ocultos.size ? ` · ${ocultos.size} hidden: ${[...ocultos].join(', ')}` : ''}`]);
     ws.getRow(1).font = { bold: true };
-    const cab = ['', grupoEtq, 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Rem. Start', 'Finish', 'Act.', 'Unit', 'Measure', 'Total', 'Peak', ...etiquetas];
-    const P0 = 14; // primera columna de período
+    const cab = ['', grupoEtq, 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Rem. Start', 'Finish', ...etiquetas, 'Act.', 'Unit', 'Measure', 'Total', 'Peak'];
+    // Act. / Unit / Measure / Total / Peak al final, como en la pantalla (decisión del 9-dic-2026)
+    const P0 = 9; // primera columna de período
+    const cAct = P0 + nPer, cMed = cAct + 2, cTot = cAct + 3;
     ws.addRow(cab);
     ws.getRow(2).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     ws.getRow(2).eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } }; });
@@ -305,20 +307,20 @@ export const DialogoRemanente: React.FC<{
       const suma = (v: (number | null)[]) => v.reduce<number>((a2, x) => a2 + (x ?? 0), 0);
       const pico = (v: (number | null)[]) => v.reduce<number>((a2, x) => Math.max(a2, x ?? 0), 0);
       const filas2 = [
-        ws.addRow(['', p2.grupo, p2.id ?? '', p2.nombre ?? '', p2.subc ?? '', p2.estado ?? '', p2.ini ?? '', p2.fin ?? '', p2.acts ?? null, p2.unidad, 'Units', suma(p2.u), pico(p2.u), ...p2.u]),
-        ws.addRow(['', p2.grupo, p2.id ?? '', p2.nombre ?? '', p2.subc ?? '', p2.estado ?? '', p2.ini ?? '', p2.fin ?? '', p2.acts ?? null, p2.unidad, etqPers, f.vista === 'personnel' ? suma(p2.pr) : null, pico(p2.pr), ...p2.pr]),
+        ws.addRow(['', p2.grupo, p2.id ?? '', p2.nombre ?? '', p2.subc ?? '', p2.estado ?? '', p2.ini ?? '', p2.fin ?? '', ...p2.u, p2.acts ?? null, p2.unidad, 'Units', suma(p2.u), pico(p2.u)]),
+        ws.addRow(['', p2.grupo, p2.id ?? '', p2.nombre ?? '', p2.subc ?? '', p2.estado ?? '', p2.ini ?? '', p2.fin ?? '', ...p2.pr, p2.acts ?? null, p2.unidad, etqPers, f.vista === 'personnel' ? suma(p2.pr) : null, pico(p2.pr)]),
       ];
       filas2.forEach((r, k) => {
         for (let c = 2; c <= cab.length; c++) {
           const cel = r.getCell(c);
           cel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(k ? p2.fondo2 : p2.fondo) } };
-          if (c >= 12) cel.numFmt = '#,##0.0';
-          cel.font = { bold: !!p2.negrita, color: { argb: k && c >= 11 ? 'FF0F766E' : 'FF14212A' } };
+          if ((c >= P0 && c < cAct) || c >= cTot) cel.numFmt = '#,##0.0';
+          cel.font = { bold: !!p2.negrita, color: { argb: k && ((c >= P0 && c < cAct) || c >= cMed) ? 'FF0F766E' : 'FF14212A' } };
         }
         if (p2.color) r.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(p2.color) } };
-        r.getCell(11).font = { color: { argb: k ? 'FF0F766E' : 'FF5A6A74' } };
-        r.getCell(12).font = { bold: true, color: { argb: k ? 'FF0F766E' : 'FF14212A' } };
-        r.getCell(13).border = { right: { style: 'thin', color: { argb: 'FFD5DEE2' } } };
+        r.getCell(cMed).font = { color: { argb: k ? 'FF0F766E' : 'FF5A6A74' } };
+        r.getCell(cTot).font = { bold: true, color: { argb: k ? 'FF0F766E' : 'FF14212A' } };
+        r.getCell(cAct).border = { left: { style: 'thin', color: { argb: 'FFD5DEE2' } } };
         if (!k) r.eachCell({ includeEmpty: true }, c => { c.border = { ...c.border, top: { style: 'thin', color: { argb: 'FFE2E6E9' } } }; });
         if (p2.sangria) r.getCell(2).alignment = { indent: p2.sangria };
         if (p2.nivel) { r.outlineLevel = p2.nivel; r.hidden = !!p2.oculta; }
@@ -342,8 +344,9 @@ export const DialogoRemanente: React.FC<{
       }
     };
     for (const x of visiblesG) exportarGrupo(x, colorDe.get(x.clave)!, true);
-    [2.5, 30, 16, 44, 14, 11, 11, 11, 7, 9, 11, 11, 10].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
-    for (let k = P0; k <= cab.length; k++) ws.getColumn(k).width = 10;
+    [2.5, 30, 16, 44, 14, 11, 11, 11].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
+    for (let k = P0; k < cAct; k++) ws.getColumn(k).width = 10;
+    [7, 9, 11, 11, 10].forEach((w, k) => { ws.getColumn(cAct + k).width = w; });
     ws.autoFilter = { from: { row: 2, column: 2 }, to: { row: 2, column: cab.length } };
     const wa = wb.addWorksheet('Activities', { views: [{ state: 'frozen', ySplit: 1 }] });
     const cabA = [etqNiveles, 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Remaining Units', 'Unit', 'Remaining Start', 'Finish', `${etqPers} (peak)`];
@@ -403,6 +406,8 @@ export const DialogoRemanente: React.FC<{
   const maxDe = (vals: ArrayLike<number>) => { let mx = 0; for (let k = 0; k < vals.length; k++) if (vals[k] > mx) mx = vals[k]; return mx; };
   const sumaDe = (vals: ArrayLike<number>) => { let s2 = 0; for (let k = 0; k < vals.length; k++) s2 += vals[k]; return s2; };
   const fijo = 'sticky z-[1]';
+  // Act. / Unit / Measure / Total / Peak al final derecho de la tabla, fijas al desplazar (decisión del 9-dic-2026)
+  const DER = { act: 52 + 62 + 64 + 50, unit: 52 + 62 + 64, med: 52 + 62, tot: 52 };
   const filasPar = (p: {
     clave: string; nombre: React.ReactNode; flecha?: React.ReactNode; acts: React.ReactNode; unidad: string;
     u: ArrayLike<number>; uDesde: number; pr: ArrayLike<number>; pDesde: number; fondo: string; fondo2: string; clase?: string; attrs?: Record<string, string>;
@@ -411,18 +416,18 @@ export const DialogoRemanente: React.FC<{
       <tr {...p.attrs} data-rem-medida="units" className={`border-t border-[#E2E6E9] ${p.clase ?? ''}`} style={{ background: p.fondo }}>
         <td rowSpan={2} className={`${fijo} left-0 px-0.5 text-center align-middle`} style={{ background: p.fondo }}>{p.flecha}</td>
         <td rowSpan={2} className={`${fijo} left-[22px] px-1 align-middle border-r border-[#D5DEE2]`} style={{ background: p.fondo, width: 210, maxWidth: 210 }}>{p.nombre}</td>
-        <td rowSpan={2} className="px-1 text-right align-middle">{p.acts}</td>
-        <td rowSpan={2} className="px-1 align-middle truncate max-w-[60px]" title={p.unidad}>{p.unidad}</td>
-        <td className="px-1 text-[#5A6A74]">Units</td>
-        <td className="px-1 text-right font-semibold tabular-nums">{num(sumaDe(p.u), 1)}</td>
-        <td className="px-1 text-right tabular-nums border-r border-[#D5DEE2]">{num(maxDe(p.u), 1)}</td>
         {celdas(p.u, p.uDesde, 1)}
+        <td rowSpan={2} className={`${fijo} px-1 text-right align-middle border-l border-[#D5DEE2]`} style={{ right: DER.act, background: p.fondo }}>{p.acts}</td>
+        <td rowSpan={2} className={`${fijo} px-1 align-middle truncate`} style={{ right: DER.unit, background: p.fondo, maxWidth: 50 }} title={p.unidad}>{p.unidad}</td>
+        <td className={`${fijo} px-1 text-[#5A6A74]`} style={{ right: DER.med, background: p.fondo }}>Units</td>
+        <td className={`${fijo} px-1 text-right font-semibold tabular-nums`} style={{ right: DER.tot, background: p.fondo }}>{num(sumaDe(p.u), 1)}</td>
+        <td className={`${fijo} px-1 text-right tabular-nums`} style={{ right: 0, background: p.fondo }}>{num(maxDe(p.u), 1)}</td>
       </tr>
       <tr data-rem-medida="pers" className={p.clase ?? ''} style={{ background: p.fondo2 }}>
-        <td className="px-1 text-[#0F766E]">{etqPers}</td>
-        <td className="px-1 text-right font-semibold tabular-nums">{f.vista === 'personnel' ? num(sumaDe(p.pr), 1) : ''}</td>
-        <td className="px-1 text-right tabular-nums border-r border-[#D5DEE2]">{num(maxDe(p.pr), 1)}</td>
         {celdas(p.pr, p.pDesde, 1, 'text-[#0F766E]')}
+        <td className={`${fijo} px-1 text-[#0F766E]`} style={{ right: DER.med, background: p.fondo2 }}>{etqPers}</td>
+        <td className={`${fijo} px-1 text-right font-semibold tabular-nums`} style={{ right: DER.tot, background: p.fondo2 }}>{f.vista === 'personnel' ? num(sumaDe(p.pr), 1) : ''}</td>
+        <td className={`${fijo} px-1 text-right tabular-nums`} style={{ right: 0, background: p.fondo2 }}>{num(maxDe(p.pr), 1)}</td>
       </tr>
     </React.Fragment>
   );
@@ -481,17 +486,20 @@ export const DialogoRemanente: React.FC<{
     <div id="p6-rem-tabla" className="overflow-auto bg-white border border-[#E2E6E9] rounded h-full">
       <table id="p6-rem-leyenda" className="border-collapse text-[11px]" style={{ tableLayout: 'fixed', width: anchoTabla }}>
         <colgroup>
-          <col style={{ width: 22 }} /><col style={{ width: 210 }} /><col style={{ width: 38 }} /><col style={{ width: 50 }} /><col style={{ width: 64 }} /><col style={{ width: 62 }} /><col style={{ width: 52 }} />
+          <col style={{ width: 22 }} /><col style={{ width: 210 }} />
           {etiquetas.map((_, k) => <col key={k} style={{ width: ANCHO_PER }} />)}
+          <col style={{ width: 38 }} /><col style={{ width: 50 }} /><col style={{ width: 64 }} /><col style={{ width: 62 }} /><col style={{ width: 52 }} />
         </colgroup>
         <thead className="bg-[#EEF0FB] text-[#1E1B4B] text-[10.5px] sticky top-0 z-[3]">
           <tr className="[&>th]:bg-[#EEF0FB]">
             <th className="sticky left-0 z-[4] py-1" />
             <th className="sticky left-[22px] z-[4] px-1 text-left border-r border-[#D5DEE2] truncate" title="Click the color of a group to show / hide it in the charts">{etqNiveles}</th>
-            <th className="px-1 text-right">Act.</th><th className="px-1 text-left">Unit</th><th className="px-1 text-left">Measure</th>
-            <th className="px-1 text-right" title={`Units: remaining units · ${etqPers}: ${f.vista === 'personnel' ? `person-${per}s` : 'not added up'}`}>Total</th>
-            <th className="px-1 text-right border-r border-[#D5DEE2]">Peak</th>
             {etiquetas.map((e, k) => <th key={k} data-rem-periodo={e} className="px-1 text-right whitespace-nowrap">{e}</th>)}
+            <th className="sticky z-[4] px-1 text-right border-l border-[#D5DEE2]" style={{ right: DER.act }}>Act.</th>
+            <th className="sticky z-[4] px-1 text-left" style={{ right: DER.unit }}>Unit</th>
+            <th className="sticky z-[4] px-1 text-left" style={{ right: DER.med }}>Measure</th>
+            <th className="sticky z-[4] px-1 text-right" style={{ right: DER.tot }} title={`Units: remaining units · ${etqPers}: ${f.vista === 'personnel' ? `person-${per}s` : 'not added up'}`}>Total</th>
+            <th className="sticky z-[4] px-1 text-right" style={{ right: 0 }}>Peak</th>
           </tr>
         </thead>
         <tbody>
