@@ -15,7 +15,7 @@ import { celda } from '../../utils/p6/xer';
 import { aMinutos } from '../../utils/p6/calendario';
 import type { ModeloP6 } from '../../utils/p6/modelo';
 import { CAMPOS_AGRUPACION, valorCampo, type CampoAgrupacion, type Clasificacion } from '../../utils/p6/vistaEjecucion';
-import { calcularUso, faseDe, sumarTramo, type FaseUso } from '../../utils/p6/uso';
+import { calcularUso, faseDe, sumarTramo, totalesCosto, type FaseUso } from '../../utils/p6/uso';
 import { estimarCuadrillas, POR_DEFECTO } from '../../utils/p6/cuadrillas';
 import { CUADRILLA_DISCIPLINA, FACTOR_LOCAL, esPrecomEq, rendimientoDe, type Disciplina } from '../../utils/p6/rendimientos';
 import { useMatrizPersonal } from './cuadrillasP6';
@@ -76,7 +76,7 @@ const etiqueta = (t: number, escala: Escala) => {
   return `${MES[d.getUTCMonth()]} ${a}`;
 };
 
-interface Grupo { clave: string; ruta: string; nivel: number; acts: number[]; units: Float64Array; pers: Float64Array; remU: number; unidades: Map<string, number>; hijos: Grupo[] | null }
+interface Grupo { clave: string; ruta: string; nivel: number; acts: number[]; units: Float64Array; pers: Float64Array; remU: number; actU: number; unidades: Map<string, number>; hijos: Grupo[] | null }
 const SEP = ' › ';
 
 export const DialogoRemanente: React.FC<{
@@ -238,6 +238,11 @@ export const DialogoRemanente: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [m, lim, incluirRec, personasDe, hhAct, tamDisc, f.vista, version]);
 
+  // Actual Units (ejecutadas) de las asignaciones de cada actividad: act_reg_qty + act_ot_qty (decisión del 9-dic-2026)
+  const totAsig = React.useMemo(() => totalesCosto(m, 'units'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [m, version]);
+  const actualDe = React.useCallback((i: number) => totAsig.get(celda(m.task, m.task.filas[i], 'task_id'))?.a ?? 0, [totAsig, m]);
   // Grupos: un nivel por campo de f.agrupar (p. ej. SCAP › SubC), cada nivel ordenado por personas-mes
   const { grupos, sinTrabajo } = React.useMemo(() => {
     let sinTrabajo = 0;
@@ -256,11 +261,12 @@ export const DialogoRemanente: React.FC<{
         const ru = usoU.get(i)?.r, rp = usoP.get(i)?.r;
         const sumU = ru ? ru.vals.reduce((s2, v) => s2 + v, 0) : 0;
         const k = campo(i, f.agrupar[nivel]) || SIN;
-        const x = g.get(k) ?? g.set(k, { clave: k, ruta: padre ? padre + SEP + k : k, nivel, acts: [], units: new Float64Array(nPer), pers: new Float64Array(nPer), remU: 0, unidades: new Map(), hijos: null }).get(k)!;
+        const x = g.get(k) ?? g.set(k, { clave: k, ruta: padre ? padre + SEP + k : k, nivel, acts: [], units: new Float64Array(nPer), pers: new Float64Array(nPer), remU: 0, actU: 0, unidades: new Map(), hijos: null }).get(k)!;
         const u = (masterDe(i)?.unidad || '').trim() || '?';
         x.acts.push(i);
         sumarTramo(x.units, ru); sumarTramo(x.pers, rp);
         x.remU += sumU;
+        x.actU += actualDe(i);
         if (sumU > 1e-9) x.unidades.set(u, (x.unidades.get(u) ?? 0) + sumU);
       }
       const lista = [...g.values()].sort((a2, b2) => (a2.clave === SIN ? 1 : b2.clave === SIN ? -1 : sumaP(b2) - sumaP(a2) || b2.remU - a2.remU || a2.clave.localeCompare(b2.clave)));
@@ -268,7 +274,7 @@ export const DialogoRemanente: React.FC<{
       return lista;
     };
     return { grupos: armar(conTrabajo, 0, ''), sinTrabajo };
-  }, [conjunto, usoU, usoP, campo, masterDe, f.agrupar, nPer]);
+  }, [conjunto, usoU, usoP, campo, masterDe, f.agrupar, nPer, actualDe]);
   const etqNiveles = f.agrupar.map(k => CAMPOS_AGRUPACION.find(c => c.k === k)?.etq ?? k).join(SEP);
 
   const [abiertos, setAbiertos] = React.useState<Set<string>>(new Set());
@@ -289,10 +295,10 @@ export const DialogoRemanente: React.FC<{
     const grupoEtq = etqNiveles;
     ws.addRow([`Remaining work (current logic) · Data Date ${fCorta(m.fechaDatos)} · ${[f.tipo.join(' + '), f.fase.map(k => FASES.find(x => x[0] === k)?.[1]).join(' + '), f.ubic.map(k => UBICS.find(x => x[0] === k)?.[1]).join(' + '), f.subc.join(' + '), f.scap.join(' + '), f.texto && `«${f.texto}»`].filter(Boolean).join(' · ')} · grouped by ${grupoEtq}${ocultos.size ? ` · ${ocultos.size} hidden: ${[...ocultos].join(', ')}` : ''}`]);
     ws.getRow(1).font = { bold: true };
-    const cab = ['', grupoEtq, 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Rem. Start', 'Finish', ...etiquetas, 'Measure', 'Total', 'Unit', 'Peak'];
+    const cab = ['', grupoEtq, 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Rem. Start', 'Finish', ...etiquetas, 'Actual', 'Measure', 'Total', 'Unit', 'Peak'];
     // Act. / Unit / Measure / Total / Peak al final, como en la pantalla (decisión del 9-dic-2026)
     const P0 = 9; // primera columna de período
-    const cMed = P0 + nPer, cTot = cMed + 1, cPico = cMed + 3;
+    const cReal = P0 + nPer, cMed = cReal + 1, cTot = cMed + 1, cPico = cMed + 3;
     ws.addRow(cab);
     ws.getRow(2).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     ws.getRow(2).eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } }; });
@@ -302,36 +308,36 @@ export const DialogoRemanente: React.FC<{
       if (tramo) for (let k = 0; k < tramo.vals.length; k++) { const v = tramo.vals[k]; if (Math.abs(v) > 0.005) r[tramo.desde + k] = v; }
       return r;
     };
-    const par = (p2: { color?: string; grupo: string; id?: string; nombre?: string; subc?: string; estado?: string; ini?: string; fin?: string; acts?: number | null; unidad: string;
+    const par = (p2: { color?: string; grupo: string; id?: string; nombre?: string; subc?: string; estado?: string; ini?: string; fin?: string; actual: number; unidad: string;
       u: (number | null)[]; pr: (number | null)[]; fondo: string; fondo2: string; negrita?: boolean; nivel?: number; oculta?: boolean; sangria?: number }) => {
       const suma = (v: (number | null)[]) => v.reduce<number>((a2, x) => a2 + (x ?? 0), 0);
       const pico = (v: (number | null)[]) => v.reduce<number>((a2, x) => Math.max(a2, x ?? 0), 0);
       const filas2 = [
-        ws.addRow(['', p2.grupo, p2.id ?? '', p2.nombre ?? '', p2.subc ?? '', p2.estado ?? '', p2.ini ?? '', p2.fin ?? '', ...p2.u, 'Units', suma(p2.u), p2.unidad, pico(p2.u)]),
-        ws.addRow(['', p2.grupo, p2.id ?? '', p2.nombre ?? '', p2.subc ?? '', p2.estado ?? '', p2.ini ?? '', p2.fin ?? '', ...p2.pr, etqPers, f.vista === 'personnel' ? suma(p2.pr) : null, p2.unidad, pico(p2.pr)]),
+        ws.addRow(['', p2.grupo, p2.id ?? '', p2.nombre ?? '', p2.subc ?? '', p2.estado ?? '', p2.ini ?? '', p2.fin ?? '', ...p2.u, p2.actual > 0.005 ? p2.actual : null, 'Units', suma(p2.u), p2.unidad, pico(p2.u)]),
+        ws.addRow(['', p2.grupo, p2.id ?? '', p2.nombre ?? '', p2.subc ?? '', p2.estado ?? '', p2.ini ?? '', p2.fin ?? '', ...p2.pr, null, etqPers, f.vista === 'personnel' ? suma(p2.pr) : null, p2.unidad, pico(p2.pr)]),
       ];
       filas2.forEach((r, k) => {
         for (let c = 2; c <= cab.length; c++) {
           const cel = r.getCell(c);
           cel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(k ? p2.fondo2 : p2.fondo) } };
           if ((c >= P0 && c < cMed) || c === cTot || c === cPico) cel.numFmt = '#,##0.0';
-          cel.font = { bold: !!p2.negrita, color: { argb: k && c >= P0 && c !== cTot + 1 ? 'FF0F766E' : 'FF14212A' } };
+          cel.font = { bold: !!p2.negrita, color: { argb: k && c >= P0 && c !== cTot + 1 && c !== cReal ? 'FF0F766E' : 'FF14212A' } };
         }
         if (p2.color) r.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(p2.color) } };
         r.getCell(cMed).font = { color: { argb: k ? 'FF0F766E' : 'FF5A6A74' } };
         r.getCell(cTot).font = { bold: true, color: { argb: k ? 'FF0F766E' : 'FF14212A' } };
-        r.getCell(cMed).border = { left: { style: 'thin', color: { argb: 'FFD5DEE2' } } };
+        r.getCell(cReal).border = { left: { style: 'thin', color: { argb: 'FFD5DEE2' } } };
         if (!k) r.eachCell({ includeEmpty: true }, c => { c.border = { ...c.border, top: { style: 'thin', color: { argb: 'FFE2E6E9' } } }; });
         if (p2.sangria) r.getCell(2).alignment = { indent: p2.sangria };
         if (p2.nivel) { r.outlineLevel = p2.nivel; r.hidden = !!p2.oculta; }
       });
     };
-    par({ grupo: 'Total shown', acts: visiblesG.reduce((a2, x) => a2 + x.acts.length, 0), unidad: unidadesVis.join(', '),
+    par({ grupo: 'Total shown', actual: visiblesG.reduce((a2, x) => a2 + x.actU, 0), unidad: unidadesVis.join(', '),
       u: Array.from(totU), pr: Array.from(totP), fondo: '#E3E5F6', fondo2: '#E3E5F6', negrita: true });
     // Cada nivel con su sangría de Excel y en el esquema; se ve desplegado lo que está desplegado en pantalla
     const exportarGrupo = (x: Grupo, color: string, visible: boolean) => {
       const arriba = x.nivel === 0;
-      par({ color: arriba ? color : undefined, grupo: x.clave, acts: x.acts.length, unidad: unidadDe(x).join(', '), u: Array.from(x.units), pr: Array.from(x.pers),
+      par({ color: arriba ? color : undefined, grupo: x.clave, actual: x.actU, unidad: unidadDe(x).join(', '), u: Array.from(x.units), pr: Array.from(x.pers),
         fondo: arriba ? '#FFFFFF' : '#FBFCFE', fondo2: arriba ? '#F7F8FC' : '#F3F5FA', negrita: arriba, nivel: x.nivel, oculta: !visible, sangria: x.nivel });
       const abierto = visible && abiertos.has(x.ruta);
       if (x.hijos) { for (const h of x.hijos) exportarGrupo(h, color, abierto); return; }
@@ -339,14 +345,14 @@ export const DialogoRemanente: React.FC<{
         const fl = t.filas[i];
         const activa = celda(t, fl, 'status_code') === 'TK_Active';
         par({ grupo: x.ruta, id: celda(t, fl, 'task_code'), nombre: celda(t, fl, 'task_name'), subc: campo(i, 'subcontratista'), estado: activa ? 'In Progress' : 'Not Started',
-          ini: fCorta(activa ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date'))), fin: fCorta(aMinutos(celda(t, fl, 'early_end_date'))), unidad: masterDe(i)?.unidad || '',
+          ini: fCorta(activa ? m.fechaDatos : aMinutos(celda(t, fl, 'early_start_date'))), fin: fCorta(aMinutos(celda(t, fl, 'early_end_date'))), unidad: masterDe(i)?.unidad || '', actual: actualDe(i),
           u: enPer(usoU.get(i)?.r), pr: enPer(usoP.get(i)?.r), fondo: '#FFFDF5', fondo2: '#FBF8EC', nivel: x.nivel + 1, oculta: !abierto });
       }
     };
     for (const x of visiblesG) exportarGrupo(x, colorDe.get(x.clave)!, true);
     [2.5, 30, 16, 44, 14, 11, 11, 11].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     for (let k = P0; k < cMed; k++) ws.getColumn(k).width = 10;
-    [11, 12, 9, 11].forEach((w, k) => { ws.getColumn(cMed + k).width = w; });
+    [11, 11, 12, 9, 11].forEach((w, k) => { ws.getColumn(cReal + k).width = w; });
     ws.autoFilter = { from: { row: 2, column: 2 }, to: { row: 2, column: cab.length } };
     const wa = wb.addWorksheet('Activities', { views: [{ state: 'frozen', ySplit: 1 }] });
     const cabA = [etqNiveles, 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Remaining Units', 'Unit', 'Remaining Start', 'Finish', `${etqPers} (peak)`];
@@ -391,7 +397,7 @@ export const DialogoRemanente: React.FC<{
   // Tabla bajo los gráficos: por grupo (y sus actividades) una fila de Remaining Units y otra de personal
   // (o cuadrillas) con el valor de cada período, alineada con las barras por su etiqueta (decisión del 9-dic-2026).
   const ANCHO_PER = 56;
-  const anchoTabla = 22 + 210 + 64 + 78 + 50 + 70 + nPer * ANCHO_PER;
+  const anchoTabla = 22 + 210 + 64 + 64 + 78 + 50 + 70 + nPer * ANCHO_PER;
   // Los gráficos ocupan el espacio que deja la tabla (decisión del 9-dic-2026): se mide su columna
   const refGraf = React.useRef<HTMLDivElement>(null);
   const [tamGraf, setTamGraf] = React.useState({ w: 440, h: 500 });
@@ -413,10 +419,11 @@ export const DialogoRemanente: React.FC<{
   const sumaDe = (vals: ArrayLike<number>) => { let s2 = 0; for (let k = 0; k < vals.length; k++) s2 += vals[k]; return s2; };
   const fijo = 'sticky z-[1]';
   // Act. / Unit / Measure / Total / Peak al final derecho de la tabla, fijas al desplazar (decisión del 9-dic-2026)
-  // Sin Act. y con Unit entre Total y Peak (decisión del 9-dic-2026): Measure · Total · Unit · Peak
-  const DER = { med: 70 + 50 + 78, tot: 70 + 50, unit: 70 };
+  // Sin Act. y con Unit entre Total y Peak (decisión del 9-dic-2026): Actual · Measure · Total · Unit · Peak;
+  // Actual = Actual Units ejecutadas (en el hueco que dejó Act.)
+  const DER = { real: 70 + 50 + 78 + 64, med: 70 + 50 + 78, tot: 70 + 50, unit: 70 };
   const filasPar = (p: {
-    clave: string; nombre: React.ReactNode; flecha?: React.ReactNode; acts: React.ReactNode; unidad: string;
+    clave: string; nombre: React.ReactNode; flecha?: React.ReactNode; actual: number; unidad: string;
     u: ArrayLike<number>; uDesde: number; pr: ArrayLike<number>; pDesde: number; fondo: string; fondo2: string; clase?: string; attrs?: Record<string, string>;
   }) => (
     <React.Fragment key={p.clave}>
@@ -424,14 +431,15 @@ export const DialogoRemanente: React.FC<{
         <td rowSpan={2} className={`${fijo} left-0 px-0.5 text-center align-middle`} style={{ background: p.fondo }}>{p.flecha}</td>
         <td rowSpan={2} className={`${fijo} left-[22px] px-1 align-middle border-r border-[#D5DEE2]`} style={{ background: p.fondo, width: 210, maxWidth: 210 }}>{p.nombre}</td>
         {celdas(p.u, p.uDesde, 1)}
-        <td className={`${fijo} px-1 text-[#5A6A74] border-l border-[#D5DEE2]`} style={{ right: DER.med, background: p.fondo }}>Units</td>
+        <td rowSpan={2} data-rem-actual className={`${fijo} px-1 text-right align-middle tabular-nums border-l border-[#D5DEE2]`} style={{ right: DER.real, background: p.fondo }}>{p.actual > 0.005 ? num(p.actual, 1) : ''}</td>
+        <td className={`${fijo} px-1 text-[#5A6A74]`} style={{ right: DER.med, background: p.fondo }}>Units</td>
         <td className={`${fijo} px-1 text-right font-semibold tabular-nums`} style={{ right: DER.tot, background: p.fondo }}>{num(sumaDe(p.u), 1)}</td>
         <td rowSpan={2} className={`${fijo} px-1 align-middle truncate`} style={{ right: DER.unit, background: p.fondo, maxWidth: 50 }} title={p.unidad}>{p.unidad}</td>
         <td className={`${fijo} px-1 text-right tabular-nums`} style={{ right: 0, background: p.fondo }}>{num(maxDe(p.u), 1)}</td>
       </tr>
       <tr data-rem-medida="pers" className={p.clase ?? ''} style={{ background: p.fondo2 }}>
         {celdas(p.pr, p.pDesde, 1, 'text-[#0F766E]')}
-        <td className={`${fijo} px-1 text-[#0F766E] border-l border-[#D5DEE2]`} style={{ right: DER.med, background: p.fondo2 }}>{etqPers}</td>
+        <td className={`${fijo} px-1 text-[#0F766E]`} style={{ right: DER.med, background: p.fondo2 }}>{etqPers}</td>
         <td className={`${fijo} px-1 text-right font-semibold tabular-nums`} style={{ right: DER.tot, background: p.fondo2 }}>{f.vista === 'personnel' ? num(sumaDe(p.pr), 1) : ''}</td>
         <td className={`${fijo} px-1 text-right tabular-nums`} style={{ right: 0, background: p.fondo2 }}>{num(maxDe(p.pr), 1)}</td>
       </tr>
@@ -465,7 +473,7 @@ export const DialogoRemanente: React.FC<{
               <span className="truncate">{x.clave}</span>
             </div>
           ),
-          acts: num(x.acts.length, 0), unidad: unidadDe(x).join(', '), u: x.units, uDesde: 0, pr: x.pers, pDesde: 0,
+          actual: x.actU, unidad: unidadDe(x).join(', '), u: x.units, uDesde: 0, pr: x.pers, pDesde: 0,
         })}
         {abierto && (x.hijos ? x.hijos.map(h => filasGrupo(h, oculto, color)) : [...x.acts].sort(porInicio).map(i => {
           const fl = t.filas[i];
@@ -481,7 +489,7 @@ export const DialogoRemanente: React.FC<{
                 <div className="truncate text-[#5A6A74] text-[9.5px]">{detalle}</div>
               </div>
             ),
-            acts: '', unidad: masterDe(i)?.unidad || '',
+            actual: actualDe(i), unidad: masterDe(i)?.unidad || '',
             u: ru?.vals ?? vacio, uDesde: ru?.desde ?? 0, pr: rp?.vals ?? vacio, pDesde: rp?.desde ?? 0,
           });
         }))}
@@ -494,14 +502,15 @@ export const DialogoRemanente: React.FC<{
         <colgroup>
           <col style={{ width: 22 }} /><col style={{ width: 210 }} />
           {etiquetas.map((_, k) => <col key={k} style={{ width: ANCHO_PER }} />)}
-          <col style={{ width: 64 }} /><col style={{ width: 78 }} /><col style={{ width: 50 }} /><col style={{ width: 70 }} />
+          <col style={{ width: 64 }} /><col style={{ width: 64 }} /><col style={{ width: 78 }} /><col style={{ width: 50 }} /><col style={{ width: 70 }} />
         </colgroup>
         <thead className="bg-[#EEF0FB] text-[#1E1B4B] text-[10.5px] sticky top-0 z-[3]">
           <tr className="[&>th]:bg-[#EEF0FB]">
             <th className="sticky left-0 z-[4] py-1" />
             <th className="sticky left-[22px] z-[4] px-1 text-left border-r border-[#D5DEE2] truncate" title="Click the color of a group to show / hide it in the charts">{etqNiveles}</th>
             {etiquetas.map((e, k) => <th key={k} data-rem-periodo={e} className="px-1 text-right whitespace-nowrap">{e}</th>)}
-            <th className="sticky z-[4] px-1 text-left border-l border-[#D5DEE2]" style={{ right: DER.med }}>Measure</th>
+            <th className="sticky z-[4] px-1 text-right border-l border-[#D5DEE2]" style={{ right: DER.real }} title="Actual Units: executed units of the material assignment (load them with «Units & attributes ← Master»)">Actual</th>
+            <th className="sticky z-[4] px-1 text-left" style={{ right: DER.med }}>Measure</th>
             <th className="sticky z-[4] px-1 text-right" style={{ right: DER.tot }} title={`Units: remaining units · ${etqPers}: ${f.vista === 'personnel' ? `person-${per}s` : 'not added up'}`}>Total</th>
             <th className="sticky z-[4] px-1 text-left" style={{ right: DER.unit }}>Unit</th>
             <th className="sticky z-[4] px-1 text-right" style={{ right: 0 }}>Peak</th>
@@ -511,7 +520,7 @@ export const DialogoRemanente: React.FC<{
           {filasPar({
             clave: '__total', fondo: '#E3E5F6', fondo2: '#E3E5F6', clase: 'font-semibold', attrs: { 'data-rem-total': '1' },
             nombre: <span className="text-[#1E1B4B]">Total shown{ocultos.size ? ` (${ocultos.size} hidden)` : ''}</span>,
-            acts: num(visiblesG.reduce((a2, x) => a2 + x.acts.length, 0), 0), unidad: unidadesVis.join(', '),
+            actual: visiblesG.reduce((a2, x) => a2 + x.actU, 0), unidad: unidadesVis.join(', '),
             u: totU, uDesde: 0, pr: totP, pDesde: 0,
           })}
           {grupos.map(x => filasGrupo(x, ocultos.has(x.clave), colorDe.get(x.clave)!))}
