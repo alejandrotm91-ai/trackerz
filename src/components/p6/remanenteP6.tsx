@@ -334,6 +334,20 @@ export const DialogoRemanente: React.FC<{
   // Tabla bajo los gráficos: por grupo (y sus actividades) una fila de Remaining Units y otra de personal
   // (o cuadrillas) con el valor de cada período, alineada con las barras por su etiqueta (decisión del 9-dic-2026).
   const ANCHO_PER = 56;
+  const anchoTabla = 22 + 210 + 38 + 50 + 64 + 62 + 52 + nPer * ANCHO_PER;
+  // Los gráficos ocupan el espacio que deja la tabla (decisión del 9-dic-2026): se mide su columna
+  const refGraf = React.useRef<HTMLDivElement>(null);
+  const [tamGraf, setTamGraf] = React.useState({ w: 440, h: 500 });
+  React.useLayoutEffect(() => {
+    const el = refGraf.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setTamGraf(t0 => {
+      const w = Math.floor(el.clientWidth - 18), h = Math.floor(el.clientHeight - 18);
+      return Math.abs(t0.w - w) < 2 && Math.abs(t0.h - h) < 2 ? t0 : { w, h };
+    }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   const celdas = (vals: ArrayLike<number>, desde: number, dec: number, extra = '') => Array.from({ length: nPer }, (_, k) => {
     const v = k >= desde && k - desde < vals.length ? vals[k - desde] : 0;
     return <td key={k} className={`px-1 text-right tabular-nums ${extra}`}>{Math.abs(v) > 0.005 ? v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : ''}</td>;
@@ -367,7 +381,7 @@ export const DialogoRemanente: React.FC<{
   const vacio = new Float64Array(0);
   const tablaGrupos = () => (
     <div id="p6-rem-tabla" className="overflow-auto bg-white border border-[#E2E6E9] rounded h-full">
-      <table id="p6-rem-leyenda" className="border-collapse text-[11px]" style={{ tableLayout: 'fixed', width: 22 + 210 + 38 + 50 + 64 + 62 + 52 + nPer * ANCHO_PER }}>
+      <table id="p6-rem-leyenda" className="border-collapse text-[11px]" style={{ tableLayout: 'fixed', width: anchoTabla }}>
         <colgroup>
           <col style={{ width: 22 }} /><col style={{ width: 210 }} /><col style={{ width: 38 }} /><col style={{ width: 50 }} /><col style={{ width: 64 }} /><col style={{ width: 62 }} /><col style={{ width: 52 }} />
           {etiquetas.map((_, k) => <col key={k} style={{ width: ANCHO_PER }} />)}
@@ -525,11 +539,11 @@ export const DialogoRemanente: React.FC<{
                     })}
                   </div>
                 </div>
-                <div className="shrink-0 bg-white border border-[#8A8FC9] rounded p-2 flex flex-col gap-2 overflow-y-auto">
-                  <Apiladas id="p6-rem-graf-units" titulo={`Remaining Units per ${per}${unidadesVis.length > 1 ? ` (mixed: ${unidadesVis.join(', ')})` : unidadesVis.length ? ` (${unidadesVis[0]})` : ''}`} series={series('units')} totales={totU} etiquetas={etiquetas} />
-                  <Apiladas id="p6-rem-graf-pers" titulo={`${etqPers} required (average per ${per})`} series={series('pers')} totales={totP} etiquetas={etiquetas} />
+                <div ref={refGraf} id="p6-rem-col-graficos" className="flex-1 min-w-[380px] bg-white border border-[#8A8FC9] rounded p-2 flex flex-col gap-2 overflow-hidden">
+                  <Apiladas id="p6-rem-graf-units" titulo={`Remaining Units per ${per}${unidadesVis.length > 1 ? ` (mixed: ${unidadesVis.join(', ')})` : unidadesVis.length ? ` (${unidadesVis[0]})` : ''}`} series={series('units')} totales={totU} etiquetas={etiquetas} ancho={tamGraf.w} alto={Math.max(170, Math.floor((tamGraf.h - 2 * 16 - 8) / 2))} />
+                  <Apiladas id="p6-rem-graf-pers" titulo={`${etqPers} required (average per ${per})`} series={series('pers')} totales={totP} etiquetas={etiquetas} ancho={tamGraf.w} alto={Math.max(170, Math.floor((tamGraf.h - 2 * 16 - 8) / 2))} />
                 </div>
-                <div className="flex-1 min-w-0 min-h-0">{tablaGrupos()}</div>
+                <div className="min-w-0 min-h-0 shrink" style={{ width: anchoTabla + 16, maxWidth: '62%' }}>{tablaGrupos()}</div>
               </>
             ) : <div className="px-2 py-6 text-center text-[#5A6A74] bg-white border border-[#E2E6E9] rounded">No remaining work with this selection.</div>}
           </div>
@@ -540,14 +554,15 @@ export const DialogoRemanente: React.FC<{
 };
 
 /** Barras apiladas por período: un segmento por grupo (con su valor dentro si cabe) y el total encima. */
-const Apiladas: React.FC<{ id: string; titulo: string; series: { clave: string; color: string; vals: Float64Array }[]; totales: Float64Array; etiquetas: string[] }> = ({ id, titulo, series, totales, etiquetas }) => {
+const Apiladas: React.FC<{ id: string; titulo: string; series: { clave: string; color: string; vals: Float64Array }[]; totales: Float64Array; etiquetas: string[]; ancho?: number; alto?: number }> = ({ id, titulo, series, totales, etiquetas, ancho: anchoDisp = 440, alto = 205 }) => {
   const n = totales.length;
   const max = Math.max(1e-9, ...totales);
   // Compacto (decisión del 9-dic-2026: resumen a la izquierda y tabla a la derecha): ~420 px de barras
-  const w = Math.max(12, Math.min(64, 420 / Math.max(1, n)));
-  const M = 6, ancho = 2 * M + n * w, alto = 205, pie = 16, cab = 14;
+  const w = Math.max(12, Math.min(160, (anchoDisp - 12) / Math.max(1, n)));
+  const M = 6, ancho = 2 * M + n * w, pie = 16, cab = 14;
   const esc = (alto - pie - cab) / max;
-  const bw = Math.max(4, Math.min(44, w - 6));
+  const bw = Math.max(4, Math.min(90, w <= 30 ? w - 6 : w * 0.62));
+  const fs = bw >= 50 ? 10.5 : 8.5; // tamaño del valor dentro del segmento
   const salto = Math.ceil(34 / w); // etiquetas de período: una de cada «salto» si no caben
   const f1 = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(1));
   return (
@@ -569,12 +584,12 @@ const Apiladas: React.FC<{ id: string; titulo: string; series: { clave: string; 
                   return (
                     <g key={s.clave} data-rem-segmento={s.clave}>
                       <rect x={x} y={base} width={bw} height={h} fill={s.color} stroke="#fff" strokeWidth={h > 2 ? 0.6 : 0}><title>{`${etiquetas[k]} · ${s.clave}: ${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}`}</title></rect>
-                      {h >= 12 && bw >= 22 && <text x={x + bw / 2} y={base + h / 2 + 3} fontSize="8.5" textAnchor="middle" fill="#fff" pointerEvents="none">{f1(v)}</text>}
+                      {h >= fs + 3 && bw >= 22 && <text x={x + bw / 2} y={base + h / 2 + fs / 2 - 1} fontSize={fs} textAnchor="middle" fill="#fff" pointerEvents="none">{f1(v)}</text>}
                     </g>
                   );
                 })}
-                {totales[k] > 0.05 && w >= 22 && <text x={x + bw / 2} y={base - 3} fontSize="9.5" textAnchor="middle" fill="#14212A" fontWeight="bold">{f1(totales[k])}</text>}
-                {k % salto === 0 && <text x={M + k * w + w / 2} y={alto - 4} fontSize="9" textAnchor="middle" fill="#14212A">{etiquetas[k]}</text>}
+                {totales[k] > 0.05 && w >= 22 && <text x={x + bw / 2} y={base - 3} fontSize={bw >= 50 ? 11.5 : 9.5} textAnchor="middle" fill="#14212A" fontWeight="bold">{f1(totales[k])}</text>}
+                {k % salto === 0 && <text x={M + k * w + w / 2} y={alto - 4} fontSize={w >= 60 ? 10.5 : 9} textAnchor="middle" fill="#14212A">{etiquetas[k]}</text>}
               </g>
             );
           })}
