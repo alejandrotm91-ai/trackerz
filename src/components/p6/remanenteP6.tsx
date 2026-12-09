@@ -10,7 +10,7 @@
  * con una tabla-leyenda por grupo (clic = mostrar / ocultar en los gráficos; ▸ = sus actividades).
  */
 import React from 'react';
-import { X, ChevronRight, ChevronDown, FileSpreadsheet } from 'lucide-react';
+import { X, ChevronRight, ChevronDown, FileSpreadsheet, FilterX } from 'lucide-react';
 import { celda } from '../../utils/p6/xer';
 import { aMinutos } from '../../utils/p6/calendario';
 import type { ModeloP6 } from '../../utils/p6/modelo';
@@ -391,7 +391,7 @@ export const DialogoRemanente: React.FC<{
   // Tabla bajo los gráficos: por grupo (y sus actividades) una fila de Remaining Units y otra de personal
   // (o cuadrillas) con el valor de cada período, alineada con las barras por su etiqueta (decisión del 9-dic-2026).
   const ANCHO_PER = 56;
-  const anchoTabla = 22 + 210 + 38 + 50 + 64 + 62 + 52 + nPer * ANCHO_PER;
+  const anchoTabla = 22 + 210 + 38 + 50 + 64 + 78 + 70 + nPer * ANCHO_PER;
   // Los gráficos ocupan el espacio que deja la tabla (decisión del 9-dic-2026): se mide su columna
   const refGraf = React.useRef<HTMLDivElement>(null);
   const [tamGraf, setTamGraf] = React.useState({ w: 440, h: 500 });
@@ -413,7 +413,7 @@ export const DialogoRemanente: React.FC<{
   const sumaDe = (vals: ArrayLike<number>) => { let s2 = 0; for (let k = 0; k < vals.length; k++) s2 += vals[k]; return s2; };
   const fijo = 'sticky z-[1]';
   // Act. / Unit / Measure / Total / Peak al final derecho de la tabla, fijas al desplazar (decisión del 9-dic-2026)
-  const DER = { act: 52 + 62 + 64 + 50, unit: 52 + 62 + 64, med: 52 + 62, tot: 52 };
+  const DER = { act: 70 + 78 + 64 + 50, unit: 70 + 78 + 64, med: 70 + 78, tot: 70 };
   const filasPar = (p: {
     clave: string; nombre: React.ReactNode; flecha?: React.ReactNode; acts: React.ReactNode; unidad: string;
     u: ArrayLike<number>; uDesde: number; pr: ArrayLike<number>; pDesde: number; fondo: string; fondo2: string; clase?: string; attrs?: Record<string, string>;
@@ -494,7 +494,7 @@ export const DialogoRemanente: React.FC<{
         <colgroup>
           <col style={{ width: 22 }} /><col style={{ width: 210 }} />
           {etiquetas.map((_, k) => <col key={k} style={{ width: ANCHO_PER }} />)}
-          <col style={{ width: 38 }} /><col style={{ width: 50 }} /><col style={{ width: 64 }} /><col style={{ width: 62 }} /><col style={{ width: 52 }} />
+          <col style={{ width: 38 }} /><col style={{ width: 50 }} /><col style={{ width: 64 }} /><col style={{ width: 78 }} /><col style={{ width: 70 }} />
         </colgroup>
         <thead className="bg-[#EEF0FB] text-[#1E1B4B] text-[10.5px] sticky top-0 z-[3]">
           <tr className="[&>th]:bg-[#EEF0FB]">
@@ -549,6 +549,18 @@ export const DialogoRemanente: React.FC<{
             <label className="flex items-center gap-1 cursor-pointer" title="Leave out the WBS «D» (items pending confirmation by the Engineer, provisional dates 30-Apr-27)">
               <input id="p6-rem-sin-d" type="checkbox" checked={f.sinD} onChange={e => setF({ ...f, sinD: e.target.checked })} /> Without «D» items
             </label>
+            {(() => {
+              // Quitar filtros (decisión del 9-dic-2026): tipo, fase, ubicación, SubC, SCAP, texto y los grupos ocultos;
+              // no toca la agrupación, la escala, la vista ni «Without «D» items» (fechas provisionales)
+              const hay = f.tipo.length + f.fase.length + f.ubic.length + f.subc.length + f.scap.length > 0 || !!f.texto || !!borrador.trim() || ocultos.size > 0;
+              return (
+                <button id="p6-rem-quitar-filtros" disabled={!hay} title="Clear filters: type, phase, location, subcontractor, SCAP, text and the groups hidden from the charts"
+                  onClick={() => { setF({ ...f, tipo: [], fase: [], ubic: [], subc: [], scap: [], texto: '' }); setBorrador(''); setOcultos(new Set()); }}
+                  className={`px-2 py-1 rounded border flex items-center gap-1 ${hay ? 'bg-amber-400 border-amber-500 text-[#1E1B4B] font-semibold hover:bg-amber-300 cursor-pointer' : 'bg-white border-[#D5DEE2] text-[#9AA6AD] cursor-default'}`}>
+                  <FilterX className="w-3.5 h-3.5" /> Clear filters
+                </button>
+              );
+            })()}
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-semibold">Group by:</span>
