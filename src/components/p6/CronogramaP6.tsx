@@ -4626,6 +4626,7 @@ const PanelActividad: React.FC<{
                     const err = ponerUdf(m, i, u.id, nuevo, l);
                     if (err) window.alert(err); else onCambio(l);
                   };
+                  // Todas las casillas con el mismo ancho, el de la columna Value (decisión del 9-dic-2026)
                   const esFecha = u.tipo === 'FT_START_DATE' || u.tipo === 'FT_END_DATE';
                   const esNum = u.tipo === 'FT_FLOAT_2_DECIMALS' || u.tipo === 'FT_INT' || u.tipo === 'FT_MONEY';
                   return (
@@ -4634,15 +4635,15 @@ const PanelActividad: React.FC<{
                       <td className="px-2 text-[#5A6A74]">{TIPOS_UDF[u.tipo] || u.tipo}</td>
                       <td className="px-2 py-0.5">
                         {u.tipo === 'FT_STATICTYPE' ? (
-                          <select className={`${caja} !w-48`} disabled={!editable} defaultValue={u.valor} onChange={e => guardar(e.target.value)}>
+                          <select className={caja} disabled={!editable} defaultValue={u.valor} onChange={e => guardar(e.target.value)}>
                             <option value="">—</option>
                             {Object.entries(INDICADORES_UDF).map(([k, etq]) => <option key={k} value={k}>{etq}</option>)}
                           </select>
                         ) : esFecha ? (
-                          <CampoFecha className={`${caja} !w-48`} disabled={!editable} valor={u.valor.slice(0, 10)} permitirVacio
+                          <CampoFecha className={caja} disabled={!editable} valor={u.valor.slice(0, 10)} permitirVacio
                             onConfirmar={v => guardar(v ? `${v} ${u.tipo === 'FT_END_DATE' ? '16:00' : '08:00'}` : '')} />
                         ) : (
-                          <input className={`${caja} ${esNum ? '!w-48 text-right' : ''}`} disabled={!editable} defaultValue={u.valor} inputMode={esNum ? 'decimal' : undefined}
+                          <input className={`${caja} ${esNum ? 'text-right' : ''}`} disabled={!editable} defaultValue={u.valor} inputMode={esNum ? 'decimal' : undefined}
                             onBlur={e => guardar(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
                         )}
                       </td>
