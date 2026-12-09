@@ -39,8 +39,10 @@ interface FiltroRem {
   tipo: string[]; fase: FaseUso[]; ubic: UbicNivel[]; subc: string[]; scap: string[]; texto: string;
   // agrupar: niveles de agrupación (decisión del 9-dic-2026), el primero apila los gráficos
   agrupar: CampoAgrupacion[]; escala: Escala; vista: 'personnel' | 'crews'; sinD: boolean;
+  // Con dos niveles o más: barras agrupadas por el 2º nivel (apiladas por el 1º) o solo apiladas (decisión del 9-dic-2026)
+  barras: 'agrupadas' | 'apiladas';
 }
-const POR_DEF: FiltroRem = { tipo: [], fase: ['montaje'], ubic: [], subc: [], scap: [], texto: '', agrupar: ['scap'], escala: 'months', vista: 'personnel', sinD: true };
+const POR_DEF: FiltroRem = { tipo: [], fase: ['montaje'], ubic: [], subc: [], scap: [], texto: '', agrupar: ['scap'], escala: 'months', vista: 'personnel', sinD: true, barras: 'agrupadas' };
 const CLAVE_LS = 'p6.remanente';
 const leerLocal = <T,>(k: string, def: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : def; } catch { return def; } };
 const num = (v: number, d = 1) => v.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d });
@@ -377,11 +379,30 @@ export const DialogoRemanente: React.FC<{
   React.useEffect(() => { setOcultos(new Set()); setAbiertos(new Set()); }, [claveAgrupar]);
   const colorDe = React.useMemo(() => new Map(grupos.map((x, k) => [x.clave, x.clave === SIN ? '#B8C0C6' : PALETA[k % PALETA.length]])), [grupos]);
   const visiblesG = grupos.filter(x => !ocultos.has(x.clave));
+  const sumaDe = (vals: ArrayLike<number>) => { let s2 = 0; for (let k = 0; k < vals.length; k++) s2 += vals[k]; return s2; };
   const sumar = (k: 'units' | 'pers') => { const r = new Float64Array(nPer); for (const x of visiblesG) for (let j = 0; j < nPer; j++) r[j] += x[k][j]; return r; };
   const totU = sumar('units'), totP = sumar('pers');
   const unidadesVis = [...new Set(visiblesG.flatMap(x => unidadDe(x)))];
   const per = f.escala === 'weeks' ? 'week' : f.escala === 'quarters' ? 'quarter' : 'month';
   const series = (k: 'units' | 'pers') => visiblesG.map(x => ({ clave: x.clave, color: colorDe.get(x.clave)!, vals: x[k] }));
+  // Barras agrupadas (decisión del 9-dic-2026): en cada período una barra por valor del 2º nivel de agrupación,
+  // apilada por los grupos del 1º nivel con sus colores; orden por personas-mes (Units si empatan), «(none)» al final
+  const agrupadas = f.agrupar.length > 1 && f.barras === 'agrupadas';
+  const etq2 = f.agrupar.length > 1 ? (CAMPOS_AGRUPACION.find(c => c.k === f.agrupar[1])?.etq ?? f.agrupar[1]) : '';
+  const claves2 = (() => {
+    if (!agrupadas) return [] as string[];
+    const t2 = new Map<string, [number, number]>();
+    for (const x of visiblesG) for (const h of x.hijos ?? []) {
+      const a = t2.get(h.clave) ?? [0, 0];
+      a[0] += sumaDe(h.pers); a[1] += sumaDe(h.units); t2.set(h.clave, a);
+    }
+    return [...t2].filter(([, [p2, u2]]) => p2 > 0.005 || u2 > 0.005)
+      .sort((a, b) => (a[0] === SIN ? 1 : 0) - (b[0] === SIN ? 1 : 0) || b[1][0] - a[1][0] || b[1][1] - a[1][1]).map(([k]) => k);
+  })();
+  const racimos = (k: 'units' | 'pers') => claves2.map(c2 => ({
+    clave: c2,
+    segs: visiblesG.flatMap(x => { const h = x.hijos?.find(y => y.clave === c2); return h ? [{ clave: x.clave, color: colorDe.get(x.clave)!, vals: h[k] }] : []; }),
+  }));
   // Tabla bajo los gráficos: por grupo (y sus actividades) una fila de Remaining Units y otra de personal
   // (o cuadrillas) con el valor de cada período, alineada con las barras por su etiqueta (decisión del 9-dic-2026).
   const ANCHO_PER = 56;
@@ -404,7 +425,6 @@ export const DialogoRemanente: React.FC<{
     return <td key={k} className={`px-1 text-right tabular-nums ${extra}`}>{Math.abs(v) > 0.005 ? v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : ''}</td>;
   });
   const maxDe = (vals: ArrayLike<number>) => { let mx = 0; for (let k = 0; k < vals.length; k++) if (vals[k] > mx) mx = vals[k]; return mx; };
-  const sumaDe = (vals: ArrayLike<number>) => { let s2 = 0; for (let k = 0; k < vals.length; k++) s2 += vals[k]; return s2; };
   const fijo = 'sticky z-[1]';
   // Act. / Unit / Measure / Total / Peak al final derecho de la tabla, fijas al desplazar (decisión del 9-dic-2026)
   const DER = { act: 52 + 62 + 64 + 50, unit: 52 + 62 + 64, med: 52 + 62, tot: 52 };
@@ -567,6 +587,14 @@ export const DialogoRemanente: React.FC<{
                 {CAMPOS_AGRUPACION.filter(c => !f.agrupar.includes(c.k)).map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
               </select>
             )}
+            {f.agrupar.length > 1 && (
+              <div id="p6-rem-barras" className="flex items-center border border-[#D5DEE2] rounded overflow-hidden bg-white" title={`Clustered: one bar per ${etq2} in each period, stacked by ${CAMPOS_AGRUPACION.find(c => c.k === f.agrupar[0])?.etq ?? f.agrupar[0]}`}>
+                {(['agrupadas', 'apiladas'] as const).map(k => (
+                  <button key={k} data-rem-barras={k} onClick={() => setF({ ...f, barras: k })}
+                    className={`px-2 py-1 cursor-pointer ${f.barras === k ? 'bg-[#312E81] text-white' : 'hover:bg-[#EEF0FB]'}`}>{k === 'agrupadas' ? `Clustered by ${etq2}` : 'Stacked'}</button>
+                ))}
+              </div>
+            )}
             <div className="flex items-center border border-[#D5DEE2] rounded overflow-hidden bg-white">
               {ESCALAS.map(([k, etq]) => (
                 <button key={k} data-rem-escala={k} onClick={() => setF({ ...f, escala: k })}
@@ -616,8 +644,17 @@ export const DialogoRemanente: React.FC<{
                   </div>
                 </div>
                 <div ref={refGraf} id="p6-rem-col-graficos" className="flex-1 min-w-[380px] bg-white border border-[#8A8FC9] rounded p-2 flex flex-col gap-2 overflow-hidden">
-                  <Apiladas id="p6-rem-graf-units" titulo={`Remaining Units per ${per}${unidadesVis.length > 1 ? ` (mixed: ${unidadesVis.join(', ')})` : unidadesVis.length ? ` (${unidadesVis[0]})` : ''}`} series={series('units')} totales={totU} etiquetas={etiquetas} ancho={tamGraf.w} alto={Math.max(170, Math.floor((tamGraf.h - 2 * 16 - 8) / 2))} />
-                  <Apiladas id="p6-rem-graf-pers" titulo={`${etqPers} required (average per ${per})`} series={series('pers')} totales={totP} etiquetas={etiquetas} ancho={tamGraf.w} alto={Math.max(170, Math.floor((tamGraf.h - 2 * 16 - 8) / 2))} />
+                  {agrupadas ? (
+                    <>
+                      <Agrupadas id="p6-rem-graf-units" titulo={`Remaining Units per ${per}${unidadesVis.length > 1 ? ` (mixed: ${unidadesVis.join(', ')})` : unidadesVis.length ? ` (${unidadesVis[0]})` : ''} · by ${etq2}`} racimos={racimos('units')} etiquetas={etiquetas} ancho={tamGraf.w} alto={Math.max(200, Math.floor((tamGraf.h - 2 * 16 - 8) / 2))} />
+                      <Agrupadas id="p6-rem-graf-pers" titulo={`${etqPers} required (average per ${per}) · by ${etq2}`} racimos={racimos('pers')} etiquetas={etiquetas} ancho={tamGraf.w} alto={Math.max(200, Math.floor((tamGraf.h - 2 * 16 - 8) / 2))} />
+                    </>
+                  ) : (
+                    <>
+                      <Apiladas id="p6-rem-graf-units" titulo={`Remaining Units per ${per}${unidadesVis.length > 1 ? ` (mixed: ${unidadesVis.join(', ')})` : unidadesVis.length ? ` (${unidadesVis[0]})` : ''}`} series={series('units')} totales={totU} etiquetas={etiquetas} ancho={tamGraf.w} alto={Math.max(170, Math.floor((tamGraf.h - 2 * 16 - 8) / 2))} />
+                      <Apiladas id="p6-rem-graf-pers" titulo={`${etqPers} required (average per ${per})`} series={series('pers')} totales={totP} etiquetas={etiquetas} ancho={tamGraf.w} alto={Math.max(170, Math.floor((tamGraf.h - 2 * 16 - 8) / 2))} />
+                    </>
+                  )}
                 </div>
                 <div className="min-w-0 min-h-0 shrink" style={{ width: anchoTabla + 16, maxWidth: '62%' }}>{tablaGrupos()}</div>
               </>
@@ -666,6 +703,74 @@ const Apiladas: React.FC<{ id: string; titulo: string; series: { clave: string; 
                 })}
                 {totales[k] > 0.05 && w >= 22 && <text x={x + bw / 2} y={base - 3} fontSize={bw >= 50 ? 11.5 : 9.5} textAnchor="middle" fill="#14212A" fontWeight="bold">{f1(totales[k])}</text>}
                 {k % salto === 0 && <text x={M + k * w + w / 2} y={alto - 4} fontSize={w >= 60 ? 10.5 : 9} textAnchor="middle" fill="#14212A">{etiquetas[k]}</text>}
+              </g>
+            );
+          })}
+          <line x1={M - 2} x2={ancho - M + 2} y1={alto - pie} y2={alto - pie} stroke="#9AA6AD" />
+        </svg>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * Barras agrupadas por período (decisión del 9-dic-2026): una barra por valor del 2º nivel de agrupación
+ * (mismo orden en todos los períodos), apilada por los grupos del 1º nivel; su nombre debajo, girado, y el
+ * total encima; el período bajo su grupo de barras. Si no caben, el gráfico se desplaza en horizontal.
+ */
+const Agrupadas: React.FC<{ id: string; titulo: string; racimos: { clave: string; segs: { clave: string; color: string; vals: Float64Array }[] }[]; etiquetas: string[]; ancho?: number; alto?: number }> = ({ id, titulo, racimos, etiquetas, ancho: anchoDisp = 440, alto = 240 }) => {
+  const n = etiquetas.length;
+  const tot = racimos.map(r => Float64Array.from({ length: n }, (_, k) => r.segs.reduce((a, s) => a + (s.vals[k] > 0 ? s.vals[k] : 0), 0)));
+  const max = Math.max(1e-9, ...tot.flatMap(t => Array.from(t)));
+  // En cada período solo las barras con valor (mismo orden en todos): el ancho del período depende de cuántas tiene
+  const conValor = Array.from({ length: n }, (_, k) => racimos.map((_, j) => j).filter(j => tot[j][k] > 0.005));
+  const nBarras = conValor.reduce((a, l) => a + Math.max(1, l.length), 0);
+  const M = 6, sep = 8; // margen y hueco entre períodos
+  const bw = Math.max(8, Math.min(46, (anchoDisp - 2 * M - n * sep) / Math.max(1, nBarras) - 1));
+  const anchos = conValor.map(l => Math.max(1, l.length) * (bw + 1) + sep);
+  const xs = anchos.reduce<number[]>((a, w2, k) => { a.push(k ? a[k - 1] + anchos[k - 1] : M); return a; }, []);
+  const ancho = 2 * M + anchos.reduce((a, w2) => a + w2, 0), cab = 14;
+  const largoEtq = Math.min(14, Math.max(...racimos.map(r => r.clave.length), 4));
+  const pieEtq = Math.round(largoEtq * 5.2) + 6, pie = pieEtq + 16;
+  const esc = (alto - pie - cab - 10) / max;
+  const fs = bw >= 30 ? 9.5 : 8;
+  const f1 = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(1));
+  const corto = (t: string) => (t.length > largoEtq ? t.slice(0, largoEtq - 1) + '…' : t);
+  return (
+    <div id={id} className="min-w-0">
+      <div className="text-[10.5px] font-semibold mb-0.5 text-center">{titulo}</div>
+      <div className="overflow-x-auto">
+        <svg width={ancho} height={alto} className="block mx-auto">
+          {Array.from({ length: n }, (_, k) => {
+            const x0 = xs[k] + sep / 2;
+            return (
+              <g key={k} data-rem-barra={etiquetas[k]}>
+                {k > 0 && <line x1={xs[k]} x2={xs[k]} y1={cab} y2={alto - pie + pieEtq} stroke="#E2E6E9" />}
+                {conValor[k].map((j, q) => {
+                  const r = racimos[j];
+                  const x = x0 + q * (bw + 1);
+                  let base = alto - pie;
+                  return (
+                    <g key={r.clave} data-rem-racimo={r.clave}>
+                      <rect x={x} y={cab} width={bw} height={alto - pie - cab} fill="transparent"><title>{`${etiquetas[k]} · ${r.clave}: ${tot[j][k].toLocaleString('en-US', { maximumFractionDigits: 2 })}`}</title></rect>
+                      {r.segs.map(s => {
+                        const v = s.vals[k];
+                        if (!(v > 1e-9)) return null;
+                        const h = v * esc;
+                        base -= h;
+                        return (
+                          <g key={s.clave} data-rem-segmento={s.clave}>
+                            <rect x={x} y={base} width={bw} height={h} fill={s.color} stroke="#fff" strokeWidth={h > 2 ? 0.6 : 0}><title>{`${etiquetas[k]} · ${r.clave} · ${s.clave}: ${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}`}</title></rect>
+                            {h >= fs + 3 && bw >= 22 && <text x={x + bw / 2} y={base + h / 2 + fs / 2 - 1} fontSize={fs} textAnchor="middle" fill="#fff" pointerEvents="none">{f1(v)}</text>}
+                          </g>
+                        );
+                      })}
+                      {tot[j][k] > 0.05 && (bw >= 16 || tot[j][k] >= max * 0.2) && <text x={x + bw / 2} y={base - 3} fontSize={bw >= 22 ? 9.5 : 7.5} textAnchor="middle" fill="#14212A" fontWeight="bold">{f1(tot[j][k])}</text>}
+                      <text transform={`translate(${x + bw / 2 + 3}, ${alto - pie + 4}) rotate(-90)`} fontSize={bw >= 11 ? 8.5 : 7.5} textAnchor="end" fill="#5A6A74">{corto(r.clave)}<title>{r.clave}</title></text>
+                    </g>
+                  );
+                })}
+                <text x={xs[k] + anchos[k] / 2} y={alto - 4} fontSize={10.5} textAnchor="middle" fill="#14212A" fontWeight="bold">{etiquetas[k]}</text>
               </g>
             );
           })}
