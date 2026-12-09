@@ -28,15 +28,18 @@ const fCorta = (t: number | null | undefined) => {
   const d = new Date(t * 60000);
   return `${String(d.getUTCDate()).padStart(2, '0')}-${MES[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(2)}`;
 };
-const FASES: [FaseUso | '', string][] = [['', 'Any phase'], ['procura', 'Procurement'], ['flete', 'Freight'], ['montaje', 'Installation'], ['construccion', 'Construction']];
-const UBICS: [UbicNivel | '', string][] = [['', 'Any location'], ['merinos', 'Merinos'], ['progreso', 'Progreso'], ['guayacanes', 'Guayacanes']];
+const FASES: [FaseUso, string][] = [['procura', 'Procurement'], ['flete', 'Freight'], ['montaje', 'Installation'], ['construccion', 'Construction']];
+const UBICS: [UbicNivel, string][] = [['merinos', 'Merinos'], ['progreso', 'Progreso'], ['guayacanes', 'Guayacanes']];
+/** Ajustes guardados antes del 9-dic-2026 tenían un solo valor por desplegable. */
+const aLista = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : v ? [v as T] : []);
 type Escala = 'weeks' | 'months' | 'quarters';
 const ESCALAS: [Escala, string][] = [['weeks', 'Weeks'], ['months', 'Months'], ['quarters', 'Quarters']];
 interface FiltroRem {
-  tipo: string; fase: FaseUso | ''; ubic: UbicNivel | ''; subc: string; scap: string; texto: string;
+  // Varios valores a la vez en cada desplegable (decisión del 9-dic-2026); vacío = cualquiera
+  tipo: string[]; fase: FaseUso[]; ubic: UbicNivel[]; subc: string[]; scap: string[]; texto: string;
   agrupar: CampoAgrupacion; escala: Escala; vista: 'personnel' | 'crews'; sinD: boolean;
 }
-const POR_DEF: FiltroRem = { tipo: '', fase: 'montaje', ubic: '', subc: '', scap: '', texto: '', agrupar: 'scap', escala: 'months', vista: 'personnel', sinD: true };
+const POR_DEF: FiltroRem = { tipo: [], fase: ['montaje'], ubic: [], subc: [], scap: [], texto: '', agrupar: 'scap', escala: 'months', vista: 'personnel', sinD: true };
 const CLAVE_LS = 'p6.remanente';
 const leerLocal = <T,>(k: string, def: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : def; } catch { return def; } };
 const num = (v: number, d = 1) => v.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d });
@@ -91,14 +94,17 @@ export const DialogoRemanente: React.FC<{
   }, [t, campo, version]);
   const [f, setF] = React.useState<FiltroRem>(() => {
     const guardado = leerLocal<Partial<FiltroRem> | null>(CLAVE_LS, null);
-    if (guardado) return { ...POR_DEF, ...guardado, texto: guardado.texto ?? '' };
+    if (guardado) return {
+      ...POR_DEF, ...guardado, texto: guardado.texto ?? '',
+      tipo: aLista(guardado.tipo), fase: aLista(guardado.fase), ubic: aLista(guardado.ubic), subc: aLista(guardado.subc), scap: aLista(guardado.scap),
+    };
     return POR_DEF;
   });
   // Primera vez: el tipo mecánico, como el ejemplo (Compuertas, Bombas, Equipos de izaje)
   React.useEffect(() => {
     if (leerLocal<unknown>(CLAVE_LS, null)) return;
     const mec = tipos.find(([v]) => /mec[aá]n/i.test(v));
-    if (mec) setF(x => ({ ...x, tipo: mec[0] }));
+    if (mec) setF(x => ({ ...x, tipo: [mec[0]] }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tipos.length]);
   React.useEffect(() => { try { localStorage.setItem(CLAVE_LS, JSON.stringify(f)); } catch { /* sin almacenamiento */ } }, [f]);
@@ -130,9 +136,9 @@ export const DialogoRemanente: React.FC<{
     const txt = f.texto.trim().toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
     t.filas.forEach((fl, i) => {
       if (!esTarea(fl) || celda(t, fl, 'status_code') === 'TK_Complete') return;
-      if (f.tipo && campo(i, 'tipo') !== f.tipo) return;
-      if (f.fase && faseDe(celda(t, fl, 'task_name')) !== f.fase) return;
-      if (f.ubic && ubicacion(i) !== f.ubic) return;
+      if (f.tipo.length && !f.tipo.includes(campo(i, 'tipo'))) return;
+      if (f.fase.length && !f.fase.includes(faseDe(celda(t, fl, 'task_name')))) return;
+      if (f.ubic.length && !f.ubic.includes(ubicacion(i) as UbicNivel)) return;
       if (f.sinD && esPartidaD(i)) return;
       if (txt.length) {
         const cod = celda(t, fl, 'task_code').toLowerCase(), nom = celda(t, fl, 'task_name').toLowerCase();
@@ -147,12 +153,12 @@ export const DialogoRemanente: React.FC<{
     const subc = new Map<string, number>(), scap = new Map<string, number>();
     for (const i of base) {
       const s = campo(i, 'subcontratista'); if (s) subc.set(s, (subc.get(s) ?? 0) + 1);
-      if (!f.subc || s === f.subc) { const c = campo(i, 'scap'); if (c) scap.set(c, (scap.get(c) ?? 0) + 1); }
+      if (!f.subc.length || f.subc.includes(s)) { const c = campo(i, 'scap'); if (c) scap.set(c, (scap.get(c) ?? 0) + 1); }
     }
     const orden = (x: Map<string, number>) => [...x].sort((a, b) => a[0].localeCompare(b[0], 'es', { numeric: true }));
     return { subc: orden(subc), scap: orden(scap) };
   }, [base, campo, f.subc]);
-  const conjunto = React.useMemo(() => base.filter(i => (!f.subc || campo(i, 'subcontratista') === f.subc) && (!f.scap || campo(i, 'scap') === f.scap)), [base, campo, f.subc, f.scap]);
+  const conjunto = React.useMemo(() => base.filter(i => (!f.subc.length || f.subc.includes(campo(i, 'subcontratista'))) && (!f.scap.length || f.scap.includes(campo(i, 'scap')))), [base, campo, f.subc, f.scap]);
 
   // Períodos: desde el de la fecha de datos hasta el fin temprano más tardío del conjunto
   const lim = React.useMemo(() => {
@@ -246,7 +252,7 @@ export const DialogoRemanente: React.FC<{
     ws.properties.outlineProperties = { summaryBelow: false, summaryRight: false };
     ws.properties.outlineLevelRow = 1;
     const grupoEtq = CAMPOS_AGRUPACION.find(c => c.k === f.agrupar)?.etq ?? 'Group';
-    ws.addRow([`Remaining work (current logic) · Data Date ${fCorta(m.fechaDatos)} · ${[f.tipo, FASES.find(x => x[0] === f.fase)?.[1], UBICS.find(x => x[0] === f.ubic)?.[1], f.subc, f.scap, f.texto && `«${f.texto}»`].filter(Boolean).join(' · ')} · grouped by ${grupoEtq}${ocultos.size ? ` · ${ocultos.size} hidden: ${[...ocultos].join(', ')}` : ''}`]);
+    ws.addRow([`Remaining work (current logic) · Data Date ${fCorta(m.fechaDatos)} · ${[f.tipo.join(' + '), f.fase.map(k => FASES.find(x => x[0] === k)?.[1]).join(' + '), f.ubic.map(k => UBICS.find(x => x[0] === k)?.[1]).join(' + '), f.subc.join(' + '), f.scap.join(' + '), f.texto && `«${f.texto}»`].filter(Boolean).join(' · ')} · grouped by ${grupoEtq}${ocultos.size ? ` · ${ocultos.size} hidden: ${[...ocultos].join(', ')}` : ''}`]);
     ws.getRow(1).font = { bold: true };
     const cab = ['', grupoEtq, 'Activity ID', 'Activity Name', 'SubC', 'Status', 'Rem. Start', 'Finish', 'Act.', 'Unit', 'Measure', 'Total', 'Peak', ...etiquetas];
     const P0 = 14; // primera columna de período
@@ -459,24 +465,16 @@ export const DialogoRemanente: React.FC<{
         <div className="p-3 flex flex-col gap-2 overflow-hidden min-h-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-semibold">Activities:</span>
-            <select id="p6-rem-tipo" value={f.tipo} onChange={e => setF({ ...f, tipo: e.target.value, subc: '', scap: '' })} className={sel} title="Type (05.Tipo); count = activities not completed">
-              <option value="">Any type</option>
-              {tipos.map(([v, n]) => <option key={v} value={v}>{v} ({n})</option>)}
-            </select>
-            <select id="p6-rem-fase" value={f.fase} onChange={e => setF({ ...f, fase: e.target.value as FaseUso | '', subc: '', scap: '' })} className={sel} title="Phase by activity name">
-              {FASES.map(([k, etq]) => <option key={k} value={k}>{etq}</option>)}
-            </select>
-            <select id="p6-rem-ubic" value={f.ubic} onChange={e => setF({ ...f, ubic: e.target.value as UbicNivel | '' })} className={sel} title="Location, the same as the location filter of the top bar">
-              {UBICS.map(([k, etq]) => <option key={k} value={k}>{etq}</option>)}
-            </select>
-            <select id="p6-rem-subc" value={f.subc} onChange={e => setF({ ...f, subc: e.target.value, scap: '' })} className={sel} title="Subcontractor (11.SubC)">
-              <option value="">Any subcontractor</option>
-              {valores.subc.map(([v, n]) => <option key={v} value={v}>{v} ({n})</option>)}
-            </select>
-            <select id="p6-rem-scap" value={f.scap} onChange={e => setF({ ...f, scap: e.target.value })} className={sel} title="SCAP (07.SCAP)">
-              <option value="">Any SCAP</option>
-              {valores.scap.map(([v, n]) => <option key={v} value={v}>{v} ({n})</option>)}
-            </select>
+            <Multi id="p6-rem-tipo" todos="Any type" plural="types" titulo="Type (05.Tipo); count = activities not completed" valor={f.tipo} onCambio={v => setF({ ...f, tipo: v })}
+              opciones={tipos.map(([v, n]) => ({ v, etq: v, n }))} />
+            <Multi id="p6-rem-fase" todos="Any phase" plural="phases" titulo="Phase by activity name" valor={f.fase} onCambio={v => setF({ ...f, fase: v as FaseUso[] })}
+              opciones={FASES.map(([v, etq]) => ({ v, etq }))} />
+            <Multi id="p6-rem-ubic" todos="Any location" plural="locations" titulo="Location, the same as the location filter of the top bar" valor={f.ubic} onCambio={v => setF({ ...f, ubic: v as UbicNivel[] })}
+              opciones={UBICS.map(([v, etq]) => ({ v, etq }))} />
+            <Multi id="p6-rem-subc" todos="Any subcontractor" plural="subcontractors" titulo="Subcontractor (11.SubC)" valor={f.subc} onCambio={v => setF({ ...f, subc: v })}
+              opciones={valores.subc.map(([v, n]) => ({ v, etq: v, n }))} />
+            <Multi id="p6-rem-scap" todos="Any SCAP" plural="SCAP" titulo="SCAP (07.SCAP)" valor={f.scap} onCambio={v => setF({ ...f, scap: v })}
+              opciones={valores.scap.map(([v, n]) => ({ v, etq: v, n }))} />
             <input id="p6-rem-texto" value={borrador} onChange={e => setBorrador(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); setF({ ...f, texto: borrador.trim() }); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setBorrador(f.texto); } }}
               placeholder="Activity ID or name (Enter)" title="Contains, not case-sensitive; several separated by commas = any. Press Enter to apply, Esc to undo the typing"
@@ -597,5 +595,60 @@ const Apiladas: React.FC<{ id: string; titulo: string; series: { clave: string; 
         </svg>
       </div>
     </div>
+  );
+};
+
+/** Desplegable con casillas: varios valores a la vez (ninguno = cualquiera). Menú en posición fija, búsqueda si hay muchos. */
+const Multi: React.FC<{
+  id: string; todos: string; plural: string; titulo: string; valor: string[]; onCambio: (v: string[]) => void;
+  opciones: { v: string; etq: string; n?: number }[];
+}> = ({ id, todos, plural, titulo, valor, onCambio, opciones }) => {
+  const [abierto, setAbierto] = React.useState(false);
+  const [pos, setPos] = React.useState({ x: 0, y: 0 });
+  const [buscar, setBuscar] = React.useState('');
+  const refBtn = React.useRef<HTMLButtonElement>(null);
+  const refMenu = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!abierto) return;
+    const fuera = (e: MouseEvent) => { if (!refMenu.current?.contains(e.target as Node) && !refBtn.current?.contains(e.target as Node)) setAbierto(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setAbierto(false); } };
+    document.addEventListener('mousedown', fuera); document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('mousedown', fuera); document.removeEventListener('keydown', esc, true); };
+  }, [abierto]);
+  // Los elegidos que ya no están en la lista (p. ej. otro tipo) se siguen mostrando para poder quitarlos
+  const lista = [...opciones, ...valor.filter(v => !opciones.some(o => o.v === v)).map(v => ({ v, etq: v, n: 0 }))];
+  const q = buscar.trim().toLowerCase();
+  const vistas = q ? lista.filter(o => o.etq.toLowerCase().includes(q)) : lista;
+  const alternar = (v: string) => onCambio(valor.includes(v) ? valor.filter(x => x !== v) : [...valor, v]);
+  const texto = !valor.length ? todos : valor.length === 1 ? (lista.find(o => o.v === valor[0])?.etq ?? valor[0]) : `${valor.length} ${plural}`;
+  return (
+    <>
+      <button ref={refBtn} id={id} title={valor.length ? `${titulo}\n${valor.map(v => lista.find(o => o.v === v)?.etq ?? v).join('\n')}` : titulo}
+        onClick={() => { const r = refBtn.current!.getBoundingClientRect(); setPos({ x: r.left, y: r.bottom + 2 }); setAbierto(a => !a); setBuscar(''); }}
+        className={`border rounded px-1.5 py-1 flex items-center gap-1 cursor-pointer max-w-[230px] ${valor.length ? 'bg-[#FFF8C5] border-[#E3C14A]' : 'bg-white border-[#D5DEE2]'}`}>
+        <span className="truncate">{texto}</span><ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#5A6A74]" />
+      </button>
+      {abierto && (
+        <div ref={refMenu} id={`${id}-menu`} className="fixed z-[90] bg-white border border-[#9A9A9A] shadow-xl rounded text-[11.5px] min-w-[220px] max-w-[360px] flex flex-col"
+          style={{ left: Math.min(pos.x, window.innerWidth - 370), top: pos.y, maxHeight: Math.max(200, window.innerHeight - pos.y - 16) }}>
+          {lista.length > 10 && (
+            <input autoFocus value={buscar} onChange={e => setBuscar(e.target.value)} placeholder="Search…" className="m-1.5 mb-1 border border-[#D5DEE2] rounded px-1.5 py-0.5" />
+          )}
+          <button data-multi-todos onClick={() => onCambio([])} className={`text-left px-2 py-1 hover:bg-[#EEF0FB] cursor-pointer flex items-center gap-1.5 border-b border-[#E2E6E9] ${!valor.length ? 'font-semibold' : ''}`}>
+            <input type="checkbox" readOnly checked={!valor.length} className="pointer-events-none" /> {todos}
+          </button>
+          <div className="overflow-y-auto">
+            {vistas.map(o => (
+              <label key={o.v} data-multi-opcion={o.v} className="px-2 py-0.5 hover:bg-[#EEF0FB] cursor-pointer flex items-center gap-1.5">
+                <input type="checkbox" checked={valor.includes(o.v)} onChange={() => alternar(o.v)} />
+                <span className="truncate flex-1" title={o.etq}>{o.etq}</span>
+                {o.n != null && <span className="text-[#5A6A74] tabular-nums">{o.n}</span>}
+              </label>
+            ))}
+            {!vistas.length && <div className="px-2 py-1 text-[#5A6A74]">No matches</div>}
+          </div>
+        </div>
+      )}
+    </>
   );
 };
