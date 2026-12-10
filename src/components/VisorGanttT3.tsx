@@ -30,14 +30,20 @@ const esOscuro = (hex: string) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5;
 };
 const ESCALAS: [number, string][] = [[0.4, 'Years'], [1, 'Quarters'], [3, 'Months'], [8, 'Weeks']];
-/** Margen a la derecha del fin del proyecto (días), para el triángulo de la barra resumen. */
-const MARGEN_DIAS = 25;
+/** Hueco a la derecha del fin de cada barra para la etiqueta con su fecha de fin (px). */
+const ETQ_FIN = 62;
 
 /** dd-MMM-yy como T₃ (minutos «ingenuos» del XER, en UTC). */
 const fCorta = (t: number | null | undefined) => {
   if (t == null || !isFinite(t)) return '';
   const d = new Date(t * 60000);
   return `${String(d.getUTCDate()).padStart(2, '0')}-${MESES[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(2)}`;
+};
+/** dd-mm-yy, como la etiqueta de fin de las barras de T₃. */
+const fNum = (t: number | null | undefined) => {
+  if (t == null || !isFinite(t)) return '';
+  const d = new Date(t * 60000);
+  return `${String(d.getUTCDate()).padStart(2, '0')}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCFullYear()).slice(2)}`;
 };
 const hora = (t: number) => new Date(t * 60000).toISOString().slice(11, 16);
 /** Tramos en píxeles: se juntan los huecos de menos de 3 px (fines de semana…). */
@@ -57,9 +63,10 @@ export const VisorGanttT3: React.FC = () => {
   const [visor, setVisor] = React.useState<VisorT3 | null>(null);
   const [cargando, setCargando] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [pxFijo, setPxFijo] = React.useState<number>(() => leerLS('cronograma.t3.px', 0.4));
+  /** Por defecto Months (3 px/día) desde la fecha de datos (decisión del 10-dic-2026). */
+  const [pxFijo, setPxFijo] = React.useState<number>(() => leerLS('cronograma.t3.escala', 3));
   /** «Fit»: los meses se ajustan para que todo el proyecto quepa en el ancho visible (sin hueco a la derecha). */
-  const [ajustar, setAjustar] = React.useState<boolean>(() => leerLS('cronograma.t3.ajustar', true));
+  const [ajustar, setAjustar] = React.useState<boolean>(() => leerLS('cronograma.t3.fit', false));
   const [anchoVista, setAnchoVista] = React.useState(1200);
   const [verLB, setVerLB] = React.useState<boolean>(() => leerLS('cronograma.t3.lb', true));
   const [abiertos, setAbiertos] = React.useState<Set<string>>(new Set());
@@ -69,8 +76,10 @@ export const VisorGanttT3: React.FC = () => {
   const [altoVista, setAltoVista] = React.useState(600);
   const scroller = React.useRef<HTMLDivElement>(null);
   const centrado = React.useRef(false);
+  /** Al abrir y al pulsar una escala, la fecha de datos va al borde izquierdo del Gantt. */
+  const anclar = React.useRef(true);
 
-  React.useEffect(() => { try { localStorage.setItem('cronograma.t3.px', JSON.stringify(pxFijo)); localStorage.setItem('cronograma.t3.ajustar', JSON.stringify(ajustar)); localStorage.setItem('cronograma.t3.lb', JSON.stringify(verLB)); } catch { /* sin almacenamiento */ } }, [pxFijo, ajustar, verLB]);
+  React.useEffect(() => { try { localStorage.setItem('cronograma.t3.escala', JSON.stringify(pxFijo)); localStorage.setItem('cronograma.t3.fit', JSON.stringify(ajustar)); localStorage.setItem('cronograma.t3.lb', JSON.stringify(verLB)); } catch { /* sin almacenamiento */ } }, [pxFijo, ajustar, verLB]);
 
   const leer = React.useCallback((recargar = false) => {
     setCargando(true); setError(null);
@@ -131,26 +140,28 @@ export const VisorGanttT3: React.FC = () => {
     if (!isFinite(ini)) { ini = Date.UTC(2024, 0, 1) / 60000; fin = ini + 365 * 1440; }
     const d0 = new Date(ini * 60000);
     const desde = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1) / 60000;
-    return { desde, hasta: fin + MARGEN_DIAS * 1440 };
+    return { desde, fin };
   }, [visor]);
   // Ancho visible del Gantt (sin la tabla ni la barra de desplazamiento vertical)
   const anchoUtil = Math.max(300, anchoVista - ANCHO_IZQ);
-  const px = ajustar ? Math.min(40, Math.max(0.05, anchoUtil / ((rango.hasta - rango.desde) / 1440))) : pxFijo;
+  const px = ajustar ? Math.min(40, Math.max(0.05, (anchoUtil - ETQ_FIN) / Math.max(1, (rango.fin - rango.desde) / 1440))) : pxFijo;
   const setPx = (v: number) => { setAjustar(false); setPxFijo(v); };
   const xDe = (t: number) => ((t - rango.desde) / 1440) * px;
-  const anchoGantt = Math.max(anchoUtil, xDe(rango.hasta));
+  // Hasta el fin del proyecto más el hueco de su etiqueta de fecha; nunca más estrecho que lo visible
+  const anchoGantt = Math.max(anchoUtil, xDe(rango.fin) + ETQ_FIN);
+  const hastaVis = rango.desde + (anchoGantt / px) * 1440;
   const meses = React.useMemo(() => {
     const out: { t: number; etq: string; anio: number; mes: number }[] = [];
     const d = new Date(rango.desde * 60000);
     let y = d.getUTCFullYear(), mo = d.getUTCMonth();
     for (;;) {
       const t = Date.UTC(y, mo, 1) / 60000;
-      if (t > rango.hasta) break;
+      if (t > hastaVis) break;
       out.push({ t, etq: MESES[mo], anio: y, mes: mo });
       mo++; if (mo > 11) { mo = 0; y++; }
     }
     return out;
-  }, [rango]);
+  }, [rango, hastaVis]);
   const bandaEscala = px >= 8 ? 8 : px >= 3 ? 3 : px >= 1 ? 1 : 0.4;
 
   // Al abrir y al cambiar de escala: que se vea la fecha de datos
@@ -159,10 +170,11 @@ export const VisorGanttT3: React.FC = () => {
     if (!el || !visor) return;
     setAltoVista(el.clientHeight);
     const x = ANCHO_IZQ + xDe(visor.fechaDatos);
+    if (anclar.current) { el.scrollLeft = Math.max(0, x - ANCHO_IZQ - 6); anclar.current = false; centrado.current = true; return; }
     if (!centrado.current || x < el.scrollLeft + ANCHO_IZQ + 40 || x > el.scrollLeft + el.clientWidth - 60) el.scrollLeft = Math.max(0, x - ANCHO_IZQ - (el.clientWidth - ANCHO_IZQ) / 2);
     centrado.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visor, px]);
+  }, [visor, px, ajustar]);
   React.useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -231,10 +243,10 @@ export const VisorGanttT3: React.FC = () => {
         </label>
         <div className="ml-auto flex items-center gap-1 text-[#5A6A74]">
           Timescale
-          <button data-gantt-t3-escala="Fit" onClick={() => setAjustar(true)} title="Todo el proyecto en el ancho visible"
+          <button data-gantt-t3-escala="Fit" onClick={() => { anclar.current = true; setAjustar(true); }} title="Todo el proyecto en el ancho visible"
             className={`px-2 py-0.5 rounded cursor-pointer ${ajustar ? 'bg-[#312E81] text-white' : 'hover:bg-white'}`}>Fit</button>
           {ESCALAS.map(([v, l]) => (
-            <button key={l} data-gantt-t3-escala={l} onClick={() => setPx(v)}
+            <button key={l} data-gantt-t3-escala={l} onClick={() => { anclar.current = true; setPx(v); }}
               className={`px-2 py-0.5 rounded cursor-pointer ${!ajustar && px === v ? 'bg-[#312E81] text-white' : !ajustar && bandaEscala === v ? 'bg-[#EEF0FB] text-[#312E81] ring-1 ring-[#C9CDEB]' : 'hover:bg-white'}`}>{l}</button>
           ))}
         </div>
@@ -306,6 +318,7 @@ export const VisorGanttT3: React.FC = () => {
                           ? <div className="absolute h-1 bg-[#14212A]" style={{ left: x0, width: Math.max(2, x1 - x0), top: 7 }} />
                           : tramosPx(n.tramos, xDe).map(([a, b]) => <div key={`t${a}`} className="absolute h-1 bg-[#14212A]" style={{ left: ANCHO_IZQ + a, width: Math.max(2, b - a), top: 7 }} />)}
                         {tri(x0)}{tri(x1)}
+                        <div data-gantt-t3-fin className="absolute text-[10px] font-semibold text-[#14212A] whitespace-nowrap pointer-events-none" style={{ left: x1 + 7, top: 4 }}>{fNum(n.fin)}</div>
                         {!abierto && tramosPx(n.tReal, xDe).map(([a, b]) => (
                           <div key={`r${a}`} className="absolute h-2.5 bg-[#1F4FE0]" style={{ left: ANCHO_IZQ + a, width: Math.max(2, b - a), top: 6 }} />
                         ))}
@@ -351,6 +364,10 @@ export const VisorGanttT3: React.FC = () => {
                           style={{ left: ANCHO_IZQ + xDe((a.resto ?? a.ini)!), width: Math.max(2, xDe(a.fin) - xDe((a.resto ?? a.ini)!)), top: yB }} />
                       )}
                     </>
+                  )}
+                  {a.fin != null && (hito ? a.ini != null : true) && (
+                    <div data-gantt-t3-fin className="absolute text-[10px] text-[#14212A] whitespace-nowrap pointer-events-none"
+                      style={{ left: ANCHO_IZQ + (hito ? xDe(a.ini!) + 8 : xDe(a.fin) + 5), top: yB - 2 }}>{fNum(hito ? a.ini : a.fin)}{(hito ? a.iniA : a.finA) ? ' A' : ''}</div>
                   )}
                 </div>
               );
