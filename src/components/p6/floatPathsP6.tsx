@@ -236,6 +236,8 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m, version]);
   const valor = React.useCallback((it: Item, k: CampoFp): string => {
+    // Los hitos no tienen CAP / SCAP / SubC… ni fase (decisión del 10-dic-2026): en esos niveles van juntos como «Milestone»
+    if (it.a.hito && k !== 'path' && k !== 'wbs' && k !== 'capitulo' && k !== 'estado') return 'Milestone';
     switch (k) {
       case 'path': return String(it.r.k);
       case 'wbs': return wbsInfo.etq(it.a.wbs);
@@ -441,7 +443,7 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
         <td colSpan={4} className="py-[3px] pr-2 font-semibold whitespace-nowrap overflow-hidden text-ellipsis" style={{ paddingLeft: sangria }}
           title={n.campo === 'path' ? `Float Path ${n.valor}` : `${etqCampo(n.campo)}: ${n.valor}`}>
           <span className="inline-flex items-center gap-1">{abierto ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-            {n.campo === 'path' ? `Float Path ${n.valor}` : <><span className="font-normal text-[#5B63B7]">{etqCampo(n.campo)}:</span> {n.valor}</>}
+            {n.campo === 'path' ? `Float Path ${n.valor}` : n.valor === 'Milestone' ? <span data-fp-hitos>Milestone</span> : <><span className="font-normal text-[#5B63B7]">{etqCampo(n.campo)}:</span> {n.valor}</>}
           </span>
           <span className="ml-2 font-normal text-[#5B63B7]">
             ({n.items.length}){r ? ` · float ${dias(r.tf)} d${r.une ? ` · joins ${r.une}` : ' · ends here'}` : ''}
