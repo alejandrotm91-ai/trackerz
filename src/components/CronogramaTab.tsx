@@ -16,6 +16,7 @@ import { exportGanttToPdfA3 } from '../utils/exportGanttPdf';
 import { compareWbs, parseWbsAndDescription, DEFAULT_CHAPTER_DESCRIPTIONS, hasDirectoOrDSegment } from '../utils/masterCdoHierarchy';
 import { LEVEL_STYLES } from '../utils/nivelesJerarquia';
 const VisorGanttT3 = React.lazy(() => import('./VisorGanttT3'));
+import { hojasTarjetas, filtrarEstadoHolgura, filtrarTipo, etiquetaTarjetas } from '../utils/filtroTarjetasGantt';
 
 interface CronogramaTabProps {
   actividades: any[];
@@ -692,6 +693,18 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
     };
   }, [isSearchPopupOpen]);
 
+  // Tarjetas «Estado de Actividades» y «Tipología» → visor de T₃ (decisión del 10-dic-2026):
+  // las partidas que cuenta la tarjeta elegida, enlazadas por Activity ID (= task_code del XER)
+  const idsTarjetas = React.useMemo(() => {
+    const hay = [ganttStatus, ganttFloat, ganttTipo].some(v => v && v !== 'all');
+    if (!hay) return null;
+    const lista = filtrarTipo(filtrarEstadoHolgura(hojasTarjetas(filteredActividadesForStats), ganttStatus, ganttFloat), ganttTipo);
+    const ids = new Set<string>();
+    for (const a of lista) { const id = String(a.activityId ?? '').trim(); if (id) ids.add(id); }
+    return ids;
+  }, [filteredActividadesForStats, ganttStatus, ganttFloat, ganttTipo]);
+  const etiquetaFiltroTarjetas = etiquetaTarjetas(ganttStatus, ganttFloat, ganttTipo);
+
   const getUniqueValues = (field: 'cap' | 'scap' | 'subcontratista' | 'pac') => {
     const valuesSet = new Set<string>();
     
@@ -1339,7 +1352,8 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
 
       {/* Visor de T₃ (decisión del 10-dic-2026): sustituye al Gantt del Master; jerarquía WBS de T₃ con Start / Finish y barras */}
       <React.Suspense fallback={<div className="h-40 flex items-center justify-center text-[12px] text-slate-500 bg-white border border-slate-200 rounded-xl mb-4">Cargando el visor de T₃…</div>}>
-        <VisorGanttT3 />
+        <VisorGanttT3 filtroIds={idsTarjetas} etiquetaFiltro={etiquetaFiltroTarjetas}
+          onQuitarFiltro={() => { setGanttStatus('all'); setGanttFloat('all'); setGanttTipo('all'); }} />
       </React.Suspense>
 
       {/* Reporte de Atrasos Card */}

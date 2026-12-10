@@ -59,7 +59,15 @@ const leerLS = <T,>(k: string, def: T): T => { try { const v = localStorage.getI
 
 type Fila = { tipo: 'wbs'; nodo: NodoT3 } | { tipo: 'act'; a: ActT3; nivel: number };
 
-export const VisorGanttT3: React.FC = () => {
+export interface PropsVisorT3 {
+  /** Activity ID de las partidas elegidas en las tarjetas de arriba (Estado / Tipología); null = sin filtro. */
+  filtroIds?: Set<string> | null;
+  /** Texto de lo elegido en las tarjetas, p. ej. «En Curso · Obra Civil». */
+  etiquetaFiltro?: string;
+  onQuitarFiltro?: () => void;
+}
+
+export const VisorGanttT3: React.FC<PropsVisorT3> = ({ filtroIds = null, etiquetaFiltro = '', onQuitarFiltro }) => {
   const [visor, setVisor] = React.useState<VisorT3 | null>(null);
   const [cargando, setCargando] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -98,9 +106,22 @@ export const VisorGanttT3: React.FC = () => {
   const terminos = React.useMemo(() => busqueda.split(',').map(s => s.trim().toLowerCase()).filter(Boolean), [busqueda]);
   const raices = React.useMemo(() => {
     if (!visor) return [] as NodoT3[];
-    if (!terminos.length) return visor.raices;
-    return filtrarVisor(visor, a => terminos.some(q => a.cod.toLowerCase().includes(q) || a.nombre.toLowerCase().includes(q)));
-  }, [visor, terminos]);
+    if (!terminos.length && !filtroIds) return visor.raices;
+    return filtrarVisor(visor, a => (!filtroIds || filtroIds.has(a.cod))
+      && (!terminos.length || terminos.some(q => a.cod.toLowerCase().includes(q) || a.nombre.toLowerCase().includes(q))));
+  }, [visor, terminos, filtroIds]);
+  // Cuántas de las partidas de las tarjetas están en T₃ (el Master puede tener rubros que aún no están)
+  const enT3 = React.useMemo(() => {
+    if (!visor || !filtroIds) return 0;
+    let k = 0;
+    const ver = (n: NodoT3) => { for (const a of n.tareas) if (filtroIds.has(a.cod)) k++; n.hijos.forEach(ver); };
+    visor.raices.forEach(ver);
+    return k;
+  }, [visor, filtroIds]);
+  // Al cambiar el filtro de las tarjetas, la jerarquía queda plegada (raíz y primer nivel), como en T₃
+  React.useEffect(() => {
+    if (visor) setAbiertos(new Set(visor.raices.map(r => r.id)));
+  }, [filtroIds, visor]);
   const filtrando = terminos.length > 0;
   const nMax = React.useMemo(() => {
     let mx = 0;
@@ -238,6 +259,16 @@ export const VisorGanttT3: React.FC = () => {
             <button id="gantt-t3-buscar-quitar" onClick={() => { setBorrador(''); setBusqueda(''); }} className="absolute right-1 text-[#7A868D] hover:text-[#14212A] cursor-pointer"><X className="w-3 h-3" /></button>
           )}
         </div>
+        {filtroIds && (
+          <div id="gantt-t3-filtro-tarjetas" className="flex items-center gap-1.5 ml-2 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-400 text-[10.5px] text-[#14212A]"
+            title="Filtro de las tarjetas Estado de Actividades / Tipología, enlazado por Activity ID">
+            <span className="font-semibold">Tarjetas: {etiquetaFiltro}</span>
+            <span className="text-[#5A6A74]">· {enT3.toLocaleString('es-ES')} de {filtroIds.size.toLocaleString('es-ES')} en T₃</span>
+            {onQuitarFiltro && (
+              <button id="gantt-t3-filtro-tarjetas-quitar" onClick={onQuitarFiltro} className="text-[#7A868D] hover:text-[#14212A] cursor-pointer" title="Quitar el filtro de las tarjetas"><X className="w-3 h-3" /></button>
+            )}
+          </div>
+        )}
         <label className="flex items-center gap-1 ml-2 cursor-pointer select-none">
           <input id="gantt-t3-lb" type="checkbox" checked={verLB} onChange={e => setVerLB(e.target.checked)} /> Baseline
         </label>
@@ -380,7 +411,7 @@ export const VisorGanttT3: React.FC = () => {
           <span className="flex items-center gap-1"><span className="inline-block w-0.5 h-2.5 bg-[#CD0000]/70" /> Data Date <b className="font-semibold text-[#14212A]">{fCorta(visor.fechaDatos)} {hora(visor.fechaDatos)}</b></span>
           {visor.finProyecto != null && <span className="flex items-center gap-1"><span className="inline-block h-2.5 border-l-2 border-dashed border-[#7C3AED]" /> Must Finish By <b className="font-semibold text-[#14212A]">{fCorta(visor.finProyecto)}</b></span>}
           {raiz && <span>Finish <b className="font-semibold text-[#14212A]">{fCorta(raiz.fin)}</b></span>}
-          {filtrando && <span className="text-[#312E81]">Búsqueda: {raices.reduce((s, r) => s + r.n, 0).toLocaleString('es-ES')} actividades</span>}
+          {(filtrando || filtroIds) && <span className="text-[#312E81]">{filtrando ? 'Búsqueda' : 'Tarjetas'}: {raices.reduce((s, r) => s + r.n, 0).toLocaleString('es-ES')} actividades{raices.length === 0 ? ' — ninguna en T₃' : ''}</span>}
           <span className="ml-auto">Solo consulta · la jerarquía y las fechas del cronograma T₃ guardado</span>
         </div>
       )}
