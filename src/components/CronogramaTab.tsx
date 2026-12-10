@@ -15,6 +15,7 @@ import { isIgnoredFinishDate } from '../utils/helpers';
 import { exportGanttToPdfA3 } from '../utils/exportGanttPdf';
 import { compareWbs, parseWbsAndDescription, DEFAULT_CHAPTER_DESCRIPTIONS, hasDirectoOrDSegment } from '../utils/masterCdoHierarchy';
 import { LEVEL_STYLES } from '../utils/nivelesJerarquia';
+import type { VisorT3 } from '../utils/p6/visorT3';
 
 interface CronogramaTabProps {
   actividades: any[];
@@ -231,13 +232,14 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
     });
   }, [rawActividades, isPartidaD]);
 
-  const { globalMinFloat, hasNegativeGlobalFloat } = React.useMemo(() => {
+  const { globalMinFloat: globalMinFloatM3, hasNegativeGlobalFloat: hasNegativeGlobalFloatM3 } = React.useMemo(() => {
     const validFloats = actividades
       .filter(a => a.esItemHoja && a.totalFloat !== null && a.totalFloat !== undefined && !isNaN(Number(a.totalFloat)))
       .map(a => Number(a.totalFloat));
     const minVal = validFloats.length > 0 ? Math.min(...validFloats) : 0;
     return { globalMinFloat: minVal, hasNegativeGlobalFloat: minVal < 0 };
   }, [actividades]);
+  const globalMinFloat = globalMinFloatM3, hasNegativeGlobalFloat = hasNegativeGlobalFloatM3;
 
   const ganttBodyRef = useRef<HTMLDivElement>(null);
   const ganttBarRef = useRef<HTMLDivElement>(null);
@@ -306,6 +308,30 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
   const [appliedSelectedRoots, setAppliedSelectedRoots] = React.useState<Set<string>>(new Set());
   const [ganttHierarchyLevel, setGanttHierarchyLevel] = React.useState<string>('all');
   const [ganttHierarchyMode, setGanttHierarchyMode] = React.useState<'wbs' | 'tipo_subc_scap_unit'>('wbs');
+
+  // Fuente de las fechas del Gantt (decisión del 10-dic-2026): M₃ (Master) o T₃ (visor del XER de la nube, solo consulta)
+  const [fuenteGantt, setFuenteGanttState] = React.useState<'m3' | 't3'>(() => {
+    try { return localStorage.getItem('cronograma.ganttFuente') === 't3' ? 't3' : 'm3'; } catch { return 'm3'; }
+  });
+  const [visorT3, setVisorT3] = React.useState<VisorT3 | null>(null);
+  const [cargandoT3, setCargandoT3] = React.useState(false);
+  const [errorT3, setErrorT3] = React.useState<string | null>(null);
+  const setFuenteGantt = (v: 'm3' | 't3') => {
+    setFuenteGanttState(v);
+    try { localStorage.setItem('cronograma.ganttFuente', v); } catch { /* sin almacenamiento */ }
+  };
+  const leerT3 = React.useCallback((recargar = false) => {
+    setCargandoT3(true);
+    setErrorT3(null);
+    import('../utils/p6/visorT3')
+      .then(mod => mod.cargarVisorT3(recargar))
+      .then(v => { setVisorT3(v); if (!v) setErrorT3('No hay un XER de T₃ guardado en la nube.'); })
+      .catch(e => setErrorT3(e instanceof Error ? e.message : String(e)))
+      .finally(() => setCargandoT3(false));
+  }, []);
+  React.useEffect(() => {
+    if (fuenteGantt === 't3' && !visorT3 && !cargandoT3 && !errorT3) leerT3();
+  }, [fuenteGantt, visorT3, cargandoT3, errorT3, leerT3]);
 
   const [internalGanttPAc, setInternalGanttPAc] = React.useState<string>('all');
   const ganttPAc = propsGanttPAc ?? internalGanttPAc;
@@ -1844,6 +1870,17 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
           );
         };
 
+        // ── Fuente: M₃ (Master) o T₃ (visor de fechas del XER; decisión del 10-dic-2026) ──
+        const esT3 = fuenteGantt === 't3' && !!visorT3;
+        const actsGantt: any[] = esT3 ? visorT3!.actividades : actividades;
+        const fechaCorteGantt: Date = esT3 && visorT3!.fechaDatos ? visorT3!.fechaDatos : fechaCorteState;
+        const { globalMinFloat, hasNegativeGlobalFloat } = (() => {
+          if (!esT3) return { globalMinFloat: globalMinFloatM3, hasNegativeGlobalFloat: hasNegativeGlobalFloatM3 };
+          let min: number | null = null;
+          for (const a of actsGantt) if (a.esItemHoja && a.totalFloat !== null && a.totalFloat !== undefined && (min === null || a.totalFloat < min)) min = a.totalFloat;
+          return { globalMinFloat: min ?? 0, hasNegativeGlobalFloat: (min ?? 0) < 0 };
+        })();
+
         // ── Construir árbol normalizado desde actividades ─────────────
         const ganttNodes: any[] = [];
         const partidasAdded = new Set<string>();
@@ -1851,7 +1888,7 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
         if (ganttHierarchyMode === 'wbs') {
           // Pre-populate descriptions dictionary from Column A and activity names
           const wbsDescLookup = new Map<string, string>();
-          actividades.forEach(a => {
+          actsGantt.forEach(a => {
             const raw = a.wbs || (a as any).wbsRaw || '';
             const p = parseWbsAndDescription(raw);
             if (p.description) {
@@ -1868,7 +1905,7 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
             }
           });
 
-          actividades.forEach(a => {
+          actsGantt.forEach(a => {
             const rawWbs = a.wbs || (a as any).wbsRaw || '';
             const scapLower = String(a.scap || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
             const isValvula = scapLower === 'valvulas' || /valvul/i.test(scapLower);
@@ -1917,7 +1954,8 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
               }
             } else {
               // Eliminar actividades que no tienen total float (campo es null o indefinido)
-              if (a.totalFloat === null || a.totalFloat === undefined) return;
+              // (en T₃ las terminadas no tienen holgura y se muestran igual)
+              if (!esT3 && (a.totalFloat === null || a.totalFloat === undefined)) return;
 
               // Excluir actividades con finish 30-abr-2027 (específicamente 08:00 am / fecha fin 30-abr-2027)
               if (isIgnoredFinishDate(a.finish)) return;
@@ -1953,7 +1991,7 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
           const scapsAdded = new Set<string>();
           const unitsAdded = new Set<string>();
 
-          actividades.forEach(a => {
+          actsGantt.forEach(a => {
             if (!a.esItemHoja) return;
             const rawWbs = a.wbs || '';
             const scapLower = String(a.scap || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
@@ -1963,7 +2001,7 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
             const wbs = normalize(rawWbs);
             if (!wbs.startsWith('p.') && !wbs.startsWith('p.D') && !wbs.toLowerCase().startsWith('p.d')) return;
             if (/^p\d{4}$/.test(wbs)) return;
-            if (a.totalFloat === null || a.totalFloat === undefined) return;
+            if (!esT3 && (a.totalFloat === null || a.totalFloat === undefined)) return;
             if (isIgnoredFinishDate(a.finish)) return;
 
             const compVal = (a.componente || (a as any).comp || '').trim() || 'Sin Componente';
@@ -2231,7 +2269,7 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
           if (isValidDate(n.blFinish)) datesList.push(n.blFinish.getTime());
         });
         if (isValidDate(today)) datesList.push(today.getTime());
-        if (isValidDate(fechaCorteState)) datesList.push(fechaCorteState.getTime());
+        if (isValidDate(fechaCorteGantt)) datesList.push(fechaCorteGantt.getTime());
 
         if (!datesList.length) {
           return (
@@ -2292,7 +2330,7 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
           return Math.max(0, Math.min(ratio * TOTAL_W, TOTAL_W));
         };
         const todayX = dateToX(today);
-        const fechaCorteX = dateToX(fechaCorteState);
+        const fechaCorteX = dateToX(fechaCorteGantt);
 
         // ── Colores por status ────────────────────────────────────────
         const statusColor = (s: string) => ({ 'Completed': '#16a34a', 'In Progress': '#2563eb', 'Not Started': '#6b7280' }[s] || '#ea580c');
@@ -3028,12 +3066,12 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
         const a_find_or_mock = (key: string) => {
           if (key.includes('__ACT__')) {
             const id = key.split('__ACT__')[1].split('_')[0];
-            return actividades.find(act => (act.activityId || act.id) === id) || { avance: 0, avanceAT: 0 };
+            return actsGantt.find(act => (act.activityId || act.id) === id) || { avance: 0, avanceAT: 0 };
           }
           const parts = key.split('.__');
           if (parts.length > 1) {
             const id = parts[1];
-            return actividades.find(act => act.id === id) || { avance: 0, avanceAT: 0 };
+            return actsGantt.find(act => act.id === id) || { avance: 0, avanceAT: 0 };
           }
           return { avance: 0, avanceAT: 0 };
         };
@@ -3211,6 +3249,53 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
               {/* Fila 1 de Controles: Jerarquía, Status, TF, Exp/Colap, P.Ac, P6 y Export */}
               <div className="flex items-center gap-2.5 flex-wrap">
                 <span className="text-xs font-['Barlow_Condensed'] font-semibold text-[#14212A] mr-1 uppercase tracking-wider">Gantt</span>
+
+              {/* Fuente de las fechas: M₃ (Master) o T₃ (visor del XER de la nube; decisión del 10-dic-2026) */}
+              <div className="inline-flex p-0.5 rounded-lg bg-white border border-[#D5DEE2] shadow-xs select-none shrink-0" id="gantt-fuente-toggle">
+                {([['m3', 'M', 'Fechas del Master (M₃)'], ['t3', 'T', 'Visor de fechas de Trakciona T₃: el cronograma guardado en la nube (solo consulta)']] as const).map(([v, letra, titulo]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    id={`btn-gantt-fuente-${v}`}
+                    data-gantt-fuente={v}
+                    onClick={() => {
+                      if (fuenteGantt === v) return;
+                      setFuenteGantt(v);
+                      setGanttExp(new Set());
+                      setSelectedRoots(new Set());
+                      setAppliedSelectedRoots(new Set());
+                      setGanttHierarchyLevel('all');
+                    }}
+                    className={`flex items-center px-3 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                      fuenteGantt === v ? 'bg-[#14212A] text-white shadow-xs' : 'text-[#5A6A74] hover:text-[#14212A] hover:bg-[#F5F8F9]'
+                    }`}
+                    title={titulo}
+                  >
+                    {letra}<sub className="text-[8px]">3</sub>
+                  </button>
+                ))}
+              </div>
+              {fuenteGantt === 't3' && (
+                <span id="gantt-t3-info" className={`inline-flex items-center gap-1.5 text-[10px] font-semibold px-2 py-1 rounded-lg border shrink-0 ${errorT3 ? 'bg-red-50 border-red-200 text-red-700' : 'bg-[#EEF0FB] border-[#C9CDEB] text-[#1E1B4B]'}`}>
+                  {cargandoT3 ? 'Cargando T₃ de la nube…'
+                    : errorT3 ? errorT3
+                    : visorT3 ? (
+                      <>
+                        <span>T₃{visorT3.proyecto ? ` · ${visorT3.proyecto}` : ''}</span>
+                        <span className="text-[#5B63B7]">Data Date {visorT3.fechaDatos ? visorT3.fechaDatos.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: '2-digit' }) : '—'}</span>
+                        <span className="text-[#5B63B7]">· {visorT3.nActividades.toLocaleString('es-ES')} act.</span>
+                        {visorT3.meta?.guardadoEn && (
+                          <span className="text-[#5B63B7]" title={`Guardado por ${visorT3.meta.guardadoPor || '—'}`}>· guardado {new Date(visorT3.meta.guardadoEn).toLocaleDateString('es-ES', { day: '2-digit', month: 'short' })} {new Date(visorT3.meta.guardadoEn).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</span>
+                        )}
+                      </>
+                    ) : null}
+                  {!cargandoT3 && (
+                    <button type="button" id="btn-gantt-t3-recargar" onClick={() => leerT3(true)} className="p-0.5 rounded hover:bg-white" title="Volver a leer el cronograma de T₃ de la nube">
+                      <RefreshCw className="w-3 h-3" />
+                    </button>
+                  )}
+                </span>
+              )}
 
               {/* Toggle de Jerarquía (Vista 1 WBS vs Vista 2 Tipo - SubC - Scap - Unit) */}
               <div className="inline-flex p-0.5 rounded-lg bg-white border border-[#D5DEE2] shadow-xs select-none shrink-0" id="gantt-hierarchy-mode-toggle">
@@ -3543,7 +3628,7 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
               </div>
 
               {/* Informative DD block located right next to active actions */}
-              <div className="flex items-center gap-1.5 bg-emerald-50 text-emerald-800 px-2 py-1 rounded-xl border border-emerald-200/65 shadow-mini shrink-0 select-none">
+              <div className={`${esT3 ? 'hidden' : 'flex'} items-center gap-1.5 bg-emerald-50 text-emerald-800 px-2 py-1 rounded-xl border border-emerald-200/65 shadow-mini shrink-0 select-none`}>
                 <Calendar className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 <span className="text-[10px] font-black tracking-wider text-emerald-800">p6:</span>
                 {isLoggedIn ? (
