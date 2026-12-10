@@ -5,7 +5,7 @@
  * Todos consultan; solo el administrador edita, programa y guarda.
  */
 import React from 'react';
-import { Timer, ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet, FileText, CalendarClock } from 'lucide-react';
+import { Timer, ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet, FileText, CalendarClock, Route } from 'lucide-react';
 import { leerXer, escribirXer, codificarXer, decodificarXer, celda } from '../../utils/p6/xer';
 import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import type { Actividad, PlanillaItem } from '../../types';
@@ -33,6 +33,7 @@ import { DialogoChequeo } from './chequeoP6';
 import { compararAtributosMaster, aplicarAtributosMaster } from '../../utils/p6/atributosMaster';
 import { useMasterVivo, FUENTE_LABEL } from '../../utils/masterLive';
 import { DialogoCalendarios } from './calendariosP6';
+import { DialogoFloatPaths } from './floatPathsP6';
 import { DialogoCuadrillas, useMatrizPersonal } from './cuadrillasP6';
 import { estimarCuadrillas, POR_DEFECTO } from '../../utils/p6/cuadrillas';
 import { CUADRILLA_DISCIPLINA, FACTOR_LOCAL, esPrecomEq, rendimientoDe, type Disciplina } from '../../utils/p6/rendimientos';
@@ -309,6 +310,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const [verSoloMaster, setVerSoloMaster] = React.useState(false);
   const [verChequeo, setVerChequeo] = React.useState(false);
   const [verCalendarios, setVerCalendarios] = React.useState(false);
+  const [verFloatPaths, setVerFloatPaths] = React.useState(false);
   const [verUso, setVerUso] = React.useState(true); // el panel Activity Usage se abre por defecto
   const [usoCfg, setUsoCfg] = React.useState<CfgUso>(CFG_USO_DEF);
   // Layouts guardados por el usuario (vistasP6): la predeterminada se aplica una vez al abrir T₃
@@ -2583,6 +2585,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           }} />
       )}
       {verCalendarios && m && <DialogoCalendarios m={m} onCerrar={() => setVerCalendarios(false)} />}
+      {verFloatPaths && m && <DialogoFloatPaths m={m} version={version} onIr={i => { setVerFloatPaths(false); setVista('actividades'); irAActividad(i); }} onCerrar={() => setVerFloatPaths(false)} />}
       {verSoloMaster && m && (
         <DialogoSoloMaster m={m} master={actividadesMaster ?? []} editable={editable} version={version} onCerrar={() => setVerSoloMaster(false)}
           onAplicar={filasSM => {
@@ -3429,6 +3432,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verCalendarios ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#312E81] hover:bg-white hover:border-[#8A8FC9]'}`}>
               <CalendarDays className="w-5 h-5" />
               <span className="text-[8.5px] leading-none text-[#4A4A4A]">Calendar</span>
+            </button>
+            <button id="p6-float-paths-btn" onClick={() => setVerFloatPaths(true)} title="Float Paths: the multiple float paths of the last Schedule (F9), each one in its chain order with its Gantt"
+              className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verFloatPaths ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#312E81] hover:bg-white hover:border-[#8A8FC9]'}`}>
+              <Route className="w-5 h-5" />
+              <span className="text-[8.5px] leading-none text-[#4A4A4A] text-center">Float Paths</span>
             </button>
           </div>
         </div>
