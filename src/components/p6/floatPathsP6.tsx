@@ -251,6 +251,9 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
   const [cfg, setCfgEstado] = React.useState<CfgGrupos>(leerCfg);
   const setCfg = (c: CfgGrupos) => { setCfgEstado(c); setMarcados(new Set()); try { localStorage.setItem('p6.floatPaths.grupos', JSON.stringify(c)); } catch { /* sin almacenamiento */ } };
   const [niveles, setNivelesEstado] = React.useState<CampoFp[]>(leerNiveles);
+  // Ocultar los hitos (decisión del 10-dic-2026): solo actividades en las rutas, recuentos, fechas y Excel
+  const [sinHitos, setSinHitosEstado] = React.useState<boolean>(() => { try { return localStorage.getItem('p6.floatPaths.sinHitos') === '1'; } catch { return false; } });
+  const setSinHitos = (v: boolean) => { setSinHitosEstado(v); try { localStorage.setItem('p6.floatPaths.sinHitos', v ? '1' : '0'); } catch { /* sin almacenamiento */ } };
   const setNiveles = (n: CampoFp[]) => { setNivelesEstado(n); try { localStorage.setItem('p6.floatPaths.niveles', JSON.stringify(n)); } catch { /* sin almacenamiento */ } };
   const grupos = React.useMemo(() => agruparRutas(rutas, cfg), [rutas, cfg]);
   const [sel, setSel] = React.useState<string>(''); // '' = todos
@@ -284,7 +287,7 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
     for (const g of grupos) {
       const nivs = g.rutas.length > 1 ? niveles : niveles.filter(k => k !== 'path');
       // Todas las actividades del grupo por inicio (empate: ruta y orden en la cadena)
-      const items: Item[] = g.rutas.flatMap(r => r.acts.map(a => ({ a, r })))
+      const items: Item[] = g.rutas.flatMap(r => r.acts.filter(a => !sinHitos || !a.hito).map(a => ({ a, r })))
         .sort((x, y) => (x.a.ini ?? Infinity) - (y.a.ini ?? Infinity) || x.r.k - y.r.k || x.a.orden - y.a.orden);
       const construir = (lista: Item[], d: number, key: string, campo: CampoFp, val: string): NodoFp => {
         const n: NodoFp = { key, campo, valor: val, nivel: d, hijos: [], items: lista, ini: null, fin: null, tfMin: null };
@@ -303,7 +306,7 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
       out.set(g.id, construir(items, 0, `g:${g.id}`, 'path', ''));
     }
     return out;
-  }, [grupos, niveles, valor]);
+  }, [grupos, niveles, valor, sinHitos]);
   const todasLasClaves = React.useMemo(() => {
     const s = new Set<string>();
     const rec = (n: NodoFp) => { s.add(n.key); n.hijos.forEach(rec); };
@@ -354,12 +357,12 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
     const d0 = new Date(desde * 60000), d1 = new Date(hasta * 60000);
     const ini = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1) / 60000;
     const fin = Date.UTC(d1.getUTCFullYear(), d1.getUTCMonth() + 1, 1) / 60000;
-    const meses: { t: number; etq: string; anio: boolean }[] = [];
+    const meses: { t: number; mes: number; anio: number }[] = [];
     for (let y = d0.getUTCFullYear(), mo = d0.getUTCMonth(); ; mo++) {
       if (mo > 11) { mo = 0; y++; }
       const tt = Date.UTC(y, mo, 1) / 60000;
       if (tt >= fin) break;
-      meses.push({ t: tt, etq: mo === 0 || !meses.length ? `${MES[mo]} ${String(y).slice(2)}` : MES[mo], anio: mo === 0 || !meses.length });
+      meses.push({ t: tt, mes: mo, anio: y });
     }
     return { ini, fin, meses, x: (tt: number) => ((tt - ini) / (fin - ini)) * anchoGantt };
   }, [vistos, m.fechaDatos, anchoGantt]);
@@ -375,6 +378,7 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
     ws.getRow(1).eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } }; });
     const fecha = (x: number | null) => (x == null ? null : new Date(x * 60000));
     for (const g of vistos) for (const r of g.rutas) r.acts.forEach((a, j) => {
+      if (sinHitos && a.hito) return;
       const row = ws.addRow([g.n, g.tf, r.k, r.tf, a.orden, a.cod, a.nombre, ESTADO[a.estado] ?? a.estado, fecha(a.ini), fecha(a.fin), a.tf, a.ff, a.rel || null, j === r.acts.length - 1 ? r.une || null : null,
         ...extra.map(k => valor({ a, r }, k) || null)]);
       if (g.n === 1) row.getCell(1).font = { bold: true, color: { argb: 'FFB30000' } };
@@ -526,7 +530,7 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
                           <span className={g.n === 1 ? 'text-[#B30000] font-semibold' : ''}>Group {g.n}</span>
                           <span className="text-[#5A6A74] font-normal"> · {g.rutas.length > 1 ? 'paths' : 'path'} {rangos(g.rutas.map(r => r.k))}</span>
                         </td>
-                        <td className={`${td} text-right`}>{g.nAct}</td>
+                        <td className={`${td} text-right`}>{arboles.get(g.id)?.items.length ?? g.nAct}</td>
                         <td className={`${td} text-right ${rojo(g.tf)}`}>{dias(g.tf)}</td>
                         <td className={`${td} text-right`}>{fFecha(g.fin)}</td>
                       </tr>
@@ -540,6 +544,9 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
               <div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-[#EEF2F3] text-[#5A6A74] flex-wrap">
                 <button id="p6-fp-abrir" onClick={desplegarTodo} title="Expand all (Ctrl/⌘ + «+»)" className="px-2 py-0.5 rounded border border-[#D5DEE2] hover:bg-[#F5F8F9] cursor-pointer">Expand all</button>
                 <button id="p6-fp-plegar" onClick={plegarTodo} title="Collapse all (Ctrl/⌘ + «−»)" className="px-2 py-0.5 rounded border border-[#D5DEE2] hover:bg-[#F5F8F9] cursor-pointer">Collapse all</button>
+                <label className="ml-2 flex items-center gap-1 cursor-pointer text-[#312E81]" title="Hide the milestones: the paths show only activities (also in the counts, dates and Excel)">
+                  <input id="p6-fp-sin-hitos" type="checkbox" checked={sinHitos} onChange={e => setSinHitos(e.target.checked)} /> Hide milestones
+                </label>
                 <span className="ml-3 font-semibold text-[#312E81]">Group by</span>
                 <div id="p6-fp-niveles" className="flex items-center gap-1 flex-wrap">
                   {niveles.map((k, j) => (
@@ -576,10 +583,19 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
                       <th className={`${th} text-right`}>Start</th><th className={`${th} text-right`}>Finish</th><th className={`${th} text-right`}>TF (d)</th><th className={`${th} text-right`}>FF (d)</th>
                       <th className={th}>To next</th>
                       <th className={`${th} p-0`}>
-                        <div className="relative h-[20px]">
+                        {/* Dos filas (decisión del 10-dic-2026): años arriba y TODOS los meses abajo (nombre si cabe, si no la inicial) */}
+                        <div id="p6-fp-escala" className="relative h-[30px]">
+                          {escala?.meses.filter((mm, j) => j === 0 || mm.mes === 0).map(mm => {
+                            const x = escala.x(mm.t);
+                            const finAnio = Math.min(escala.fin, Date.UTC(mm.anio + 1, 0, 1) / 60000);
+                            return <span key={`a${mm.anio}`} data-fp-anio={mm.anio} className="absolute top-0 h-[14px] text-[9.5px] font-semibold text-[#312E81] border-l border-[#C9CDEB] pl-0.5 overflow-hidden whitespace-nowrap" style={{ left: x, width: escala.x(finAnio) - x }}>{mm.anio}</span>;
+                          })}
                           {escala?.meses.map(mm => {
-                            const x = escala.x(mm.t), w = anchoGantt / escala.meses.length;
-                            return <span key={mm.t} className="absolute top-[3px] text-[9.5px] font-normal text-[#5A6A74] border-l border-[#D5DEE2] pl-0.5 overflow-hidden whitespace-nowrap" style={{ left: x, width: mm.anio ? Math.max(w, 34) : w }}>{w >= 24 || mm.anio ? mm.etq : ''}</span>;
+                            const x = escala.x(mm.t), w = escala.x(Date.UTC(mm.anio, mm.mes + 1, 1) / 60000) - x;
+                            const etq = w >= 22 ? MES[mm.mes] : MES[mm.mes][0];
+                            return <span key={mm.t} data-fp-mes={`${mm.anio}-${mm.mes + 1}`} title={`${MES[mm.mes]} ${mm.anio}`}
+                              className={`absolute top-[14px] h-[15px] font-normal text-[#5A6A74] border-l border-[#E1E5EE] overflow-hidden whitespace-nowrap text-center ${w < 9 ? 'text-[7.5px]' : 'text-[9px]'}`}
+                              style={{ left: x, width: w }}>{etq}</span>;
                           })}
                         </div>
                       </th>
@@ -596,15 +612,15 @@ export const DialogoFloatPaths: React.FC<{ m: ModeloP6; version: number; onIr: (
                             <td colSpan={4} className="px-2 py-1 font-semibold whitespace-nowrap overflow-hidden text-ellipsis">
                               <span className="inline-flex items-center gap-1">{abierto ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}Group {g.n}</span>
                               <span className="ml-2 font-normal text-white/80">
-                                · float {dias(g.tf)} d · {una ? `Float Path ${una.k}` : `Float Paths ${rangos(g.rutas.map(r => r.k))}`} ({g.nAct})
+                                · float {dias(g.tf)} d · {una ? `Float Path ${una.k}` : `Float Paths ${rangos(g.rutas.map(r => r.k))}`} ({raiz.items.length})
                                 {una ? (una.une ? ` · joins ${una.une}` : ' · ends here') : ''}
                               </span>
                             </td>
-                            <td className="px-1.5 py-1 text-right whitespace-nowrap">{fFecha(g.ini)}</td>
-                            <td className="px-1.5 py-1 text-right whitespace-nowrap">{fFecha(g.fin)}</td>
-                            <td className={`px-1.5 py-1 text-right ${g.tfMin != null && g.tfMin <= 0 ? 'text-[#FFD2D2] font-semibold' : ''}`} title="Worst Total Float of the group">{dias(g.tfMin)}</td>
+                            <td className="px-1.5 py-1 text-right whitespace-nowrap">{fFecha(raiz.ini)}</td>
+                            <td className="px-1.5 py-1 text-right whitespace-nowrap">{fFecha(raiz.fin)}</td>
+                            <td className={`px-1.5 py-1 text-right ${raiz.tfMin != null && raiz.tfMin <= 0 ? 'text-[#FFD2D2] font-semibold' : ''}`} title="Worst Total Float of the group">{dias(raiz.tfMin)}</td>
                             <td colSpan={2} />
-                            <td className="p-0 relative overflow-hidden">{barra(g.ini, g.fin, 'bg-white')}</td>
+                            <td className="p-0 relative overflow-hidden">{barra(raiz.ini, raiz.fin, 'bg-white')}</td>
                           </tr>
                           {abierto && (raiz.hijos.length ? raiz.hijos.flatMap(pintarNodo) : raiz.items.map(it => filaAct(it, 0)))}
                         </React.Fragment>
