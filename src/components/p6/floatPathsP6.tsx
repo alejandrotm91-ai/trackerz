@@ -131,14 +131,17 @@ export function agruparRutas(rutas: Ruta[], cfg: CfgGrupos): GrupoFp[] {
   const min = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x != null); return v.length ? Math.min(...v) : null; };
   const max = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x != null); return v.length ? Math.max(...v) : null; };
   return [...porRaiz.values()].map(rs => {
-    rs.sort((a, b) => a.k - b.k);
-    return { id: rs.map(r => r.k).join('-'), n: 0, rutas: rs, tf: min(rs.map(r => r.tf)), tfMin: min(rs.map(r => r.tfMin)), ini: min(rs.map(r => r.ini)), fin: max(rs.map(r => r.fin)), nAct: rs.reduce((s, r) => s + r.acts.length, 0) };
-  }).sort((a, b) => (a.tf ?? Infinity) - (b.tf ?? Infinity) || a.rutas[0].k - b.rutas[0].k)
+    const id = rs.map(r => r.k).sort((a, b) => a - b).join('-');
+    // Dentro del grupo, las rutas por su inicio de menor a mayor (decisión del 10-dic-2026); empate: número de ruta
+    rs.sort((a, b) => (a.ini ?? Infinity) - (b.ini ?? Infinity) || a.k - b.k);
+    return { id, n: 0, rutas: rs, tf: min(rs.map(r => r.tf)), tfMin: min(rs.map(r => r.tfMin)), ini: min(rs.map(r => r.ini)), fin: max(rs.map(r => r.fin)), nAct: rs.reduce((s, r) => s + r.acts.length, 0) };
+  }).sort((a, b) => (a.tf ?? Infinity) - (b.tf ?? Infinity) || Math.min(...a.rutas.map(r => r.k)) - Math.min(...b.rutas.map(r => r.k)))
     .map((g, j) => ({ ...g, n: j + 1 }));
 }
 
 /** «2, 4–11, 13» */
-export const rangos = (ks: number[]) => {
+export const rangos = (desordenados: number[]) => {
+  const ks = [...desordenados].sort((a, b) => a - b);
   const out: string[] = [];
   for (let j = 0; j < ks.length;) {
     let h = j;
