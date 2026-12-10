@@ -16,7 +16,7 @@ import { predecesorasConductoras } from '../../utils/p6/conductoras';
 import { holguraRelacion, type TipoRel } from '../../utils/p6/cpm';
 import { aMinutos, aTexto } from '../../utils/p6/calendario';
 import { COLS_PEGAR, NOMBRE_CLASE, leerValor, pegarEnCelda, valoresPortapapeles } from '../../utils/p6/pegarCeldas';
-import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, listaWbs, moverActividadWbs, relacionesDeBucles, opcionesFloatPaths, ponerOpcionesFloatPaths, type OpcionesFloatPathsXer, type OpcionWbs, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
+import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, listaWbs, moverActividadWbs, relacionesDeBucles, normalizarHitos, opcionesFloatPaths, ponerOpcionesFloatPaths, type OpcionesFloatPathsXer, type OpcionWbs, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
 import { guardarXerEnNube, leerXerDeNube, type MetaXer } from '../../utils/p6/xerNube';
 import { calcularUso, compacto, faseDe, periodosDeEscala, sumarTramo, type FaseUso, type LineaBaseFilas, type MedidaUso, type SerieUso } from '../../utils/p6/uso';
 import { DialogoNivelacion } from './nivelacionP6';
@@ -1273,7 +1273,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     refrescar();
     const mfb = mm.finProyecto;
     const atraso = mfb != null ? Math.floor(mfb / 1440) - Math.floor(r.finTemprano / 1440) : null;
-    mostrar(`Scheduled in ${Math.round(performance.now() - t0)} ms · project finish ${fCorta(r.finTemprano)}${mfb != null ? ` · Must Finish By ${fCorta(mfb)} (${atraso! >= 0 ? `${atraso} d ahead` : `${-atraso!} d late`})` : ''} · ${r.criticas.toLocaleString('en-US')} critical activities · ${r.rutaLarga.toLocaleString('en-US')} on the longest path${r.floatPaths != null ? ` · ${r.floatPaths} float paths` : ''}${r.ciclos.length ? ` · ${r.ciclos.length} in logic loops` : ''}`);
+    mostrar(`Scheduled in ${Math.round(performance.now() - t0)} ms · project finish ${fCorta(r.finTemprano)}${mfb != null ? ` · Must Finish By ${fCorta(mfb)} (${atraso! >= 0 ? `${atraso} d ahead` : `${-atraso!} d late`})` : ''} · ${r.criticas.toLocaleString('en-US')} critical activities · ${r.rutaLarga.toLocaleString('en-US')} on the longest path${r.floatPaths != null ? ` · ${r.floatPaths} float paths` : ''}${r.hitos.length ? ` · ${r.hitos.length} milestone${r.hitos.length > 1 ? 's' : ''} fixed as in P6 (${r.hitos.slice(0, 5).join(', ')}${r.hitos.length > 5 ? '…' : ''})` : ''}${r.ciclos.length ? ` · ${r.ciclos.length} in logic loops` : ''}`);
     // Bucles de lógica (decisión del 7-dic-2026): como el «Circular relationship» de P6, con sus relaciones;
     // mientras existan, las fechas de sus actividades y de lo que cuelga de ellas no son fiables
     if (r.bucles.length) {
@@ -1622,6 +1622,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
 
   const exportar = () => {
     if (!m) return;
+    normalizarHitos(m);
     actualizarValorGanado(m);
     const bytes = codificarXer(escribirXer(m.xer));
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
@@ -1636,6 +1637,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     if (!m || !editable) return;
     setOcupado('Saving to the cloud…');
     try {
+      normalizarHitos(m);
       actualizarValorGanado(m);
       const nueva = await guardarXerEnNube(escribirXer(m.xer), {
         nombre: nombreArchivo || `${proyecto}.xer`,
@@ -4443,6 +4445,8 @@ const PanelActividad: React.FC<{
   const cal = m.calendarios.get(g('clndr_id'));
   const hd = cal?.horasDia || 8;
   const estado = g('status_code');
+  // Hitos (decisión del 10-dic-2026): el de inicio solo tiene «Started» y el de fin solo «Finished», como P6
+  const hitoIni = g('task_type') === 'TT_Mile', hitoFin = g('task_type') === 'TT_FinMile';
   const log = () => [...cambios];
   const editar = (e: EdicionActividad) => { const l = log(); editarActividad(m, i, e, l); onCambio(l); };
   const fechaInput = (s: string) => s.slice(0, 10);
@@ -4607,19 +4611,19 @@ const PanelActividad: React.FC<{
             <div className="flex flex-col gap-2">
               <Caja titulo={`Status · ${ESTADO_TXT[estado] || estado}`}>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-[5px]">
-                  <Fila etq={<label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" disabled={!editable} checked={!!g('act_start_date')}
+                  <Fila etq={<label className="flex items-center gap-1.5 cursor-pointer" title={hitoFin ? 'Finish milestone: as in P6 it only has an actual finish (check «Finished»)' : hitoIni ? 'Start milestone: as in P6, the actual start completes it' : undefined}><input type="checkbox" disabled={!editable || hitoFin} checked={!!g('act_start_date')}
                     onChange={e => editar({ inicioReal: e.target.checked ? fechaPorDefecto('early_start_date', '08:00') : null, ...(e.target.checked ? {} : { finReal: null }) })} /> Started</label>}>
-                    <CampoFecha className={caja} disabled={!editable || !g('act_start_date')} valor={fechaInput(g('act_start_date'))}
+                    <CampoFecha className={caja} disabled={!editable || !g('act_start_date') || hitoFin} valor={fechaInput(g('act_start_date'))}
                       onConfirmar={v => editar({ inicioReal: `${v} 08:00` })} />
                   </Fila>
                   <Fila etq="Physical %">
                     <input type="number" min="0" max="100" step="1" className={`${caja} text-right`} disabled={!editable} defaultValue={Math.round(num('phys_complete_pct') * 10) / 10}
                       onBlur={e => { const v = Number(e.target.value); if (v !== num('phys_complete_pct')) editar({ avance: v }); }} />
                   </Fila>
-                  <Fila etq={<label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" disabled={!editable || !g('act_start_date')} checked={!!g('act_end_date')}
+                  <Fila etq={<label className="flex items-center gap-1.5 cursor-pointer" title={hitoIni ? 'Start milestone: as in P6 it only has an actual start (check «Started»)' : hitoFin ? 'Finish milestone: as in P6, the actual finish completes it' : undefined}><input type="checkbox" disabled={!editable || hitoIni || (!hitoFin && !g('act_start_date'))} checked={!!g('act_end_date')}
                     onChange={e => editar({ finReal: e.target.checked ? fechaPorDefecto('early_end_date', '16:00') : null })} /> Finished</label>}>
                     {g('act_end_date')
-                      ? <CampoFecha className={caja} disabled={!editable} valor={fechaInput(g('act_end_date'))}
+                      ? <CampoFecha className={caja} disabled={!editable || hitoIni} valor={fechaInput(g('act_end_date'))}
                           onConfirmar={v => editar({ finReal: `${v} 16:00` })} />
                       : <div title={editable ? 'Forecast finish (Early Finish). Change it to set the Remaining Duration (Original if Not Started) so the activity finishes that day; the schedule is recalculated (F9). Check «Finished» to record an actual finish.' : 'Forecast finish (Early Finish)'}>
                           <CampoFecha className={`${caja} !text-[#1F5FBF] italic`} disabled={!editable} valor={fechaInput(g('early_end_date'))}

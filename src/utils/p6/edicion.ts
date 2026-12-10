@@ -79,6 +79,25 @@ export function editarActividad(m: ModeloP6, i: number, e: EdicionActividad, log
   }
   if (e.durRestante !== undefined && estado() !== 'TK_Complete') set('remain_drtn_hr_cnt', num(e.durRestante), 'Remaining Duration (h)');
 
+  // Hitos (decisión del 10-dic-2026): como en P6, un hito no puede estar «In Progress». El de inicio (TT_Mile) se
+  // completa con su Actual Start y el de fin (TT_FinMile) con su Actual Finish; en los dos queda inicio real = fin real,
+  // Completed, 100 % y duración restante 0. Sin fecha real vuelve a Not Started.
+  const tipo = celda(t, f, 'task_type');
+  if ((tipo === 'TT_Mile' || tipo === 'TT_FinMile') && (e.inicioReal !== undefined || e.finReal !== undefined)) {
+    // El de inicio solo atiende a su Actual Start y el de fin a su Actual Finish (la otra fecha se ignora; quitarla
+    // —null— lo deja Not Started, como desmarcar en P6)
+    const propia = tipo === 'TT_Mile' ? e.inicioReal : e.finReal, otra = tipo === 'TT_Mile' ? e.finReal : e.inicioReal;
+    const fecha = propia !== undefined ? propia : otra === null ? null : undefined;
+    if (fecha) completarHito(m, i, fecha, log);
+    else if (fecha === null) {
+      set('act_start_date', '', 'Actual Start');
+      set('act_end_date', '', 'Actual Finish');
+      set('status_code', 'TK_NotStart', 'Status');
+      set('remain_drtn_hr_cnt', '0', 'Remaining Duration (h)');
+      set('phys_complete_pct', '0', 'Physical %');
+    }
+    e = { ...e, inicioReal: undefined, finReal: undefined };
+  }
   if (e.inicioReal !== undefined) {
     if (e.inicioReal) {
       set('act_start_date', e.inicioReal, 'Actual Start');
@@ -108,6 +127,54 @@ export function editarActividad(m: ModeloP6, i: number, e: EdicionActividad, log
     set('cstr_type', e.restriccion?.tipo || '', 'Primary Constraint');
     set('cstr_date', e.restriccion?.tipo ? e.restriccion.fecha : '', 'Primary Constraint Date');
   }
+}
+
+/** Completa un hito en `fecha` como lo deja P6: Actual Start = Actual Finish, Completed, 100 %, restante 0. */
+function completarHito(m: ModeloP6, i: number, fecha: string, log: Cambio[] | null) {
+  const t = m.task, f = t.filas[i];
+  const cod = celda(t, f, 'task_code');
+  const set = (campo: string, valor: string, etiqueta: string) => {
+    const antes = celda(t, f, campo);
+    if (antes === valor) return;
+    ponerCelda(t, f, campo, valor);
+    if (log) registrar(log, cod, etiqueta, antes, valor);
+  };
+  set('act_start_date', fecha, 'Actual Start');
+  set('act_end_date', fecha, 'Actual Finish');
+  set('status_code', 'TK_Complete', 'Status');
+  set('remain_drtn_hr_cnt', '0', 'Remaining Duration (h)');
+  set('phys_complete_pct', '100', 'Physical %');
+}
+
+/**
+ * Corrige los hitos que P6 no acepta (decisión del 10-dic-2026): un hito de inicio «In Progress» (o Not Started con
+ * fecha real) queda Completed en su Actual Start; uno de fin, Completed en su Actual Finish si lo tiene y, si no, vuelve
+ * a Not Started (P6 no usa su inicio). Los Completed no se tocan. Se llama en F9, Save y Export. Devuelve los Activity
+ * ID corregidos.
+ */
+export function normalizarHitos(m: ModeloP6, log: Cambio[] | null = null): string[] {
+  const t = m.task;
+  const out: string[] = [];
+  t.filas.forEach((f, i) => {
+    const tipo = celda(t, f, 'task_type');
+    if (tipo !== 'TT_Mile' && tipo !== 'TT_FinMile') return;
+    const est = celda(t, f, 'status_code'), ini = celda(t, f, 'act_start_date'), fin = celda(t, f, 'act_end_date');
+    // Solo lo que P6 no acepta: «In Progress», o Not Started con fechas reales (los Completed se dejan como vienen)
+    if (est === 'TK_Complete' || (est === 'TK_NotStart' && !ini && !fin)) return;
+    const fecha = tipo === 'TT_Mile' ? ini || fin : fin;
+    if (fecha) completarHito(m, i, fecha, log);
+    else {
+      const cod = celda(t, f, 'task_code');
+      for (const [campo, valor, etq] of [['act_start_date', '', 'Actual Start'], ['act_end_date', '', 'Actual Finish'], ['status_code', 'TK_NotStart', 'Status'], ['phys_complete_pct', '0', 'Physical %'], ['remain_drtn_hr_cnt', '0', 'Remaining Duration (h)']]) {
+        const antes = celda(t, f, campo);
+        if (antes === valor) continue;
+        ponerCelda(t, f, campo, valor);
+        if (log) registrar(log, cod, etq, antes, valor);
+      }
+    }
+    out.push(celda(t, f, 'task_code'));
+  });
+  return out;
 }
 
 /** Agrega una relación lógica. Devuelve un mensaje de error si no se puede. */
@@ -248,7 +315,9 @@ function codigoDe(m: ModeloP6, taskId: string): string {
  * Programa (F9) y escribe los resultados en el XER, como P6: fechas tempranas y tardías,
  * fechas del trabajo restante, holguras, fin del proyecto y fechas de las asignaciones.
  */
-export function programarYEscribir(m: ModeloP6): ResultadoCpm & { criticas: number; rutaLarga: number; floatPaths: number | null } {
+export function programarYEscribir(m: ModeloP6, log: Cambio[] | null = null): ResultadoCpm & { criticas: number; rutaLarga: number; floatPaths: number | null; hitos: string[] } {
+  // Hitos «In Progress» que P6 no acepta: antes de programar (decisión del 10-dic-2026)
+  const hitos = normalizarHitos(m, log);
   const { acts, rels, res } = programarModelo(m);
   const t = m.task;
   let criticas = 0;
@@ -313,7 +382,7 @@ export function programarYEscribir(m: ModeloP6): ResultadoCpm & { criticas: numb
       ponerCelda(tr, fr, 'rem_late_end_date', aTexto(a.LF));
     }
   }
-  return { ...res, criticas, rutaLarga: lp.size, floatPaths: fp ? fp.n : null };
+  return { ...res, criticas, rutaLarga: lp.size, floatPaths: fp ? fp.n : null, hitos };
 }
 
 /** GUID al estilo de P6: 16 bytes aleatorios en base64 (22 caracteres). */
