@@ -16,7 +16,7 @@ import { predecesorasConductoras } from '../../utils/p6/conductoras';
 import { holguraRelacion, type TipoRel } from '../../utils/p6/cpm';
 import { aMinutos, aTexto } from '../../utils/p6/calendario';
 import { COLS_PEGAR, NOMBRE_CLASE, leerValor, pegarEnCelda, valoresPortapapeles } from '../../utils/p6/pegarCeldas';
-import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, listaWbs, moverActividadWbs, relacionesDeBucles, type OpcionWbs, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
+import { programarYEscribir, ponerFinObligatorio, editarActividad, agregarRelacion, editarRelacion, eliminarRelacion, ponerFechaDatos, crearActividad, eliminarActividad, crearWbs, editarWbs, eliminarWbs, moverWbs, subarbolWbs, udfsDeActividad, ponerUdf, cargarUnidadesMaster, crearAsignacionVenta, ponerCostoReal, listaWbs, moverActividadWbs, relacionesDeBucles, opcionesFloatPaths, ponerOpcionesFloatPaths, type OpcionesFloatPathsXer, type OpcionWbs, type Cambio, type EdicionActividad } from '../../utils/p6/edicion';
 import { guardarXerEnNube, leerXerDeNube, type MetaXer } from '../../utils/p6/xerNube';
 import { calcularUso, compacto, faseDe, periodosDeEscala, sumarTramo, type FaseUso, type LineaBaseFilas, type MedidaUso, type SerieUso } from '../../utils/p6/uso';
 import { DialogoNivelacion } from './nivelacionP6';
@@ -179,6 +179,8 @@ interface Vt {
   ff: number | null;
   /** En la ruta más larga (driving_path_flag de P6). */
   lp: boolean;
+  /** Multiple Float Paths (float_path / float_path_order; 0 = en ninguna ruta). */
+  fpath: number; fpord: number;
 }
 interface Nodo {
   id: string; padre: string; cod: string; codCompleto: string; nombre: string; seq: number;
@@ -520,6 +522,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         ff: ff === '' || estado === 'TK_Complete' ? null : Number(ff),
         avance: Number(g('phys_complete_pct')) || 0, cstr: g('cstr_type'),
         lp: g('driving_path_flag') === 'Y',
+        fpath: Number(g('float_path')) || 0, fpord: Number(g('float_path_order')) || 0,
       };
     });
   }, [m, version]);
@@ -878,6 +881,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       }
       case 'tf': return nd(v.tf);
       case 'ff': return nd(v.ff);
+      case 'fpath': return v.fpath || null;
+      case 'fpord': return v.fpord || null;
       case 'avance': return v.avance;
       case 'pctCost': { const x = u(); return x ? pctCosto(x.ca, x.cb) : null; }
       case 'qBud': return u()?.b ?? null;
@@ -1266,7 +1271,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     refrescar();
     const mfb = mm.finProyecto;
     const atraso = mfb != null ? Math.floor(mfb / 1440) - Math.floor(r.finTemprano / 1440) : null;
-    mostrar(`Scheduled in ${Math.round(performance.now() - t0)} ms · project finish ${fCorta(r.finTemprano)}${mfb != null ? ` · Must Finish By ${fCorta(mfb)} (${atraso! >= 0 ? `${atraso} d ahead` : `${-atraso!} d late`})` : ''} · ${r.criticas.toLocaleString('en-US')} critical activities · ${r.rutaLarga.toLocaleString('en-US')} on the longest path${r.ciclos.length ? ` · ${r.ciclos.length} in logic loops` : ''}`);
+    mostrar(`Scheduled in ${Math.round(performance.now() - t0)} ms · project finish ${fCorta(r.finTemprano)}${mfb != null ? ` · Must Finish By ${fCorta(mfb)} (${atraso! >= 0 ? `${atraso} d ahead` : `${-atraso!} d late`})` : ''} · ${r.criticas.toLocaleString('en-US')} critical activities · ${r.rutaLarga.toLocaleString('en-US')} on the longest path${r.floatPaths != null ? ` · ${r.floatPaths} float paths` : ''}${r.ciclos.length ? ` · ${r.ciclos.length} in logic loops` : ''}`);
     // Bucles de lógica (decisión del 7-dic-2026): como el «Circular relationship» de P6, con sus relaciones;
     // mientras existan, las fechas de sus actividades y de lo que cuelga de ellas no son fiables
     if (r.bucles.length) {
@@ -1286,11 +1291,14 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   }, [editable]);
   const [dlgF9, setDlgF9] = React.useState(false);
   /** Programa al corte elegido: si la fecha de datos cambia, se pone (cambio sin guardar) y luego F9. */
-  const programarAlCorte = (fecha: string, mfb: string | null) => {
+  const programarAlCorte = (fecha: string, mfb: string | null, fp: OpcionesFloatPathsXer) => {
     const mm = modelo.current;
     if (!mm || !editable) return;
     setDlgF9(false);
     const log = [...cambios];
+    // Multiple Float Paths (decisión del 10-dic-2026): opciones en SCHEDOPTIONS y las últimas en localStorage
+    try { localStorage.setItem('p6.floatPaths', JSON.stringify({ activo: fp.activo, modo: fp.modo, max: fp.max })); } catch { /* sin almacenamiento */ }
+    ponerOpcionesFloatPaths(mm, fp, log);
     if (fecha !== aTexto(mm.fechaDatos).slice(0, 16)) ponerFechaDatos(mm, fecha, log);
     if ((mfb ?? '') !== (mm.finProyecto != null ? aTexto(mm.finProyecto).slice(0, 16) : '')) ponerFinObligatorio(mm, mfb, log);
     if (log.length !== cambios.length) marcarCambio(log);
@@ -1439,6 +1447,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       }
       case 'tf': txt = v.tf == null ? '' : dias(v.tf, v.hd); clase = critica ? 'text-red-600 font-semibold' : ''; break;
       case 'ff': txt = v.ff == null ? '' : dias(v.ff, v.hd); break;
+      case 'fpath': txt = v.fpath ? String(v.fpath) : ''; if (v.fpath === 1) clase = 'text-red-600 font-semibold'; break;
+      case 'fpord': txt = v.fpord ? String(v.fpord) : ''; break;
       case 'avance': txt = v.avance ? textoPct(v.avance) : ''; break;
       case 'pctCost': {
         const u = unidadesRsrc.get(v.id);
@@ -2646,7 +2656,16 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         <DialogoProgramar actual={aTexto(m.fechaDatos).slice(0, 16)} mfb={m.finProyecto != null ? aTexto(m.finProyecto).slice(0, 16) : null}
           finTemprano={(() => { const pj = m.xer.tablas.get('PROJECT')!; return celda(pj, pj.filas[0], 'scd_end_date').slice(0, 16) || null; })()}
           sugerida={(() => { try { return calcularCorte(m, actividadesMaster ?? [], clasifXer).fechaDatosSugerida; } catch { return null; } })()}
-          pendientes={pendienteF9} onProgramar={programarAlCorte} onCerrar={() => setDlgF9(false)} />
+          pendientes={pendienteF9} onProgramar={programarAlCorte} onCerrar={() => setDlgF9(false)}
+          fp={(() => {
+            const x = opcionesFloatPaths(m);
+            // Primera vez: 10 rutas (decisión del 10-dic-2026); luego lo último que eligió el usuario
+            let guardado: Partial<OpcionesFloatPathsXer> | null = null;
+            try { guardado = JSON.parse(localStorage.getItem('p6.floatPaths') || 'null'); } catch { /* sin almacenamiento */ }
+            return { activo: guardado?.activo ?? true, modo: guardado?.modo ?? x.modo, max: guardado?.max ?? 10, final: x.final };
+          })()}
+          codigoDe={id => { const i = m.porId.get(id); return i === undefined ? '' : celda(m.task, m.task.filas[i], 'task_code'); }}
+          idDe={cod => { const c = cod.trim().toLowerCase(); const i = m.task.filas.findIndex(f => celda(m.task, f, 'task_code').toLowerCase() === c); return i < 0 ? null : celda(m.task, m.task.filas[i], 'task_id'); }} />
       )}
       {verCorte && m && (
         <DialogoCorte m={m} master={actividadesMaster ?? []} clasif={clasifXer} editable={editable} version={version}
@@ -4022,21 +4041,31 @@ const DialogoProgramar: React.FC<{
   actual: string; sugerida: string | null; pendientes: boolean;
   /** «Must Finish By» actual (PROJECT.plan_end_date) y fin temprano del último cálculo. */
   mfb: string | null; finTemprano: string | null;
-  onProgramar: (fecha: string, mfb: string | null) => void; onCerrar: () => void;
-}> = ({ actual, sugerida, pendientes, mfb, finTemprano, onProgramar, onCerrar }) => {
+  onProgramar: (fecha: string, mfb: string | null, fp: OpcionesFloatPathsXer) => void; onCerrar: () => void;
+  /** Opciones de «Multiple Float Paths» y conversión Activity ID ↔ task_id de la actividad final. */
+  fp: OpcionesFloatPathsXer; codigoDe: (taskId: string) => string; idDe: (codigo: string) => string | null;
+}> = ({ actual, sugerida, pendientes, mfb, finTemprano, onProgramar, onCerrar, fp, codigoDe, idDe }) => {
+  const [fpOn, setFpOn] = React.useState(fp.activo);
+  const [fpModo, setFpModo] = React.useState(fp.modo);
+  const [fpMax, setFpMax] = React.useState(String(fp.max));
+  const [fpFin, setFpFin] = React.useState(fp.final ? codigoDe(fp.final) : '');
+  const fpFinId = fpFin.trim() ? idDe(fpFin) : '';
+  const fpN = Math.round(Number(fpMax));
+  const fpOk = !fpOn || (fpN >= 1 && fpN <= 1000 && fpFinId !== null);
+  const fpFinal: OpcionesFloatPathsXer = { activo: fpOn, modo: fpModo, max: fpN >= 1 ? Math.min(1000, fpN) : fp.max, final: fpFinId ?? '' };
   const [v, setV] = React.useState(actual.replace(' ', 'T'));
   const fecha = v.replace('T', ' ').slice(0, 16);
   const [conMfb, setConMfb] = React.useState(!!mfb);
   const [vMfb, setVMfb] = React.useState((mfb ?? finTemprano ?? actual).replace(' ', 'T'));
   const mfbFinal = conMfb && vMfb.length >= 16 ? vMfb.replace('T', ' ').slice(0, 16) : null;
   const dias = (a: string, b: string) => Math.round((Date.parse(`${a.slice(0, 10)}T00:00:00Z`) - Date.parse(`${b.slice(0, 10)}T00:00:00Z`)) / 86400000);
-  const listo = fecha.length === 16 && (!conMfb || !!mfbFinal);
+  const listo = fecha.length === 16 && (!conMfb || !!mfbFinal) && fpOk;
   const atras = fecha < actual;
   const fmt = (x: string) => `${fCorta(aMinutos(x))} ${x.slice(11, 16)}`;
   return (
     <div className="fixed inset-0 z-[80] bg-black/30 flex items-center justify-center p-4" onClick={onCerrar}>
       <div id="p6-dialogo-f9" className="w-[420px] max-w-full bg-[#F0F0F0] border border-[#9A9A9A] shadow-2xl text-[11.5px] text-[#1A1A1A]" onClick={e => e.stopPropagation()}
-        onKeyDown={e => { if (e.key === 'Enter' && listo) { e.preventDefault(); onProgramar(fecha, mfbFinal); } if (e.key === 'Escape') onCerrar(); }}>
+        onKeyDown={e => { if (e.key === 'Enter' && listo) { e.preventDefault(); onProgramar(fecha, mfbFinal, fpFinal); } if (e.key === 'Escape') onCerrar(); }}>
         <div className="flex items-center gap-2 px-3 py-1.5 bg-[#E1E1E1] border-b border-[#B5B5B5] font-semibold">
           <Play className="w-3.5 h-3.5" /> Schedule
           <button onClick={onCerrar} className="ml-auto p-0.5 hover:bg-white rounded cursor-pointer" title="Cancel (Esc)"><X className="w-3.5 h-3.5" /></button>
@@ -4070,10 +4099,36 @@ const DialogoProgramar: React.FC<{
               {finTemprano && <> Current early finish: <b>{fmt(finTemprano)}</b>{mfbFinal && <span className={dias(mfbFinal, finTemprano) < 0 ? 'text-[#B30000] font-semibold' : 'text-[#2B7F52] font-semibold'}> ({dias(mfbFinal, finTemprano) < 0 ? `${-dias(mfbFinal, finTemprano)} d late` : `${dias(mfbFinal, finTemprano)} d ahead`})</span>}.</>}
             </div>
           </div>
+          <div id="p6-f9-fp" className="mt-1 pt-2 border-t border-[#D0D0D0] flex flex-col gap-1.5">
+            <label className="flex items-center gap-1.5">
+              <input id="p6-f9-fp-con" type="checkbox" checked={fpOn} onChange={e => setFpOn(e.target.checked)} /> Calculate multiple float paths
+            </label>
+            <div className={`pl-[22px] flex flex-col gap-1.5 ${fpOn ? '' : 'opacity-50 pointer-events-none'}`}>
+              <div className="flex items-center gap-3">
+                <span className="w-[88px]">Define by</span>
+                <label className="flex items-center gap-1"><input id="p6-f9-fp-total" type="radio" checked={fpModo === 'total'} onChange={() => setFpModo('total')} /> Total Float</label>
+                <label className="flex items-center gap-1"><input id="p6-f9-fp-libre" type="radio" checked={fpModo === 'libre'} onChange={() => setFpModo('libre')} /> Free Float</label>
+              </div>
+              <label className="flex items-center gap-2">
+                <span className="w-[88px]">Number of paths</span>
+                <input id="p6-f9-fp-n" type="number" min={1} max={1000} value={fpMax} onChange={e => setFpMax(e.target.value)}
+                  className={`h-[22px] w-[64px] border bg-white px-1.5 outline-none focus:border-[#3C7DE0] ${fpN >= 1 && fpN <= 1000 ? 'border-[#A9A9A9]' : 'border-[#B30000]'}`} />
+              </label>
+              <label className="flex items-center gap-2">
+                <span className="w-[88px]">Ending activity</span>
+                <input id="p6-f9-fp-final" value={fpFin} onChange={e => setFpFin(e.target.value)} placeholder="Project finish"
+                  className={`h-[22px] flex-1 border bg-white px-1.5 outline-none focus:border-[#3C7DE0] ${fpFinId === null ? 'border-[#B30000]' : 'border-[#A9A9A9]'}`} />
+              </label>
+              {fpFinId === null && <div className="text-[#B30000] text-[10.5px]">Activity ID not found.</div>}
+              <div className="text-[10.5px] text-[#5A6A74] leading-snug">
+                As P6 «Multiple Float Paths» (Float Path / Float Path Order columns). Path 1 runs back from the ending activity (blank = the one that finishes the project) through the most critical relationship; path 2, 3… start at the next most critical activity not yet in a path and join the earlier ones. Total Float: relationship total float; Free Float: relationship free float (driving).
+              </div>
+            </div>
+          </div>
         </div>
         <div className="flex justify-end gap-2 px-3 py-2 border-t border-[#C8C8C8]">
           <button onClick={onCerrar} className="px-3 py-1 border border-[#A9A9A9] bg-white hover:bg-[#F7F7F7] cursor-pointer">Cancel</button>
-          <button id="p6-f9-programar" disabled={!listo} onClick={() => onProgramar(fecha, mfbFinal)}
+          <button id="p6-f9-programar" disabled={!listo} onClick={() => onProgramar(fecha, mfbFinal, fpFinal)}
             className="px-3 py-1 bg-[#312E81] text-white font-semibold hover:bg-[#3F3A9E] cursor-pointer disabled:opacity-50">Schedule</button>
         </div>
       </div>

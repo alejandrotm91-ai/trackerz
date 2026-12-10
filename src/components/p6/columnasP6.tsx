@@ -52,6 +52,8 @@ const COLUMNAS_BASE: ColumnaP6[] = [
   // Float
   { id: 'tf', titulo: 'Total Float', grupo: 'Float', ancho: 54, der: true },
   { id: 'ff', titulo: 'Free Float', grupo: 'Float', ancho: 54, der: true },
+  { id: 'fpath', titulo: 'Float Path', grupo: 'Float', ancho: 48, der: true },
+  { id: 'fpord', titulo: 'Float Path Order', grupo: 'Float', ancho: 56, der: true },
   // Percent Completes
   { id: 'avance', titulo: 'Physical % Complete', grupo: 'Percent Completes', ancho: 62, der: true },
   { id: 'pctCost', titulo: 'Cost % Complete', grupo: 'Percent Completes', ancho: 62, der: true },

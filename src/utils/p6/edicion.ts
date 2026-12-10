@@ -5,6 +5,7 @@
 import { aMinutos, aTexto } from './calendario';
 import { programarModelo, type ModeloP6 } from './modelo';
 import { rutaMasLarga, type ResultadoCpm } from './cpm';
+import { calcularFloatPaths } from './floatPaths';
 import { celda, ponerCelda } from './xer';
 
 export interface Cambio {
@@ -196,14 +197,75 @@ export function eliminarRelacion(m: ModeloP6, filaRel: number, log: Cambio[]) {
     `${a !== undefined ? celda(t, t.filas[a], 'task_code') : '?'} ${celda(p, f, 'pred_type').replace('PR_', '')} ${celda(p, f, 'lag_hr_cnt')}h`, '');
 }
 
+/** Opciones de «Multiple Float Paths» guardadas en SCHEDOPTIONS (como las de Schedule › Options › Advanced de P6). */
+export interface OpcionesFloatPathsXer {
+  /** «Calculate multiple float paths» (enable_multiple_longest_path_calc). */
+  activo: boolean;
+  /** Total Float (use_total_float_multiple_longest_paths = Y) o Free Float. */
+  modo: 'total' | 'libre';
+  /** «Number of paths to calculate» (max_multiple_longest_path). */
+  max: number;
+  /** task_id de «Display multiple float paths ending with activity» ('' = fin del proyecto). */
+  final: string;
+}
+
+export function opcionesFloatPaths(m: ModeloP6): OpcionesFloatPathsXer {
+  const so = m.xer.tablas.get('SCHEDOPTIONS');
+  const f = so?.filas[0];
+  if (!so || !f) return { activo: false, modo: 'total', max: 10, final: '' };
+  const g = (c: string) => celda(so, f, c);
+  const max = Number(g('max_multiple_longest_path'));
+  return {
+    activo: g('enable_multiple_longest_path_calc') === 'Y',
+    modo: g('use_total_float_multiple_longest_paths') === 'N' ? 'libre' : 'total',
+    max: g('limit_multiple_longest_path_calc') === 'N' ? 1000 : Number.isFinite(max) && max > 0 ? Math.round(max) : 10,
+    final: g('key_activity_for_multiple_longest_paths'),
+  };
+}
+
+/** Guarda las opciones de «Multiple Float Paths» en SCHEDOPTIONS (viajan a P6 en el XER exportado). */
+export function ponerOpcionesFloatPaths(m: ModeloP6, op: OpcionesFloatPathsXer, log: Cambio[]) {
+  const so = m.xer.tablas.get('SCHEDOPTIONS');
+  const f = so?.filas[0];
+  if (!so || !f) return;
+  const antes = opcionesFloatPaths(m);
+  if (antes.activo === op.activo && antes.modo === op.modo && antes.max === op.max && antes.final === op.final) return;
+  ponerCelda(so, f, 'enable_multiple_longest_path_calc', op.activo ? 'Y' : 'N');
+  ponerCelda(so, f, 'use_total_float_multiple_longest_paths', op.modo === 'libre' ? 'N' : 'Y');
+  ponerCelda(so, f, 'limit_multiple_longest_path_calc', 'Y');
+  ponerCelda(so, f, 'max_multiple_longest_path', String(op.max));
+  ponerCelda(so, f, 'key_activity_for_multiple_longest_paths', op.final);
+  const txt = (o: OpcionesFloatPathsXer) => (o.activo ? `${o.max} paths · ${o.modo === 'libre' ? 'Free Float' : 'Total Float'}${o.final ? ` · ending ${codigoDe(m, o.final)}` : ''}` : 'off');
+  registrar(log, '(project)', 'Multiple Float Paths', txt(antes), txt(op));
+}
+
+function codigoDe(m: ModeloP6, taskId: string): string {
+  const i = m.porId.get(taskId);
+  return i === undefined ? taskId : celda(m.task, m.task.filas[i], 'task_code');
+}
+
 /**
  * Programa (F9) y escribe los resultados en el XER, como P6: fechas tempranas y tardías,
  * fechas del trabajo restante, holguras, fin del proyecto y fechas de las asignaciones.
  */
-export function programarYEscribir(m: ModeloP6): ResultadoCpm & { criticas: number; rutaLarga: number } {
+export function programarYEscribir(m: ModeloP6): ResultadoCpm & { criticas: number; rutaLarga: number; floatPaths: number | null } {
   const { acts, rels, res } = programarModelo(m);
   const t = m.task;
   let criticas = 0;
+  // Multiple Float Paths (decisión del 10-dic-2026): con la opción de SCHEDOPTIONS activa, float_path y
+  // float_path_order de las actividades que quedan en alguna ruta; las demás en blanco
+  const fpOp = opcionesFloatPaths(m);
+  const fp = fpOp.activo
+    ? calcularFloatPaths(acts, rels, i => celda(t, t.filas[i], 'task_code'), {
+      modo: fpOp.modo, max: fpOp.max,
+      final: fpOp.final ? (m.porId.get(fpOp.final) ?? null) : null,
+    })
+    : null;
+  if (t.idx.float_path !== undefined) t.filas.forEach((f, i) => {
+    const r = fp?.rutas.get(i);
+    ponerCelda(t, f, 'float_path', r ? String(r[0]) : '');
+    ponerCelda(t, f, 'float_path_order', r ? String(r[1]) : '');
+  });
   // Ruta más larga (Longest Path): se guarda en driving_path_flag, como hace P6
   const lp = rutaMasLarga(acts, rels, res.finTemprano);
   acts.forEach((a, i) => {
@@ -251,7 +313,7 @@ export function programarYEscribir(m: ModeloP6): ResultadoCpm & { criticas: numb
       ponerCelda(tr, fr, 'rem_late_end_date', aTexto(a.LF));
     }
   }
-  return { ...res, criticas, rutaLarga: lp.size };
+  return { ...res, criticas, rutaLarga: lp.size, floatPaths: fp ? fp.n : null };
 }
 
 /** GUID al estilo de P6: 16 bytes aleatorios en base64 (22 caracteres). */

@@ -357,6 +357,33 @@ export function holguraRelacion(acts: ActividadCpm[], r: Rel): number | null {
 }
 
 /**
+ * Holgura TOTAL de una relación (minutos de trabajo en el calendario de la sucesora): cuánto podría
+ * retrasarse la predecesora por esta relación sin mover el fin del proyecto = fecha tardía de la
+ * sucesora − fecha a la que la empuja la predecesora (con sus fechas tempranas). Es la que usa P6 para
+ * los «Multiple Float Paths» en modo Total Float. null si la relación no aplica (como `holguraRelacion`).
+ */
+export function holguraTotalRelacion(acts: ActividadCpm[], r: Rel): number | null {
+  if (r.pred === r.succ) return null;
+  const p = acts[r.pred], s = acts[r.succ];
+  if (s.estado === 'Terminada' || p.EF == null || s.LS == null || s.LF == null || esLoe(p)) return null;
+  if (s.estado === 'EnCurso' && p.estado === 'Terminada') return null;
+  const ss = baseSs(p, r.lag);
+  const pc = p.cal, sc = s.cal;
+  const dif = (a: Minutos, b: Minutos) => (a <= b ? sc.entre(a, b) : -sc.entre(b, a));
+  switch (r.tipo) {
+    case 'FS': case 'SS': {
+      const v = r.tipo === 'FS' ? pc.sumar(p.EF, r.lag, 'fin') : pc.sumar(ss.base, ss.lag, 'inicio');
+      return esHitoFin(s) ? dif(sc.aFin(v), s.LF) : dif(sc.aInicio(v), s.LS);
+    }
+    case 'FF': case 'SF': {
+      const v = r.tipo === 'FF' ? pc.sumar(p.EF, r.lag, 'fin') : pc.sumar(ss.base, ss.lag, 'fin');
+      return esHitoInicio(s) ? dif(v, s.LF) : dif(sc.aFin(v), s.LF);
+    }
+  }
+  return null;
+}
+
+/**
  * Ruta más larga (Longest Path de P6): la cadena de actividades no terminadas que,
  * por relaciones conductoras, lleva al fin temprano del proyecto.
  */
