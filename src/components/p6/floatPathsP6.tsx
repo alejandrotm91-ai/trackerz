@@ -11,6 +11,7 @@ import { celda } from '../../utils/p6/xer';
 import type { ModeloP6 } from '../../utils/p6/modelo';
 import { aMinutos } from '../../utils/p6/calendario';
 import { opcionesFloatPaths, listaWbs } from '../../utils/p6/edicion';
+import { embeberHitos } from '../../utils/p6/floatPaths';
 import { clasificacionXer, CAMPOS_AGRUPACION, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import { faseDe } from '../../utils/p6/uso';
 
@@ -42,10 +43,30 @@ interface Ruta {
 
 export function rutasDeXer(m: ModeloP6): Ruta[] {
   const t = m.task, p = m.pred;
+  // Rutas tal como vienen en el XER; las que son solo de hitos se reparten (como al calcular, `embeberHitos`): cada hito
+  // va a la ruta de su predecesora que termina más tarde o, si no tiene ninguna en una ruta, de su sucesora más temprana
+  const crudo = new Map<number, [number, number]>();
+  t.filas.forEach((f, i) => { const k = Number(celda(t, f, 'float_path')); if (k) crudo.set(i, [k, Number(celda(t, f, 'float_path_order')) || 0]); });
+  const predsDe = new Map<number, number[]>(), succsDe = new Map<number, number[]>();
+  for (const f of p.filas) {
+    const a = m.porId.get(celda(p, f, 'pred_task_id')), b = m.porId.get(celda(p, f, 'task_id'));
+    if (a === undefined || b === undefined) continue;
+    (predsDe.get(b) ?? predsDe.set(b, []).get(b)!).push(a);
+    (succsDe.get(a) ?? succsDe.set(a, []).get(a)!).push(b);
+  }
+  const fecha = (i: number, c: string) => aMinutos(celda(t, t.filas[i], c)) ?? 0;
+  const tipoDe = (i: number) => celda(t, t.filas[i], 'task_type');
+  const { rutas: asignadas } = embeberHitos(crudo, i => tipoDe(i) === 'TT_Mile' || tipoDe(i) === 'TT_FinMile', (i, enRuta) => {
+    const pr = (predsDe.get(i) ?? []).filter(enRuta).sort((a, b) => fecha(b, 'early_end_date') - fecha(a, 'early_end_date'))[0];
+    if (pr !== undefined) return { j: pr, antes: false };
+    const su = (succsDe.get(i) ?? []).filter(enRuta).sort((a, b) => fecha(a, 'early_start_date') - fecha(b, 'early_start_date'))[0];
+    return su !== undefined ? { j: su, antes: true } : null;
+  });
   const porK = new Map<number, ActFp[]>();
   t.filas.forEach((f, i) => {
-    const k = Number(celda(t, f, 'float_path'));
-    if (!k) return;
+    const kr = asignadas.get(i);
+    if (!kr) return;
+    const k = kr[0];
     const g = (c: string) => celda(t, f, c);
     const hd = m.calendarios.get(g('clndr_id'))?.horasDia || 8;
     const estado = g('status_code');
@@ -53,7 +74,7 @@ export function rutasDeXer(m: ModeloP6): Ruta[] {
     const d = (c: string) => (g(c) === '' || estado === 'TK_Complete' ? null : Math.round(Number(g(c)) / hd) || 0);
     const a: ActFp = {
       i, cod: g('task_code'), nombre: g('task_name'), wbs: g('wbs_id'), estado, hito: g('task_type') === 'TT_Mile' || g('task_type') === 'TT_FinMile',
-      orden: Number(g('float_path_order')) || 0,
+      orden: kr[1],
       ini: estado !== 'TK_NotStart' && as != null ? as : aMinutos(g('early_start_date')),
       fin: estado === 'TK_Complete' && af != null ? af : aMinutos(g('early_end_date')),
       iniA: estado !== 'TK_NotStart' && as != null, finA: estado === 'TK_Complete' && af != null,
@@ -74,7 +95,7 @@ export function rutasDeXer(m: ModeloP6): Ruta[] {
     rels.set(`${a}>${b}`, `${celda(p, f, 'pred_type').replace('PR_', '')}${dl ? ` ${dl > 0 ? '+' : ''}${dl} d` : ''}`);
     (succs.get(a) ?? succs.set(a, []).get(a)!).push(b);
   }
-  const rutaDe = (taskId: string) => { const i = m.porId.get(taskId); return i === undefined ? 0 : Number(celda(t, t.filas[i], 'float_path')) || 0; };
+  const rutaDe = (taskId: string) => { const i = m.porId.get(taskId); return i === undefined ? 0 : asignadas.get(i)?.[0] ?? 0; };
   return [...porK].sort((a, b) => a[0] - b[0]).map(([k, acts]) => {
     acts.sort((x, y) => x.orden - y.orden);
     acts.forEach((a, j) => { const s = acts[j + 1]; a.rel = s ? rels.get(`${id(a.i)}>${id(s.i)}`) ?? '' : ''; });

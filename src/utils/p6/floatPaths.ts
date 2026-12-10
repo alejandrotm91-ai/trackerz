@@ -16,6 +16,8 @@
  * - Empates de predecesoras: la que aún no tiene ruta, luego la de inicio temprano más antiguo y luego el
  *   Activity ID. Empates de semillas: la que termina más tarde, la que empieza más tarde y el Activity ID.
  * - float_path_order = posición en la cadena, de la primera actividad (1) a la más cercana al fin.
+ * - Sin rutas solo de hitos (decisión del 10-dic-2026): sus hitos van a la ruta de la actividad que los conduce
+ *   (`embeberHitos`); se trazan rutas hasta tener las pedidas sin contar esas.
  * Con «Ending activity» (o en modo Free Float) solo entran las actividades que conducen a la actividad final.
  */
 import { esLoe, holguraRelacion, holguraTotalRelacion, type ActividadCpm, type Rel } from './cpm';
@@ -123,11 +125,76 @@ export function calcularFloatPaths(acts: ActividadCpm[], rels: Rel[], codigo: (i
   const pos = new Map(cand.map((i, j) => [i, j]));
   cand.sort((x, y) => clave(x) - clave(y) || acts[y].EF! - acts[x].EF! || acts[y].ES! - acts[x].ES!
     || (cod[pos.get(x)!] < cod[pos.get(y)!] ? -1 : cod[pos.get(x)!] > cod[pos.get(y)!] ? 1 : 0));
-  let n = 1, c = 0;
-  while (n < op.max) {
+  // Se trazan rutas hasta tener `max` que no sean solo de hitos (esas se reparten luego, decisión del 10-dic-2026)
+  const esHito = (i: number) => acts[i].tipo === 'TT_Mile' || acts[i].tipo === 'TT_FinMile';
+  const soloHitos = (k: number) => { for (const [i, [kk]] of rutas) if (kk === k && !esHito(i)) return false; return true; };
+  let n = 1, reales = soloHitos(1) ? 0 : 1, c = 0;
+  while (reales < op.max) {
     while (c < cand.length && rutas.has(cand[c])) c++;
     if (c >= cand.length) break;
     traza(cand[c], ++n);
+    if (!soloHitos(n)) reales++;
   }
-  return { rutas, n, final };
+  // Conductora de un hito: su predecesora más crítica que está en una ruta real; si no, la sucesora más crítica
+  const succs: { s: number; h: number }[][] = acts.map(() => []);
+  for (const r of rels) {
+    if (r.pred === r.succ || !valida(acts[r.pred]) || !valida(acts[r.succ])) continue;
+    const h = holgura(acts, r);
+    if (h != null) succs[r.pred].push({ s: r.succ, h });
+  }
+  const final2 = embeberHitos(rutas, esHito, (i, enRuta) => {
+    const p = preds[i].filter(x => enRuta(x.p)).sort((a, b) => a.h - b.h || acts[b.p].EF! - acts[a.p].EF!)[0];
+    if (p) return { j: p.p, antes: false };
+    const s = succs[i].filter(x => enRuta(x.s)).sort((a, b) => a.h - b.h || acts[a.s].ES! - acts[b.s].ES!)[0];
+    return s ? { j: s.s, antes: true } : null;
+  });
+  return { rutas: final2.rutas, n: final2.n, final };
+}
+
+/**
+ * Rutas solo de hitos (decisión del 10-dic-2026, a pedido del usuario: no tienen sentido): sus hitos pasan a la
+ * ruta de la actividad que los conduce (`conductora`: la predecesora, y el hito va justo después; o, si no hay, la
+ * sucesora a la que se unen, y el hito va justo antes); los que no tienen ninguna en una ruta real se quedan sin
+ * ruta. Luego se renumeran las rutas (1, 2, 3… en el orden que tenían) y el orden dentro de cada una.
+ */
+export function embeberHitos(
+  rutas: Map<number, [number, number]>,
+  esHito: (i: number) => boolean,
+  conductora: (i: number, enRuta: (j: number) => boolean) => { j: number; antes: boolean } | null,
+): { rutas: Map<number, [number, number]>; n: number; embebidos: number; quitados: number } {
+  const porK = new Map<number, number[]>();
+  for (const [i, [k]] of rutas) (porK.get(k) ?? porK.set(k, []).get(k)!).push(i);
+  const falsas = new Set([...porK].filter(([, l]) => l.every(esHito)).map(([k]) => k));
+  // Posición (ruta, orden fraccionario) de cada actividad; las de las rutas falsas quedan pendientes
+  const pos = new Map<number, [number, number]>();
+  const pend: number[] = [];
+  for (const [i, [k, o]] of rutas) { if (falsas.has(k)) pend.push(i); else pos.set(i, [k, o]); }
+  pend.sort((a, b) => rutas.get(a)![0] - rutas.get(b)![0] || rutas.get(a)![1] - rutas.get(b)![1]);
+  let embebidos = 0;
+  // En varias pasadas: un hito puede depender de otro hito que se embebe antes
+  for (let cambio = true; cambio && pend.length;) {
+    cambio = false;
+    for (let x = 0; x < pend.length; x++) {
+      const i = pend[x];
+      const c = conductora(i, j => pos.has(j));
+      if (!c) continue;
+      const [k, o] = pos.get(c.j)!;
+      // Justo después (o antes) de la conductora; si ya hay otros embebidos ahí, a continuación de ellos
+      let oi = o + (c.antes ? -0.5 : 0.5);
+      for (const [, [kk, oo]] of pos) if (kk === k && Math.abs(oo - oi) < 0.49 && oo !== o) oi = c.antes ? Math.min(oi, oo - 0.001) : Math.max(oi, oo + 0.001);
+      pos.set(i, [k, oi]);
+      pend.splice(x--, 1);
+      embebidos++;
+      cambio = true;
+    }
+  }
+  // Renumerar rutas y órdenes
+  const ks = [...new Set([...pos.values()].map(([k]) => k))].sort((a, b) => a - b);
+  const nuevoK = new Map(ks.map((k, j) => [k, j + 1]));
+  const out = new Map<number, [number, number]>();
+  for (const k of ks) {
+    const l = [...pos].filter(([, [kk]]) => kk === k).sort((a, b) => a[1][1] - b[1][1]);
+    l.forEach(([i], j) => out.set(i, [nuevoK.get(k)!, j + 1]));
+  }
+  return { rutas: out, n: ks.length, embebidos, quitados: pend.length };
 }
