@@ -30,18 +30,14 @@ const esOscuro = (hex: string) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5;
 };
 const ESCALAS: [number, string][] = [[0.4, 'Years'], [1, 'Quarters'], [3, 'Months'], [8, 'Weeks']];
+/** Margen a la derecha del fin del proyecto (días), para el triángulo de la barra resumen. */
+const MARGEN_DIAS = 25;
 
 /** dd-MMM-yy como T₃ (minutos «ingenuos» del XER, en UTC). */
 const fCorta = (t: number | null | undefined) => {
   if (t == null || !isFinite(t)) return '';
   const d = new Date(t * 60000);
   return `${String(d.getUTCDate()).padStart(2, '0')}-${MESES[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(2)}`;
-};
-/** dd-mm-yy, como la etiqueta de las bandas en P6. */
-const fNum = (t: number | null | undefined) => {
-  if (t == null || !isFinite(t)) return '';
-  const d = new Date(t * 60000);
-  return `${String(d.getUTCDate()).padStart(2, '0')}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCFullYear()).slice(2)}`;
 };
 const hora = (t: number) => new Date(t * 60000).toISOString().slice(11, 16);
 /** Tramos en píxeles: se juntan los huecos de menos de 3 px (fines de semana…). */
@@ -61,7 +57,10 @@ export const VisorGanttT3: React.FC = () => {
   const [visor, setVisor] = React.useState<VisorT3 | null>(null);
   const [cargando, setCargando] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [px, setPx] = React.useState<number>(() => leerLS('cronograma.t3.px', 0.4));
+  const [pxFijo, setPxFijo] = React.useState<number>(() => leerLS('cronograma.t3.px', 0.4));
+  /** «Fit»: los meses se ajustan para que todo el proyecto quepa en el ancho visible (sin hueco a la derecha). */
+  const [ajustar, setAjustar] = React.useState<boolean>(() => leerLS('cronograma.t3.ajustar', true));
+  const [anchoVista, setAnchoVista] = React.useState(1200);
   const [verLB, setVerLB] = React.useState<boolean>(() => leerLS('cronograma.t3.lb', true));
   const [abiertos, setAbiertos] = React.useState<Set<string>>(new Set());
   const [busqueda, setBusqueda] = React.useState('');
@@ -71,7 +70,7 @@ export const VisorGanttT3: React.FC = () => {
   const scroller = React.useRef<HTMLDivElement>(null);
   const centrado = React.useRef(false);
 
-  React.useEffect(() => { try { localStorage.setItem('cronograma.t3.px', JSON.stringify(px)); localStorage.setItem('cronograma.t3.lb', JSON.stringify(verLB)); } catch { /* sin almacenamiento */ } }, [px, verLB]);
+  React.useEffect(() => { try { localStorage.setItem('cronograma.t3.px', JSON.stringify(pxFijo)); localStorage.setItem('cronograma.t3.ajustar', JSON.stringify(ajustar)); localStorage.setItem('cronograma.t3.lb', JSON.stringify(verLB)); } catch { /* sin almacenamiento */ } }, [pxFijo, ajustar, verLB]);
 
   const leer = React.useCallback((recargar = false) => {
     setCargando(true); setError(null);
@@ -132,10 +131,14 @@ export const VisorGanttT3: React.FC = () => {
     if (!isFinite(ini)) { ini = Date.UTC(2024, 0, 1) / 60000; fin = ini + 365 * 1440; }
     const d0 = new Date(ini * 60000);
     const desde = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1) / 60000;
-    return { desde, hasta: fin + 200 * 1440 }; // margen para las etiquetas de las bandas
+    return { desde, hasta: fin + MARGEN_DIAS * 1440 };
   }, [visor]);
+  // Ancho visible del Gantt (sin la tabla ni la barra de desplazamiento vertical)
+  const anchoUtil = Math.max(300, anchoVista - ANCHO_IZQ);
+  const px = ajustar ? Math.min(40, Math.max(0.05, anchoUtil / ((rango.hasta - rango.desde) / 1440))) : pxFijo;
+  const setPx = (v: number) => { setAjustar(false); setPxFijo(v); };
   const xDe = (t: number) => ((t - rango.desde) / 1440) * px;
-  const anchoGantt = Math.max(400, xDe(rango.hasta));
+  const anchoGantt = Math.max(anchoUtil, xDe(rango.hasta));
   const meses = React.useMemo(() => {
     const out: { t: number; etq: string; anio: number; mes: number }[] = [];
     const d = new Date(rango.desde * 60000);
@@ -163,7 +166,9 @@ export const VisorGanttT3: React.FC = () => {
   React.useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setAltoVista(el.clientHeight));
+    const medir = () => { setAltoVista(el.clientHeight); setAnchoVista(el.clientWidth); };
+    medir();
+    const ro = new ResizeObserver(medir);
     ro.observe(el);
     return () => ro.disconnect();
   }, [visor]);
@@ -171,7 +176,7 @@ export const VisorGanttT3: React.FC = () => {
   // Ancho de los meses a mano: arrastrar la cabecera de meses (izquierda estrecha, derecha ensancha)
   const empezarEscala = (e: React.MouseEvent) => {
     const x0 = e.clientX, p0 = px;
-    const mover = (ev: MouseEvent) => setPx(Math.min(40, Math.max(0.15, p0 * Math.exp((ev.clientX - x0) / 200))));
+    const mover = (ev: MouseEvent) => setPx(Math.min(40, Math.max(0.05, p0 * Math.exp((ev.clientX - x0) / 200))));
     const soltar = () => { window.removeEventListener('mousemove', mover); window.removeEventListener('mouseup', soltar); };
     window.addEventListener('mousemove', mover);
     window.addEventListener('mouseup', soltar);
@@ -226,9 +231,11 @@ export const VisorGanttT3: React.FC = () => {
         </label>
         <div className="ml-auto flex items-center gap-1 text-[#5A6A74]">
           Timescale
+          <button data-gantt-t3-escala="Fit" onClick={() => setAjustar(true)} title="Todo el proyecto en el ancho visible"
+            className={`px-2 py-0.5 rounded cursor-pointer ${ajustar ? 'bg-[#312E81] text-white' : 'hover:bg-white'}`}>Fit</button>
           {ESCALAS.map(([v, l]) => (
             <button key={l} data-gantt-t3-escala={l} onClick={() => setPx(v)}
-              className={`px-2 py-0.5 rounded cursor-pointer ${px === v ? 'bg-[#312E81] text-white' : bandaEscala === v ? 'bg-[#EEF0FB] text-[#312E81] ring-1 ring-[#C9CDEB]' : 'hover:bg-white'}`}>{l}</button>
+              className={`px-2 py-0.5 rounded cursor-pointer ${!ajustar && px === v ? 'bg-[#312E81] text-white' : !ajustar && bandaEscala === v ? 'bg-[#EEF0FB] text-[#312E81] ring-1 ring-[#C9CDEB]' : 'hover:bg-white'}`}>{l}</button>
           ))}
         </div>
       </div>
@@ -239,7 +246,7 @@ export const VisorGanttT3: React.FC = () => {
         </div>
       ) : (
         <div ref={scroller} id="gantt-t3" onScroll={e => setScrollTop((e.target as HTMLDivElement).scrollTop)}
-          className="overflow-auto bg-white relative" style={{ height: 'min(72vh, 760px)' }}>
+          className="overflow-auto bg-white relative" style={{ maxHeight: 'min(72vh, 760px)' }}>
           <div style={{ width: ANCHO_IZQ + anchoGantt, height: filas.length * FILA + ENC, position: 'relative' }}>
             {/* Encabezado */}
             <div className="sticky top-0 z-20 flex bg-[#F5F8F9] border-b border-[#D5DEE2] text-[10px] font-semibold text-[#5A6A74]" style={{ height: ENC }}>
@@ -275,7 +282,6 @@ export const VisorGanttT3: React.FC = () => {
                 const claro = !esOscuro(fondo);
                 const x0 = n.ini != null ? ANCHO_IZQ + xDe(n.ini) : null, x1 = n.fin != null ? ANCHO_IZQ + xDe(n.fin) : null;
                 const tri = (x: number) => <div className="absolute" style={{ left: x - 4, top: 9, borderLeft: '4px solid transparent', borderRight: '4px solid transparent', borderTop: '6px solid #14212A' }} />;
-                const xFinBarra = x1 == null ? 0 : Math.max(x1, n.restFin != null ? ANCHO_IZQ + xDe(n.restFin) : x1);
                 return (
                   <div key={`w${n.id}`} data-gantt-t3-banda={n.codCompleto} className="absolute flex text-[11px] font-bold cursor-pointer bg-white border-b border-[#E6EAEC]"
                     style={{ top, height: FILA, width: ANCHO_IZQ + anchoGantt }} onClick={() => !filtrando && alternar(n.id)}>
@@ -306,11 +312,6 @@ export const VisorGanttT3: React.FC = () => {
                         {!abierto && tramosPx(n.tRest, xDe).map(([a, b, roja]) => (
                           <div key={`s${a}`} className={`absolute h-2.5 ${roja ? 'bg-[#E8211B]' : 'bg-[#2B7F52]'}`} style={{ left: ANCHO_IZQ + a, width: Math.max(2, b - a), top: 6 }} />
                         ))}
-                        {!abierto && (
-                          <div className="absolute whitespace-nowrap text-[10.5px] font-normal text-[#14212A] pointer-events-none" style={{ left: xFinBarra + 8, top: 3 }}>
-                            {fNum(n.fin)}, {n.codCompleto}&nbsp;&nbsp;{n.nombre}
-                          </div>
-                        )}
                       </>
                     )}
                   </div>
