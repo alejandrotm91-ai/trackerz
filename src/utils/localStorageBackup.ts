@@ -23,6 +23,7 @@ export interface LocalPlanBackup {
   mapaColumnasMes: any;
   dataPlanificado?: any;
   dataPlanificadoPG004?: any;
+  hojaPG004?: any;
 }
 
 export function savePlanToLocalStorage(data: LocalPlanBackup): boolean {
