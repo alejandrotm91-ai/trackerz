@@ -30,6 +30,8 @@ const COLUMNAS_BASE: ColumnaP6[] = [
   { id: 'restrFecha', titulo: 'Primary Constraint Date', grupo: 'General', ancho: 80, der: true },
   { id: 'lp', titulo: 'Longest Path', grupo: 'General', ancho: 58 },
   { id: 'critica', titulo: 'Critical', grupo: 'General', ancho: 54 },
+  { id: 'predDet', titulo: 'Predecessor Details', grupo: 'General', ancho: 220 },
+  { id: 'succDet', titulo: 'Successor Details', grupo: 'General', ancho: 220 },
   // Dates
   { id: 'ini', titulo: 'Start', grupo: 'Dates', ancho: 78, der: true },
   { id: 'fin', titulo: 'Finish', grupo: 'Dates', ancho: 78, der: true },

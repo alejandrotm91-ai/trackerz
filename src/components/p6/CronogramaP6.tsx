@@ -34,6 +34,7 @@ import { compararAtributosMaster, aplicarAtributosMaster } from '../../utils/p6/
 import { useMasterVivo, FUENTE_LABEL } from '../../utils/masterLive';
 import { DialogoCalendarios } from './calendariosP6';
 import { DialogoFloatPaths } from './floatPathsP6';
+import { detallesRelaciones } from '../../utils/p6/detallesRelaciones';
 import { DialogoCuadrillas, useMatrizPersonal } from './cuadrillasP6';
 import { estimarCuadrillas, POR_DEFECTO } from '../../utils/p6/cuadrillas';
 import { CUADRILLA_DISCIPLINA, FACTOR_LOCAL, esPrecomEq, rendimientoDe, type Disciplina } from '../../utils/p6/rendimientos';
@@ -419,6 +420,12 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       out.set(id, x);
     }
     return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m, cols, version, verFiltros, camposFiltroP6]);
+  /** Predecessor / Successor Details como los exporta P6; solo con la columna visible o un filtro que la use. */
+  const detRel = React.useMemo(() => {
+    if (!m || !(cols.some(c => c.id === 'predDet' || c.id === 'succDet') || verFiltros || /(^|\|)(pred|succ)Det(\||$)/.test(camposFiltroP6))) return null;
+    return detallesRelaciones(m);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m, cols, version, verFiltros, camposFiltroP6]);
   const udfVals = React.useMemo(() => valoresUdf(m, cols.map(c => c.id)),
@@ -858,6 +865,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       case 'restrFecha': return fecha('cstr_date');
       case 'lp': return v.lp ? 'Yes' : '';
       case 'critica': return v.tf != null && v.tf <= 0 ? 'Yes' : '';
+      case 'predDet': return detRel?.pred[v.i] ?? '';
+      case 'succDet': return detRel?.succ[v.i] ?? '';
       case 'ini': return v.ini;
       case 'fin': return v.fin;
       case 'es': return fecha('early_start_date');
@@ -908,7 +917,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     }
     return null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [m, version, arbolWbs, unidadesRsrc, lbPorAct, udfDe, tipoCampoFiltro]);
+  }, [m, version, arbolWbs, unidadesRsrc, lbPorAct, udfDe, tipoCampoFiltro, detRel]);
   /** ¿Pasa la actividad una selección de la ventana Filters? */
   const pasaSeleccion = React.useCallback((s: SeleccionFiltros, v: Vt) => {
     const fs = s.sel.filter(n => n !== ID_M3_ONLY).map(filtroPorNombre).filter((f): f is FiltroP6 => !!f);
@@ -1419,6 +1428,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       case 'restrFecha': txt = fecha('cstr_date'); break;
       case 'lp': txt = v.lp ? 'Yes' : ''; clase = v.lp ? 'text-red-600 font-semibold' : ''; break;
       case 'critica': txt = v.tf != null && v.tf <= 0 ? 'Yes' : ''; clase = 'text-red-600'; break;
+      case 'predDet': txt = detRel?.pred[v.i] ?? ''; title = txt ? `Predecessors: ${txt}` : undefined; break;
+      case 'succDet': txt = detRel?.succ[v.i] ?? ''; title = txt ? `Successors: ${txt}` : undefined; break;
       case 'ini': txt = <>{fCorta(v.ini)}{v.iniA ? ' A' : ''}</>; break;
       case 'fin': txt = <>{fCorta(v.fin)}{v.finA ? ' A' : ''}</>; break;
       case 'es': txt = fecha('early_start_date'); break;
