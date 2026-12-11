@@ -5,7 +5,7 @@
  * Todos consultan; solo el administrador edita, programa y guarda.
  */
 import React from 'react';
-import { Timer, ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet, FileText, CalendarClock, Route } from 'lucide-react';
+import { Timer, CalendarRange, ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet, FileText, CalendarClock, Route } from 'lucide-react';
 import { leerXer, escribirXer, codificarXer, decodificarXer, celda } from '../../utils/p6/xer';
 import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import type { Actividad, PlanillaItem } from '../../types';
@@ -22,6 +22,7 @@ import { calcularUso, compacto, faseDe, periodosDeEscala, sumarTramo, type FaseU
 import { DialogoNivelacion } from './nivelacionP6';
 import { DialogoRestante } from './restanteP6';
 import { DialogoRemanente } from './remanenteP6';
+import { DialogoCuatroSemanas } from './cuatroSemanasP6';
 import { aplicarRestantes } from '../../utils/p6/duracionRestante';
 import { MenuVistas, type AjustesVista } from './vistasP6';
 import { useNombresVistas } from './nombresVistas';
@@ -303,6 +304,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const [verRestante, setVerRestante] = React.useState(false);
   // Ventana «Remaining work» (botón junto a Schedule (F9), decisión del 9-dic-2026)
   const [verRemanente, setVerRemanente] = React.useState(false);
+  const [verCuatroSem, setVerCuatroSem] = React.useState(false);
   const [verCorte, setVerCorte] = React.useState(false);
   const [verLlegadas, setVerLlegadas] = React.useState(false);
   // Partidas de M₃ (borrador / nube / Excel), para el Actual Cost del Cut y las Actual Units de «Units & attributes ← Master»
@@ -1075,6 +1077,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     }
     return true;
   }, [filtro, filtroEstado, estadosFiltro, hayFiltroUdf, pasaUdf, hayFiltroGlobal, pasaGlobal]);
+  // Filtros de la tabla para el 4-Week Look-ahead (null si no hay ninguno; «M₃ Only» no aplica: son rubros sin programación)
+  const filtroTabla4s = React.useMemo(() => {
+    const hay = !!filtro || (filtroEstado !== 'todas' && filtroEstado !== 'soloMaster') || !!estadosFiltro || hayFiltroUdf || hayFiltroGlobal;
+    return hay ? (i: number) => !!vts[i] && pasa(vts[i]) : null;
+  }, [filtro, filtroEstado, estadosFiltro, hayFiltroUdf, hayFiltroGlobal, pasa, vts]);
 
   const filas = React.useMemo<Fila[]>(() => {
     const out: Fila[] = [];
@@ -2514,6 +2521,12 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               <BarChart3 className="w-3.5 h-3.5" /> Remaining work
             </button>
           )}
+          {m && (
+            <button id="p6-4semanas" onClick={() => setVerCuatroSem(true)} title="4-Week Look-ahead: the work to be executed from the Data Date to DD + 4 weeks, with each activity's planned quantity and sales per week"
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${verCuatroSem ? 'bg-white text-[#312E81]' : 'bg-white/15 hover:bg-white/25'}`}>
+              <CalendarRange className="w-3.5 h-3.5" /> 4-Week
+            </button>
+          )}
           {editable && m && (
             <button id="p6-programar" onClick={() => setDlgF9(true)} title="Schedule the project (F9): choose the Data Date of the cut first"
               className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${pendienteF9 ? 'bg-amber-400 text-[#1E1B4B] animate-pulse' : 'bg-white/15 hover:bg-white/25'}`}>
@@ -2581,6 +2594,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         <DialogoRemanente m={m} clasif={clasifXer} master={idxMaster} version={version} ubicacion={ubicNivel}
           onIr={i => { setVerRemanente(false); setVista('actividades'); irAActividad(i); }}
           onCerrar={() => setVerRemanente(false)} />
+      )}
+      {verCuatroSem && m && (
+        <DialogoCuatroSemanas m={m} clasif={clasifXer} master={idxMaster} version={version} filtroTabla={filtroTabla4s}
+          onIr={i => { setVerCuatroSem(false); setVista('actividades'); irAActividad(i); }}
+          onCerrar={() => setVerCuatroSem(false)} />
       )}
       {verRestante && m && (
         <DialogoRestante m={m} clasif={clasifXer} master={idxMaster} editable={editable} version={version} ubicacion={ubicNivel}
