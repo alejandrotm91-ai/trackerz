@@ -225,16 +225,6 @@ export const VisorGanttT3: React.FC<PropsVisorT3> = ({ filtroIds = null, etiquet
       {/* Barra */}
       <div id="gantt-controls-toolbar" className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[#D5DEE2] bg-[#F5F8F9] text-[11px] text-[#14212A]">
         <div className="font-bold text-[13px] text-[#1E1B4B] mr-1">Cronograma · T<sub>3</sub> <span className="font-semibold text-[11px] text-[#5A6A74]">WBS</span></div>
-        {visor && (
-          <div id="gantt-t3-info" className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#EEF0FB] border border-[#C9CDEB] text-[10.5px] text-[#312E81]">
-            <span className="font-semibold">{visor.proyecto}</span>
-            <span className="text-[#5B63B7]">· Data Date {fCorta(visor.fechaDatos)} {hora(visor.fechaDatos)}</span>
-            <span className="text-[#5B63B7]">· {visor.nActividades.toLocaleString('es-ES')} act.</span>
-            {visor.meta?.guardadoEn && (
-              <span className="text-[#5B63B7]" title={`Guardado por ${visor.meta.guardadoPor || '—'}`}>· guardado {new Date(visor.meta.guardadoEn).toLocaleDateString('es-ES', { day: '2-digit', month: 'short' })} {new Date(visor.meta.guardadoEn).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</span>
-            )}
-          </div>
-        )}
         <button id="btn-gantt-t3-recargar" onClick={() => leer(true)} disabled={cargando} title="Volver a leer el cronograma de T₃ guardado en la nube"
           className="flex items-center gap-1 px-2 py-0.5 rounded border border-[#C9CDEB] bg-white hover:bg-[#EEF0FB] text-[#312E81] disabled:opacity-50 cursor-pointer">
           <RefreshCw className={`w-3 h-3 ${cargando ? 'animate-spin' : ''}`} /> {cargando ? 'Leyendo…' : 'Recargar'}
