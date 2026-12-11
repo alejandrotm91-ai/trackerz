@@ -35,15 +35,16 @@ const MESES: Record<string, number> = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, 
 
 /**
  * Valor de Excel de una celda NUMÉRICA o de FECHA (columnas alineadas a la derecha) con el formato que tenía en
- * pantalla: fechas dd-MMM-yy (con « A» si es real, como P6), números con miles y los mismos decimales, «+n» con
+ * pantalla: fechas dd-MMM-yy (solo la fecha, sin « A» ni «*»), números con miles y los mismos decimales, «+n» con
  * signo, porcentajes. Lo que no se reconoce queda como texto.
  */
 export function valorExcel(texto: string): { v: string | number | Date | null; fmt?: string } {
   const t = texto.trim();
   if (!t) return { v: null };
-  const f = /^(\d{2})-([A-Z][a-z]{2})-(\d{2})( A)?$/.exec(t);
+  // Fechas solo como fecha (decisión del 11-dic-2026: para poder compararlas en Excel): sin « A» de las reales ni «*»
+  const f = /^(\d{2})-([A-Z][a-z]{2})-(\d{2})(?:\s*A)?\s*\*?$/.exec(t);
   if (f && MESES[f[2]] != null) {
-    return { v: new Date(Date.UTC(2000 + Number(f[3]), MESES[f[2]], Number(f[1]))), fmt: f[4] ? 'dd-mmm-yy" A"' : 'dd-mmm-yy' };
+    return { v: new Date(Date.UTC(2000 + Number(f[3]), MESES[f[2]], Number(f[1]))), fmt: 'dd-mmm-yy' };
   }
   const pc = /^(-?[\d,]*\.?\d+)%$/.exec(t);
   if (pc) {
