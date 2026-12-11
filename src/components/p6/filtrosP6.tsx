@@ -139,8 +139,10 @@ export const DialogoFiltros: React.FC<{
   total: number;
   /** Aviso de filtros antiguos de un layout (status / User Defined) que se sustituyen al pulsar OK o Apply. */
   avisoAntiguo?: string;
+  /** Sin el predeterminado «M₃ Only» (visor de T₃ del Cronograma: no tiene los rubros del Master). */
+  sinM3Only?: boolean;
   onCerrar: () => void;
-}> = ({ filtros, seleccion, campos, opcionesDe, onGuardarFiltros, onAplicar, contar, total, avisoAntiguo, onCerrar }) => {
+}> = ({ filtros, seleccion, campos, opcionesDe, onGuardarFiltros, onAplicar, contar, total, avisoAntiguo, sinM3Only = false, onCerrar }) => {
   const inicial = React.useRef(seleccion);
   const aplicado = React.useRef(false);
   const [lista, setLista] = React.useState<FiltroP6[]>(filtros);
@@ -252,7 +254,7 @@ export const DialogoFiltros: React.FC<{
                   {lista.length ? [...lista].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true })).map(f => fila(f, false))
                     : <tr><td colSpan={2} className="px-2 py-2 text-[#8A959C]">No filters yet: press «New…» to define one (e.g. Activity Name contains «bomba», WBS Name equals …).</td></tr>}
                   <tr><td colSpan={2} className="px-2 pt-2 pb-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[#8A959C] bg-[#FAFBFC]">Default</td></tr>
-                  {FILTROS_DEF.map(f => fila(f, true))}
+                  {FILTROS_DEF.filter(f => !sinM3Only || f.nombre !== ID_M3_ONLY).map(f => fila(f, true))}
                 </tbody>
               </table>
             </div>

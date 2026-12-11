@@ -8,7 +8,7 @@
  * Solo consulta: no cambia nada del cronograma.
  */
 import { celda, leerXer, type Xer } from './xer';
-import { crearModelo } from './modelo';
+import { crearModelo, type ModeloP6 } from './modelo';
 import { aMinutos } from './calendario';
 import { lineaBaseUdf } from './lineaBase';
 import { leerXerDeNube, type MetaXer } from './xerNube';
@@ -17,6 +17,8 @@ import { leerXerDeNube, type MetaXer } from './xerNube';
 export type TramoT3 = [number, number, number];
 
 export interface ActT3 {
+  /** Fila de TASK (para los filtros). */
+  i: number;
   cod: string; nombre: string; estado: string; tipo: string;
   ini: number | null; fin: number | null; iniA: boolean; finA: boolean;
   /** Inicio restante de las en curso (early_start). */
@@ -43,6 +45,10 @@ export interface VisorT3 {
   proyecto: string;
   meta: MetaXer | null;
   nActividades: number;
+  /** Modelo del XER, WBS (código completo y nombre) y línea base, para la ventana Filters. */
+  m: ModeloP6;
+  wbs: Map<string, { cod: string; nombre: string }>;
+  lb: Record<string, [number | null, number | null]>;
 }
 
 /** Une los intervalos que se tocan o se solapan (el rojo gana). */
@@ -118,7 +124,7 @@ export function visorDeXer(xer: Xer, meta: MetaXer | null = null): VisorT3 {
     if (p) p.hijos.push(n); else raices.push(n);
   }
   let nAct = 0;
-  t.filas.forEach(f => {
+  t.filas.forEach((f, i) => {
     const g = (c: string) => celda(t, f, c);
     const nodo = nodos.get(g('wbs_id'));
     if (!nodo) return;
@@ -130,7 +136,7 @@ export function visorDeXer(xer: Xer, meta: MetaXer | null = null): VisorT3 {
     const cod = g('task_code');
     const b = lb[cod];
     nodo.tareas.push({
-      cod, nombre: g('task_name'), estado, tipo: g('task_type'),
+      i, cod, nombre: g('task_name'), estado, tipo: g('task_type'),
       ini: estado !== 'TK_NotStart' && as != null ? as : es,
       fin: estado === 'TK_Complete' && af != null ? af : ef,
       iniA: estado !== 'TK_NotStart' && as != null, finA: estado === 'TK_Complete' && af != null,
@@ -143,11 +149,13 @@ export function visorDeXer(xer: Xer, meta: MetaXer | null = null): VisorT3 {
   });
   raices.sort((a, b) => a.seq - b.seq || natural(a.cod, b.cod));
   raices.forEach(r => resumir(r, 0, undefined, m.fechaDatos));
+  const wbs = new Map<string, { cod: string; nombre: string }>();
+  for (const n of nodos.values()) wbs.set(n.id, { cod: n.codCompleto, nombre: n.nombre });
   // Como «Hide if empty» de T₃: fuera los WBS sin actividades
   const podar = (n: NodoT3) => { n.hijos = n.hijos.filter(h => h.n > 0); n.hijos.forEach(podar); };
   const vivas = raices.filter(r => r.n > 0);
   vivas.forEach(podar);
-  return { raices: vivas, fechaDatos: m.fechaDatos, finProyecto: m.finProyecto, proyecto: proyecto || meta?.proyecto || '', meta, nActividades: nAct };
+  return { raices: vivas, fechaDatos: m.fechaDatos, finProyecto: m.finProyecto, proyecto: proyecto || meta?.proyecto || '', meta, nActividades: nAct, m, wbs, lb };
 }
 
 /** Copia del árbol con solo las actividades que pasan (búsqueda), resumida de nuevo y sin bandas vacías. */

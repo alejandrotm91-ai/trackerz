@@ -27,8 +27,8 @@ const ESTADO: Record<string, string> = { TK_NotStart: 'Not Started', TK_Active: 
 const num = (v: number, d = 2) => (Math.abs(v) > 0.005 ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '');
 const CLAVE_LS = 'p6.cuatroSemanas';
 type Agrupar = CampoAgrupacion | 'ninguno';
-interface Cfg { semanas: number; agrupar: Agrupar; hitos: boolean; sinD: boolean; filtrosTabla: boolean; soloValor: boolean; texto: string }
-const POR_DEF: Cfg = { semanas: 4, agrupar: 'subcontratista', hitos: true, sinD: true, filtrosTabla: true, soloValor: false, texto: '' };
+interface Cfg { semanas: number; agrupar: Agrupar; hitos: boolean; sinD: boolean; filtrosTabla: boolean; soloConValor: boolean; texto: string }
+const POR_DEF: Cfg = { semanas: 4, agrupar: 'subcontratista', hitos: true, sinD: true, filtrosTabla: true, soloConValor: true, texto: '' };
 const leerCfg = (): Cfg => { try { const v = localStorage.getItem(CLAVE_LS); return v ? { ...POR_DEF, ...JSON.parse(v), texto: '' } : POR_DEF; } catch { return POR_DEF; } };
 
 /** Límites de las semanas: [fecha de datos, fin de la 1ª semana (sábado 24:00), … ]. */
@@ -117,7 +117,7 @@ export const DialogoCuatroSemanas: React.FC<{
       const cal = m.calendarios.get(g('clndr_id'));
       const a = master.get(cod);
       const qTot = q.reduce((s, x) => s + x, 0), vTot = v.reduce((s, x) => s + x, 0);
-      if (cfg.soloValor && !hito && Math.abs(qTot) < 0.005 && Math.abs(vTot) < 0.005) return;
+      if (cfg.soloConValor && Math.abs(qTot) < 0.005 && Math.abs(vTot) < 0.005) return;
       out.push({
         i, cod, nombre, subc: campo(cod, 'subcontratista'), estado, hito,
         ini: estado !== 'TK_NotStart' && as != null ? as : es, iniA: estado !== 'TK_NotStart' && as != null, fin: ef,
@@ -257,6 +257,9 @@ export const DialogoCuatroSemanas: React.FC<{
               {CAMPOS_AGRUPACION.map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
             </select>
           </label>
+          <label className={`flex items-center gap-1 cursor-pointer px-2 py-0.5 rounded border ${cfg.soloConValor ? 'border-amber-400 bg-amber-100 font-semibold text-amber-800' : 'border-[#C9CDEB] bg-white'}`} title="Show only the activities with planned quantity or sales in the window (without them, also the ones with no values and the milestones)">
+            <input id="p6-4s-solo-valor" type="checkbox" checked={cfg.soloConValor} onChange={e => setCfg(c => ({ ...c, soloConValor: e.target.checked }))} /> Only with qty / sales
+          </label>
           <div className="flex items-center gap-1">
             <input id="p6-4s-texto" value={borrador} onChange={e => setBorrador(e.target.value)} placeholder="Activity ID or name + Enter"
               onKeyDown={e => { if (e.key === 'Enter') setCfg(c => ({ ...c, texto: borrador })); if (e.key === 'Escape') setBorrador(cfg.texto); }}
@@ -267,7 +270,6 @@ export const DialogoCuatroSemanas: React.FC<{
             <input id="p6-4s-filtros" type="checkbox" checked={cfg.filtrosTabla} disabled={!filtroTabla} onChange={e => setCfg(c => ({ ...c, filtrosTabla: e.target.checked }))} />
             <span className={filtroTabla ? (cfg.filtrosTabla ? 'font-semibold text-amber-700' : '') : 'text-gray-400'}>Apply T₃ table filters</span>
           </label>
-          <label className="flex items-center gap-1 cursor-pointer" title="Hide the activities without planned quantity or sales in the window (milestones stay)"><input id="p6-4s-solo-valor" type="checkbox" checked={cfg.soloValor} onChange={e => setCfg(c => ({ ...c, soloValor: e.target.checked }))} /> Only with qty / sales</label>
           <label className="flex items-center gap-1 cursor-pointer"><input id="p6-4s-hitos" type="checkbox" checked={cfg.hitos} onChange={e => setCfg(c => ({ ...c, hitos: e.target.checked }))} /> Milestones</label>
           <label className="flex items-center gap-1 cursor-pointer" title="Items of the «D» WBS (pending confirmation by the Engineer) have provisional dates"><input id="p6-4s-sin-d" type="checkbox" checked={cfg.sinD} onChange={e => setCfg(c => ({ ...c, sinD: e.target.checked }))} /> Without «D» items</label>
           <div className="ml-auto flex items-center gap-2">

@@ -5,7 +5,10 @@
  * fecha de datos y Must Finish By). Solo consulta: no cambia nada.
  */
 import React from 'react';
-import { ChevronDown, ChevronRight, RefreshCw, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Filter, RefreshCw, Search, X } from 'lucide-react';
+import { DialogoFiltros } from './p6/filtrosP6';
+import { FILTROS_DEF, ID_M3_ONLY, escribirFiltros, leerFiltros, pasaFiltro, type FiltroP6, type SeleccionFiltros } from '../utils/p6/filtrosP6';
+import { crearFiltroVisor } from '../utils/p6/filtroVisor';
 import { cargarVisorT3, esHitoT3, filtrarVisor, type ActT3, type NodoT3, type TramoT3, type VisorT3 } from '../utils/p6/visorT3';
 
 const FILA = 22;
@@ -102,14 +105,33 @@ export const VisorGanttT3: React.FC<PropsVisorT3> = ({ filtroIds = null, etiquet
   }, []);
   React.useEffect(() => { leer(false); }, [leer]);
 
+  // Ventana «Filters» de T₃ (decisión del 11-dic-2026): los mismos filtros del usuario (`/api/prefs/p6_filtros`)
+  // y predeterminados, con los mismos campos (Activity ID, SubC y demás campos de usuario, fechas, holguras…)
+  const [filtrosP6, setFiltrosP6] = React.useState<FiltroP6[]>([]);
+  const [selFiltros, setSelFiltros] = React.useState<SeleccionFiltros>(() => leerLS('cronograma.t3.filtros', { sel: [], modo: 'todas' } as SeleccionFiltros));
+  const [verFiltros, setVerFiltros] = React.useState(false);
+  React.useEffect(() => { leerFiltros().then(setFiltrosP6).catch(() => { /* sin filtros guardados */ }); }, []);
+  React.useEffect(() => { try { localStorage.setItem('cronograma.t3.filtros', JSON.stringify(selFiltros)); } catch { /* sin almacenamiento */ } }, [selFiltros]);
+  const fv = React.useMemo(() => (visor ? crearFiltroVisor(visor.m, visor.wbs, visor.lb) : null), [visor]);
+  const filtroPorNombre = React.useCallback((n: string) => filtrosP6.find(f => f.nombre === n) ?? FILTROS_DEF.find(f => f.nombre === n) ?? null, [filtrosP6]);
+  const filtrosAplicados = React.useMemo(() => selFiltros.sel.filter(n => n !== ID_M3_ONLY).map(filtroPorNombre).filter((f): f is FiltroP6 => !!f), [selFiltros, filtroPorNombre]);
+  const pasaSeleccion = React.useCallback((fs: FiltroP6[], modo: SeleccionFiltros['modo'], i: number) => {
+    if (!fs.length || !fv) return true;
+    const valor = (c: string) => fv.valor(c, i);
+    return modo === 'alguna' ? fs.some(f => pasaFiltro(f, valor, fv.tipo)) : fs.every(f => pasaFiltro(f, valor, fv.tipo));
+  }, [fv]);
+  const hayFiltros = filtrosAplicados.length > 0;
+
   // Búsqueda (solo con Enter): Activity ID o nombre, «contiene», varios separados por coma = cualquiera
   const terminos = React.useMemo(() => busqueda.split(',').map(s => s.trim().toLowerCase()).filter(Boolean), [busqueda]);
   const raices = React.useMemo(() => {
     if (!visor) return [] as NodoT3[];
-    if (!terminos.length && !filtroIds) return visor.raices;
+    if (!terminos.length && !filtroIds && !hayFiltros) return visor.raices;
     return filtrarVisor(visor, a => (!filtroIds || filtroIds.has(a.cod))
-      && (!terminos.length || terminos.some(q => a.cod.toLowerCase().includes(q) || a.nombre.toLowerCase().includes(q))));
-  }, [visor, terminos, filtroIds]);
+      && (!terminos.length || terminos.some(q => a.cod.toLowerCase().includes(q) || a.nombre.toLowerCase().includes(q)))
+      && (!hayFiltros || pasaSeleccion(filtrosAplicados, selFiltros.modo, a.i)));
+  }, [visor, terminos, filtroIds, hayFiltros, pasaSeleccion, filtrosAplicados, selFiltros.modo]);
+  const nVisibles = React.useMemo(() => raices.reduce((a, r) => a + r.n, 0), [raices]);
   // Cuántas de las partidas de las tarjetas están en T₃ (el Master puede tener rubros que aún no están)
   const enT3 = React.useMemo(() => {
     if (!visor || !filtroIds) return 0;
@@ -121,7 +143,7 @@ export const VisorGanttT3: React.FC<PropsVisorT3> = ({ filtroIds = null, etiquet
   // Al cambiar el filtro de las tarjetas, la jerarquía queda plegada (raíz y primer nivel), como en T₃
   React.useEffect(() => {
     if (visor) setAbiertos(new Set(visor.raices.map(r => r.id)));
-  }, [filtroIds, visor]);
+  }, [filtroIds, visor, selFiltros]);
   const filtrando = terminos.length > 0;
   const nMax = React.useMemo(() => {
     let mx = 0;
@@ -257,6 +279,19 @@ export const VisorGanttT3: React.FC<PropsVisorT3> = ({ filtroIds = null, etiquet
             {onQuitarFiltro && (
               <button id="gantt-t3-filtro-tarjetas-quitar" onClick={onQuitarFiltro} className="text-[#7A868D] hover:text-[#14212A] cursor-pointer" title="Quitar el filtro de las tarjetas"><X className="w-3 h-3" /></button>
             )}
+          </div>
+        )}
+        <button id="gantt-t3-filtros" onClick={() => setVerFiltros(true)} disabled={!fv}
+          title="Filters, como en T₃: los mismos filtros guardados y predeterminados, por Activity ID, Subcontractor (11.SubC) y demás campos de usuario, status, fechas, holguras…"
+          className={`flex items-center gap-1 ml-2 px-2 py-0.5 rounded border cursor-pointer disabled:opacity-50 ${hayFiltros ? 'border-amber-400 bg-amber-100 text-[#14212A] font-semibold' : 'border-[#C9CDEB] bg-white hover:bg-[#EEF0FB] text-[#312E81]'}`}>
+          <Filter className="w-3 h-3" /> Filters
+        </button>
+        {hayFiltros && (
+          <div id="gantt-t3-filtros-activos" className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-400 text-[10.5px] text-[#14212A]"
+            title={filtrosAplicados.map(f => f.nombre).join(selFiltros.modo === 'alguna' ? ' OR ' : ' AND ')}>
+            <span className="font-semibold max-w-[260px] truncate">{filtrosAplicados.map(f => f.nombre).join(selFiltros.modo === 'alguna' ? ' · o · ' : ' · ')}</span>
+            <span className="text-[#5A6A74]">· {nVisibles.toLocaleString('es-ES')} de {(visor?.nActividades ?? 0).toLocaleString('es-ES')}</span>
+            <button id="gantt-t3-filtros-quitar" onClick={() => setSelFiltros({ sel: [], modo: 'todas' })} className="text-[#7A868D] hover:text-[#14212A] cursor-pointer" title="Quitar los filtros"><X className="w-3 h-3" /></button>
           </div>
         )}
         <label className="flex items-center gap-1 ml-2 cursor-pointer select-none">
@@ -404,6 +439,20 @@ export const VisorGanttT3: React.FC<PropsVisorT3> = ({ filtroIds = null, etiquet
           {(filtrando || filtroIds) && <span className="text-[#312E81]">{filtrando ? 'Búsqueda' : 'Tarjetas'}: {raices.reduce((s, r) => s + r.n, 0).toLocaleString('es-ES')} actividades{raices.length === 0 ? ' — ninguna en T₃' : ''}</span>}
           <span className="ml-auto">Solo consulta · la jerarquía y las fechas del cronograma T₃ guardado</span>
         </div>
+      )}
+      {verFiltros && fv && visor && (
+        <DialogoFiltros filtros={filtrosP6} seleccion={{ ...selFiltros, sel: selFiltros.sel.filter(n => n !== ID_M3_ONLY) }} sinM3Only
+          campos={fv.campos} opcionesDe={fv.opciones} total={visor.nActividades}
+          contar={sx => {
+            const fs = sx.sel.map(filtroPorNombre).filter((f): f is FiltroP6 => !!f);
+            let k = 0;
+            const ver = (n: NodoT3) => { for (const a of n.tareas) if (pasaSeleccion(fs, sx.modo, a.i)) k++; n.hijos.forEach(ver); };
+            visor.raices.forEach(ver);
+            return k;
+          }}
+          onGuardarFiltros={async fs => { await escribirFiltros(fs); setFiltrosP6(fs); }}
+          onAplicar={sx => setSelFiltros({ sel: sx.sel.filter(n => n !== ID_M3_ONLY), modo: sx.modo })}
+          onCerrar={() => setVerFiltros(false)} />
       )}
     </div>
   );
