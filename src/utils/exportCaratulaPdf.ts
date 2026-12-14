@@ -38,14 +38,16 @@ export async function exportCaratulaToPdfA3(elementId: string = 'caratula-contai
     const cabe = ancho * ((A3_HEIGHT_MM - MARGIN_MM * 2) / (A3_WIDTH_MM - MARGIN_MM * 2));
     const sobra = alto - cabe;
     if (ancho >= alto && sobra > 0) {
-      // 1) márgenes internos de la tarjeta compactos (mismo alto del gráfico); 2) el gráfico baja lo que aún sobre
+      // 1) modo A3 de la tarjeta (sin cabecera, márgenes compactos, título como nota al pie; mismo alto del gráfico);
+      // 2) el gráfico toma justo el alto que deja la hoja (baja o sube), así no queda espacio en blanco abajo
       const altoSvg = svgPersonal.getBoundingClientRect().height;
       window.dispatchEvent(new CustomEvent('a3-personal-alto', { detail: altoSvg }));
       compactado = true;
       await esperar();
       const sobra2 = element.scrollHeight - cabe;
-      if (sobra2 > 0) {
-        window.dispatchEvent(new CustomEvent('a3-personal-alto', { detail: Math.max(140, Math.floor(altoSvg - sobra2 - 8)) }));
+      const objetivo = Math.max(140, Math.floor(altoSvg - sobra2 - 2));
+      if (objetivo !== Math.round(altoSvg)) {
+        window.dispatchEvent(new CustomEvent('a3-personal-alto', { detail: objetivo }));
         await esperar();
       }
     }
@@ -53,13 +55,29 @@ export async function exportCaratulaToPdfA3(elementId: string = 'caratula-contai
 
   // Convert DOM to high-res image using browser native SVG foreignObject (fully supports oklch, gradients, svgs)
   let imgData: string;
+  const PIXEL_RATIO = 2.2;
+  const capturar = () => toPng(element, {
+    pixelRatio: PIXEL_RATIO,
+    backgroundColor: '#f8fafc',
+    filter: filter as any,
+    cacheBust: true,
+  });
   try {
-    imgData = await toPng(element, {
-      pixelRatio: 2.2,
-      backgroundColor: '#f8fafc',
-      filter: filter as any,
-      cacheBust: true,
-    });
+    imgData = await capturar();
+    // La captura dibuja el Resumen algo más corto que la pantalla (fuentes) y deja abajo una franja de fondo:
+    // el gráfico de personal crece eso, se vuelve a capturar y la franja se recorta, así llena la hoja A3
+    // sin espacio en blanco abajo (decisión del 14-dic-2026)
+    if (compactado && svgPersonal) {
+      const hueco = Math.floor(await huecoInferior(imgData) / PIXEL_RATIO) - 2;
+      if (hueco > 4) {
+        const alto = svgPersonal.getBoundingClientRect().height;
+        window.dispatchEvent(new CustomEvent('a3-personal-alto', { detail: Math.round(alto + hueco) }));
+        await esperar();
+        imgData = await capturar();
+      }
+      const sobrante = (await huecoInferior(imgData)) - Math.round(2 * PIXEL_RATIO);
+      if (sobrante > 0) imgData = await recortarAbajo(imgData, sobrante);
+    }
   } finally {
     if (compactado) window.dispatchEvent(new CustomEvent('a3-personal-alto', { detail: null }));
     element.style.paddingBottom = padAntes;
@@ -118,4 +136,37 @@ export async function exportCaratulaToPdfA3(elementId: string = 'caratula-contai
 
   const dateStr = new Date().toISOString().slice(0, 10);
   pdf.save(`Resumen_Proyecto_A3_${dateStr}.pdf`);
+}
+
+async function lienzo(dataUrl: string, recorte = 0) {
+  const img = new Image();
+  await new Promise<void>((ok, mal) => { img.onload = () => ok(); img.onerror = mal; img.src = dataUrl; });
+  const w = img.naturalWidth, h = img.naturalHeight - recorte;
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  ctx?.drawImage(img, 0, 0);
+  return { cv, ctx, w, h };
+}
+
+/** La imagen sin sus últimos `px` píxeles de abajo */
+async function recortarAbajo(dataUrl: string, px: number): Promise<string> {
+  const { cv } = await lienzo(dataUrl, px);
+  return cv.toDataURL('image/png');
+}
+
+/** Alto en px (de la imagen) de la franja inferior que es solo color de fondo */
+async function huecoInferior(dataUrl: string): Promise<number> {
+  const { ctx, w, h } = await lienzo(dataUrl);
+  if (!ctx) return 0;
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const fondo = (x: number, y: number) => { const i = (y * w + x) * 4; return d[i] === 248 && d[i + 1] === 250 && d[i + 2] === 252; };
+  let y = h - 1;
+  while (y > 0) {
+    let vacia = true;
+    for (let x = 0; x < w; x += 5) if (!fondo(x, y)) { vacia = false; break; }
+    if (!vacia) break;
+    y--;
+  }
+  return h - 1 - y;
 }

@@ -689,7 +689,8 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
   // Chart Rendering Variables (SVG ViewBox Dimensions)
   const chartWidth = 960;
   const chartHeight = altoA3 ? Math.round(altoA3 * 340 / 320) : 340;
-  const padding = { top: 25, right: 78, bottom: 50, left: 60 };
+  // En el A3 (sin cabecera, nota al pie debajo) el margen inferior justo para los meses y los años
+  const padding = { top: 25, right: 78, bottom: altoA3 ? 38 : 50, left: 60 };
   const graphWidth = chartWidth - padding.left - padding.right;
   const graphHeight = chartHeight - padding.top - padding.bottom;
 
@@ -787,8 +788,8 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
 
   return (
     <div className={`ht-card bg-white border border-[#D5DEE2] rounded-xl shadow-xs ${altoA3 ? 'p-2 space-y-2' : 'p-5 sm:p-6 space-y-3'}`} id="personal-trend-chart-card">
-      {/* Header Bar: Title, Context Badges & Controls */}
-      <div className="ht-card-title flex flex-col lg:flex-row lg:items-center justify-between gap-2 border-b border-[#D5DEE2] pb-2">
+      {/* Header Bar: Title, Context Badges & Controls (en el A3 no va: el título pasa a una nota al pie del gráfico) */}
+      <div className={`ht-card-title flex flex-col lg:flex-row lg:items-center justify-between gap-2 border-b border-[#D5DEE2] pb-2 ${altoA3 ? '!hidden' : ''}`}>
         <div>
           <div className="flex items-center gap-2.5">
             <div className="hidden w-9 h-9 rounded-xl bg-[#EEF0FB] border border-[#C5BDF7] items-center justify-center text-[#312E81] shadow-xs">
@@ -1236,6 +1237,12 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
             );
           })}
         </svg>
+
+        {/* Solo en el A3 (decisión del 14-dic-2026): sin la cabecera, el título va como nota al pie del gráfico */}
+        {altoA3 && (
+          <div id="personal-a3-nota" className="text-center text-[#5A6A74] pt-0.5"
+            style={{ fontFamily: 'Arial, Helvetica, sans-serif', fontSize: 10 }}>Curva de tendencia de personal</div>
+        )}
 
         {/* Interactive Floating Tooltip (When user hovers over a point) */}
         {hoveredPointRaw && (
