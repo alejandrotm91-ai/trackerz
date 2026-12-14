@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { toPng } from 'html-to-image';
+import { toPng, getFontEmbedCSS } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 
 export async function exportCaratulaToPdfA3(elementId: string = 'caratula-container'): Promise<void> {
@@ -56,11 +56,16 @@ export async function exportCaratulaToPdfA3(elementId: string = 'caratula-contai
   // Convert DOM to high-res image using browser native SVG foreignObject (fully supports oklch, gradients, svgs)
   let imgData: string;
   const PIXEL_RATIO = 2.2;
+  // Las fuentes de la app (servidas por ella misma) se incrustan en la captura, una sola vez para las dos capturas
+  await document.fonts.ready;
+  const fontEmbedCSS = await getFontEmbedCSS(element, { preferredFontFormat: 'woff2' }).catch(() => undefined);
   const capturar = () => toPng(element, {
     pixelRatio: PIXEL_RATIO,
     backgroundColor: '#f8fafc',
     filter: filter as any,
     cacheBust: true,
+    fontEmbedCSS,
+    preferredFontFormat: 'woff2',
   });
   try {
     imgData = await capturar();

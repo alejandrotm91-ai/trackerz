@@ -978,7 +978,8 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
       )}
 
       {/* Main SVG Curve Chart Canvas */}
-      <div className={`border border-[#D5DEE2] rounded-xl ${altoA3 ? 'p-1' : 'p-3'} bg-white overflow-x-auto shadow-xs relative select-none`}>
+      {/* En el A3 sin el borde interior: solo queda el de la tarjeta (decisión del 14-dic-2026) */}
+      <div className={`${altoA3 ? 'p-0' : 'border border-[#D5DEE2] rounded-xl p-3 shadow-xs'} bg-white overflow-x-auto relative select-none`}>
         <svg
           viewBox={`0 0 ${chartWidth} ${chartHeight}`}
           className="w-full min-w-[720px] h-[320px] block mx-auto"
@@ -1240,8 +1241,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
 
         {/* Solo en el A3 (decisión del 14-dic-2026): sin la cabecera, el título va como nota al pie del gráfico */}
         {altoA3 && (
-          <div id="personal-a3-nota" className="text-center text-[#5A6A74] pt-0.5"
-            style={{ fontFamily: 'Arial, Helvetica, sans-serif', fontSize: 10 }}>Curva de tendencia de personal</div>
+          <div id="personal-a3-nota" className="text-center text-[#5A6A74] pt-0.5" style={{ fontSize: 10 }}>Curva de tendencia de personal</div>
         )}
 
         {/* Interactive Floating Tooltip (When user hovers over a point) */}

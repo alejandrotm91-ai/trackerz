@@ -172,7 +172,8 @@ const DialGauge: React.FC<{
 
         {/* Big Central Value inside the arch */}
         <div className="absolute inset-0 flex flex-col items-center justify-end pb-1.5 pointer-events-none">
-          <span className={`text-xl sm:text-2xl font-['Barlow_Condensed'] font-semibold tracking-tight ${currentValueColor}`}>
+          {/* whitespace-nowrap: la captura del A3 fija el ancho de pantalla y con la fuente rasterizada algo más ancha el «%» saltaba de línea y se perdía */}
+          <span className={`text-xl sm:text-2xl font-['Barlow_Condensed'] font-semibold tracking-tight whitespace-nowrap ${currentValueColor}`}>
             {currentValueStr}
           </span>
         </div>
@@ -628,8 +629,8 @@ export const CaratulaTab: React.FC<CaratulaTabProps> = ({
           {/* 1. TOP SECTION: 3 SEMI-CIRCLE GAUGES */}
           <div id="card-top-gauges" className="bg-white rounded-xl px-4 py-3 border border-[#D5DEE2] shadow-xs">
             <div className="text-xs font-['Barlow_Condensed'] font-semibold uppercase tracking-wider text-[#14212A] mb-2 pb-1.5 border-b border-[#D5DEE2] flex items-center justify-between">
-              <span>Indicadores Generales de Desempeño</span>
-              <span className="text-[11px] font-normal text-[#5A6A74]">Corte Actual</span>
+              <span className="whitespace-nowrap">Indicadores Generales de Desempeño</span>
+              <span className="text-[11px] font-normal text-[#5A6A74] whitespace-nowrap">Corte Actual</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center justify-items-center">
