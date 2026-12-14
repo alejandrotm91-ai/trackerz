@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo, useId } from 'react';
+import React, { useState, useMemo, useId, useEffect } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -178,6 +178,14 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
 }) => {
   // Mode: 'promedio' (Promedio diario) | 'acumulado' (Total acumulado)
   const [metricMode, setMetricMode] = useState<'promedio' | 'acumulado'>('promedio');
+  // Alto del gráfico al exportar el A3 del Resumen (decisión del 14-dic-2026): el exportador pide un alto menor con el
+  // evento «a3-personal-alto» (px, o null para volver) y el viewBox se ajusta en proporción para no deformar los textos
+  const [altoA3, setAltoA3] = useState<number | null>(null);
+  useEffect(() => {
+    const f = (e: Event) => setAltoA3((e as CustomEvent<number | null>).detail ?? null);
+    window.addEventListener('a3-personal-alto', f);
+    return () => window.removeEventListener('a3-personal-alto', f);
+  }, []);
   // Granularity: 'mensual' | 'semanal' | 'diario' (Default: mensual o definido por prop)
   const [granularity, setGranularity] = useState<'mensual' | 'semanal' | 'diario'>(defaultGranularity);
   // Visible lines toggles
@@ -680,7 +688,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
 
   // Chart Rendering Variables (SVG ViewBox Dimensions)
   const chartWidth = 960;
-  const chartHeight = 340;
+  const chartHeight = altoA3 ? Math.round(altoA3 * 340 / 320) : 340;
   const padding = { top: 25, right: 78, bottom: 50, left: 60 };
   const graphWidth = chartWidth - padding.left - padding.right;
   const graphHeight = chartHeight - padding.top - padding.bottom;
@@ -775,10 +783,10 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
   const isHoveredInitialPoint = hoveredXPercent < 35;
 
   // Grid steps (5 horizontal grid lines)
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map(f => Math.round(maxY * f));
+  const yTicks = (altoA3 && altoA3 < 220 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map(f => Math.round(maxY * f));
 
   return (
-    <div className="ht-card bg-white border border-[#D5DEE2] rounded-xl p-5 sm:p-6 shadow-xs space-y-3" id="personal-trend-chart-card">
+    <div className={`ht-card bg-white border border-[#D5DEE2] rounded-xl shadow-xs ${altoA3 ? 'p-2 space-y-2' : 'p-5 sm:p-6 space-y-3'}`} id="personal-trend-chart-card">
       {/* Header Bar: Title, Context Badges & Controls */}
       <div className="ht-card-title flex flex-col lg:flex-row lg:items-center justify-between gap-2 border-b border-[#D5DEE2] pb-2">
         <div>
@@ -791,10 +799,14 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
                   para compactar la tarjeta (también en el A3 del Resumen) */}
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <h3 className="text-base font-bold text-[#14212A] tracking-tight flex items-center gap-2 mr-1">
-                  <span className="ht-title whitespace-nowrap">Curva de Tendencia de Personal</span>
-                  <span className="text-[10px] bg-[#EEF0FB] text-[#312E81] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider whitespace-nowrap">
-                    Directo vs Indirecto
-                  </span>
+                  <span className="ht-title whitespace-nowrap"
+                    // En la captura del A3 la fuente web no se incrusta: el título se mide y se dibuja con Arial para que no se corte
+                    style={altoA3 ? { fontFamily: 'Arial, Helvetica, sans-serif', fontSize: 10 } : undefined}>Curva de Tendencia de Personal</span>
+                  {!altoA3 && (
+                    <span className="text-[10px] bg-[#EEF0FB] text-[#312E81] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider whitespace-nowrap">
+                      Directo vs Indirecto
+                    </span>
+                  )}
                 </h3>
                 {/* Serie a mostrar (decisión del 3-dic-2026): cada botón FILTRA el gráfico a esa serie —Total = Directo + Indirecto
                     apilados; Directo = solo Directo; Indirecto = solo Indirecto—, en vez de quitarla */}
@@ -965,10 +977,12 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
       )}
 
       {/* Main SVG Curve Chart Canvas */}
-      <div className="border border-[#D5DEE2] rounded-xl p-3 bg-white overflow-x-auto shadow-xs relative select-none">
+      <div className={`border border-[#D5DEE2] rounded-xl ${altoA3 ? 'p-1' : 'p-3'} bg-white overflow-x-auto shadow-xs relative select-none`}>
         <svg
           viewBox={`0 0 ${chartWidth} ${chartHeight}`}
           className="w-full min-w-[720px] h-[320px] block mx-auto"
+          data-grafico-personal="1"
+          style={altoA3 ? { height: altoA3 } : undefined}
           preserveAspectRatio="none"
           onMouseLeave={() => setHoveredIdx(null)}
         >

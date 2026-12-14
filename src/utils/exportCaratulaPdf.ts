@@ -24,13 +24,46 @@ export async function exportCaratulaToPdfA3(elementId: string = 'caratula-contai
     return !ignore;
   };
 
+  // Decisión del 14-dic-2026: solo en el A3, si el Resumen no cabe en una hoja, el gráfico de personal (el último bloque)
+  // baja su alto lo justo para que entre, sin el margen inferior del contenedor; después vuelve a su tamaño
+  const svgPersonal = element.querySelector<SVGSVGElement>('#caratula-personal-trend-section svg[data-grafico-personal]');
+  const padAntes = element.style.paddingBottom;
+  const esperar = () => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60))));
+  let compactado = false;
+  if (svgPersonal) {
+    element.style.paddingBottom = '0px';
+    await esperar();
+    const ancho = element.scrollWidth, alto = element.scrollHeight;
+    // Hoja A3 apaisada (el Resumen es más ancho que alto) menos márgenes: el alto que cabe para este ancho
+    const cabe = ancho * ((A3_HEIGHT_MM - MARGIN_MM * 2) / (A3_WIDTH_MM - MARGIN_MM * 2));
+    const sobra = alto - cabe;
+    if (ancho >= alto && sobra > 0) {
+      // 1) márgenes internos de la tarjeta compactos (mismo alto del gráfico); 2) el gráfico baja lo que aún sobre
+      const altoSvg = svgPersonal.getBoundingClientRect().height;
+      window.dispatchEvent(new CustomEvent('a3-personal-alto', { detail: altoSvg }));
+      compactado = true;
+      await esperar();
+      const sobra2 = element.scrollHeight - cabe;
+      if (sobra2 > 0) {
+        window.dispatchEvent(new CustomEvent('a3-personal-alto', { detail: Math.max(140, Math.floor(altoSvg - sobra2 - 8)) }));
+        await esperar();
+      }
+    }
+  }
+
   // Convert DOM to high-res image using browser native SVG foreignObject (fully supports oklch, gradients, svgs)
-  const imgData = await toPng(element, {
-    pixelRatio: 2.2,
-    backgroundColor: '#f8fafc',
-    filter: filter as any,
-    cacheBust: true,
-  });
+  let imgData: string;
+  try {
+    imgData = await toPng(element, {
+      pixelRatio: 2.2,
+      backgroundColor: '#f8fafc',
+      filter: filter as any,
+      cacheBust: true,
+    });
+  } finally {
+    if (compactado) window.dispatchEvent(new CustomEvent('a3-personal-alto', { detail: null }));
+    element.style.paddingBottom = padAntes;
+  }
 
   // Create temporary image to obtain exact dimensions
   const img = new Image();
