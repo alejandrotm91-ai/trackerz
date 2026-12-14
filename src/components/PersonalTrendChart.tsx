@@ -21,8 +21,6 @@ import {
   Maximize2,
   BarChart3,
   Activity,
-  ArrowUpRight,
-  ArrowDownRight,
   Info
 } from 'lucide-react';
 import { PersonalRegistro, TipoPersonal } from '../types/personal';
@@ -661,65 +659,29 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
   }, [granularity, monthlyTrendData, weeklyTrendData, dailyTrendData]);
 
   // General KPIs summary for trend based on granularity
-  const summaryKpis = useMemo(() => {
-    if (activeSeries.length === 0) {
-      return {
-        picoLabel: 'N/A',
-        picoValor: 0,
-        promedioGlobal: 0,
-        ultimoDelta: null,
-        promRatioDirecto: 0
-      };
-    }
-
-    let picoItem: any = activeSeries[0];
-    let sumProm = 0;
-    let sumDirecto = 0;
-    let sumIndirecto = 0;
-    let count = 0;
-
-    activeSeries.forEach((item: any) => {
-      const valTotal = item.promTotal;
-      const curMax = picoItem.promTotal;
-      if (valTotal > curMax) {
-        picoItem = item;
-      }
-      if (item.diasActivos > 0) {
-        sumProm += item.promTotal;
-        sumDirecto += item.promDirecto;
-        sumIndirecto += item.promIndirecto;
-        count++;
-      }
-    });
-
-    const promedioGlobal = count > 0 ? sumProm / count : 0;
-    const promRatioDirecto = (sumDirecto + sumIndirecto) > 0
-      ? (sumDirecto / (sumDirecto + sumIndirecto)) * 100
-      : 0;
-
-    const ultimoItem: any = activeSeries[activeSeries.length - 1];
-    const ultimoDelta = ultimoItem?.deltaPromTotal ?? null;
-
-    const picoLabel = granularity === 'mensual'
-      ? picoItem?.mesLabel
-      : picoItem?.semanaLabel?.split('(')[0] || picoItem?.semanaKey;
-
-    const picoValor = picoItem?.promTotal;
-
-    return {
-      picoLabel,
-      picoValor: picoValor || 0,
-      promedioGlobal,
-      ultimoDelta,
-      promRatioDirecto,
-      totalPeriodos: activeSeries.length
-    };
-  }, [activeSeries, granularity]);
+  // Decisión del 14-dic-2026: sin las tarjetas (Mes pico, Promedio, Mix, Var. MoM). El valor que muestra cada barra
+  // (según la serie y el modo elegidos) da la línea del promedio del período y la variación % contra el período anterior.
+  const usaDir = showDirecto && tipoFilter !== 'Indirecto';
+  const usaInd = showIndirecto && tipoFilter !== 'Directo';
+  const valoresBarra = useMemo(() => activeSeries.map((d: any) => {
+    const vDir = usaDir ? (metricMode === 'promedio' ? d.promDirecto : d.directoTotal) || 0 : 0;
+    const vInd = usaInd ? (metricMode === 'promedio' ? d.promIndirecto : d.indirectoTotal) || 0 : 0;
+    return vDir + vInd;
+  }), [activeSeries, metricMode, usaDir, usaInd]);
+  const promedioBarras = useMemo(() => {
+    const vs = valoresBarra.filter(v => v > 0);
+    return vs.length ? vs.reduce((t, v) => t + v, 0) / vs.length : 0;
+  }, [valoresBarra]);
+  const variacionBarra = (idx: number): number | null => {
+    if (idx <= 0) return null;
+    const ant = valoresBarra[idx - 1], act = valoresBarra[idx];
+    return ant > 0 ? ((act - ant) / ant) * 100 : null;
+  };
 
   // Chart Rendering Variables (SVG ViewBox Dimensions)
   const chartWidth = 960;
   const chartHeight = 340;
-  const padding = { top: 25, right: 35, bottom: 50, left: 60 };
+  const padding = { top: 25, right: 78, bottom: 50, left: 60 };
   const graphWidth = chartWidth - padding.left - padding.right;
   const graphHeight = chartHeight - padding.top - padding.bottom;
 
@@ -1002,95 +964,6 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
         </div>
       )}
 
-      {/* KPI Highlight Strip for Trend (Compact horizontal layout) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        {/* Periodo Pico */}
-        <div className="bg-[#F5F8F9] border border-[#D5DEE2] rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6A74] block truncate">
-              {granularity === 'mensual' ? 'Mes Pico' : granularity === 'semanal' ? 'Semana Pico' : 'Día Pico'}
-            </span>
-            <div className="text-xs font-bold text-[#14212A] truncate" title={summaryKpis.picoLabel}>
-              {summaryKpis.picoLabel}
-            </div>
-          </div>
-          <div className="text-right shrink-0">
-            <span className="text-base font-semibold font-['Barlow_Condensed'] text-[#312E81]">
-              {summaryKpis.picoValor ? summaryKpis.picoValor.toFixed(1) : '-'}
-            </span>
-            <span className="text-[10px] text-[#5A6A74] block font-medium leading-none">pers./d</span>
-          </div>
-        </div>
-
-        {/* Promedio Histórico */}
-        <div className="bg-[#F5F8F9] border border-[#D5DEE2] rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6A74] block truncate">
-              Promedio Periodo
-            </span>
-            <span className="text-[10px] text-[#5A6A74] block font-medium leading-none truncate">
-              {activeSeries.length} {granularity === 'mensual' ? 'meses' : 'sem.'}
-            </span>
-          </div>
-          <div className="text-right shrink-0">
-            <span className="text-base font-semibold font-['Barlow_Condensed'] text-[#14212A]">
-              {summaryKpis.promedioGlobal.toFixed(1)}
-            </span>
-            <span className="text-[10px] text-[#5A6A74] block font-medium leading-none">pers./día</span>
-          </div>
-        </div>
-
-        {/* Proporción Directo / Indirecto */}
-        <div className="bg-[#F5F8F9] border border-[#D5DEE2] rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6A74] block truncate">
-              Mix Personal
-            </span>
-            <span className="text-[10px] text-[#5A6A74] block font-medium leading-none">
-              Directo / Ind.
-            </span>
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            <span className="text-xs font-semibold text-[#312E81] bg-[#E3E5F6]/80 px-1.5 py-0.5 rounded leading-none">
-              <span className="inline-block w-2 h-2 rounded-sm bg-[#312E81] mr-1" />{summaryKpis.promRatioDirecto.toFixed(0)}%
-            </span>
-            <span className="text-xs font-semibold text-[#5B63B7] bg-slate-100/80 px-1.5 py-0.5 rounded leading-none">
-              <span className="inline-block w-2 h-2 rounded-sm bg-[#A5B4FC] mr-1" />{(100 - summaryKpis.promRatioDirecto).toFixed(0)}%
-            </span>
-          </div>
-        </div>
-
-        {/* Tendencia Último Periodo */}
-        <div className="bg-[#F5F8F9] border border-[#D5DEE2] rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A6A74] block truncate">
-              {granularity === 'semanal' ? 'Var. WoW' : 'Var. MoM'}
-            </span>
-            <span className="text-[10px] text-[#5A6A74] block font-medium leading-none">
-              vs. anterior
-            </span>
-          </div>
-          <div className="flex items-center gap-0.5 shrink-0">
-            {summaryKpis.ultimoDelta !== null && summaryKpis.ultimoDelta !== undefined ? (
-              <>
-                {summaryKpis.ultimoDelta >= 0 ? (
-                  <ArrowUpRight className="w-4 h-4 text-[#312E81] shrink-0" />
-                ) : (
-                  <ArrowDownRight className="w-4 h-4 text-rose-600 shrink-0" />
-                )}
-                <span className={`text-base font-semibold font-['Barlow_Condensed'] ${
-                  summaryKpis.ultimoDelta >= 0 ? 'text-[#312E81]' : 'text-rose-700'
-                }`}>
-                  {summaryKpis.ultimoDelta >= 0 ? `+${summaryKpis.ultimoDelta.toFixed(1)}%` : `${summaryKpis.ultimoDelta.toFixed(1)}%`}
-                </span>
-              </>
-            ) : (
-              <span className="text-xs font-medium text-[#5A6A74]">1er per.</span>
-            )}
-          </div>
-        </div>
-      </div>
-
       {/* Main SVG Curve Chart Canvas */}
       <div className="border border-[#D5DEE2] rounded-xl p-3 bg-white overflow-x-auto shadow-xs relative select-none">
         <svg
@@ -1293,9 +1166,58 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
                 {verEtiquetas && hInd >= 14 && hDir > 0 && (
                   <text x={x + ancho / 2} y={base - hDir - hInd / 2 + 3.5} fontSize="9.5" fill="#1E1B4B" fontWeight="700" textAnchor="middle" pointerEvents="none">{vInd.toFixed(metricMode === 'promedio' ? 1 : 0)}</text>
                 )}
-                {showTotal && total > 0 && (verEtiquetas || isHovered || isSelected) && (
-                  <text x={x + ancho / 2} y={base - hDir - hInd - 5} fontSize="10.5" fill="#14212A" fontWeight="800" textAnchor="middle" pointerEvents="none">{total.toFixed(metricMode === 'promedio' ? 1 : 0)}</text>
-                )}
+              </g>
+            );
+          })}
+
+          {/* Promedio del período (decisión del 14-dic-2026): línea punteada amarilla con su valor a la derecha */}
+          {promedioBarras > 0 && (
+            <g pointerEvents="none" id="personal-promedio-linea">
+              <line x1={padding.left} y1={getY(promedioBarras)} x2={chartWidth - padding.right} y2={getY(promedioBarras)}
+                stroke="#EAB308" strokeWidth="2" strokeDasharray="2,4" strokeLinecap="round" />
+              <text x={chartWidth - padding.right + 5} y={getY(promedioBarras) - 2} fontSize="9" fill="#A16207" fontWeight="700">Prom.</text>
+              <text x={chartWidth - padding.right + 5} y={getY(promedioBarras) + 9} fontSize="10.5" fill="#A16207" fontWeight="800">
+                {promedioBarras.toFixed(metricMode === 'promedio' ? 1 : 0)}
+              </text>
+            </g>
+          )}
+
+          {/* Etiquetas del total con su variación %, por encima de la línea del promedio */}
+          {showTotal && activeSeries.map((d: any, idx) => {
+            const slot = graphWidth / Math.max(1, activeSeries.length);
+            const ancho = Math.max(4, Math.min(56, slot * 0.62));
+            const x = getX(idx, activeSeries.length) - ancho / 2;
+            const vDir = usaDir ? (metricMode === 'promedio' ? d.promDirecto : d.directoTotal) || 0 : 0;
+            const vInd = usaInd ? (metricMode === 'promedio' ? d.promIndirecto : d.indirectoTotal) || 0 : 0;
+            const base = padding.top + graphHeight;
+            const hDir = (vDir / maxY) * graphHeight, hInd = (vInd / maxY) * graphHeight;
+            const total = vDir + vInd;
+            const isHovered = hoveredIdx === idx;
+            const isMesSel = mesFilter instanceof Set ? mesFilter.has(d.mesKey) : (mesFilter !== 'all' && d.mesKey === mesFilter);
+            const isSemSel = semanaFilter instanceof Set ? semanaFilter.has(d.semanaKey) : (semanaFilter !== 'all' && d.semanaKey === semanaFilter);
+            const isSelected = (granularity === 'mensual' && isMesSel) || (granularity === 'semanal' && isSemSel);
+            const verEtiquetas = ancho >= 22;
+            return (
+              <g key={`etq-${idx}`}>
+                {total > 0 && (verEtiquetas || isHovered || isSelected) && (() => {
+                  // Variación % contra el período anterior (MoM / WoW) al lado del valor; si no cabe, encima de él
+                  const vr = variacionBarra(idx);
+                  const txtVr = vr === null ? '' : `${vr >= 0 ? '+' : ''}${vr.toFixed(1)}%`;
+                  const colVr = vr === null ? '#5A6A74' : vr >= 0 ? '#15803D' : '#BE123C';
+                  const alLado = slot >= 68;
+                  const yTot = base - hDir - hInd - 5;
+                  return (
+                    <g pointerEvents="none" data-variacion-personal={txtVr || undefined}>
+                      <text x={x + ancho / 2} y={yTot} fontSize="10.5" fill="#14212A" fontWeight="800" textAnchor="middle" stroke="#fff" strokeWidth="3" paintOrder="stroke">
+                        {total.toFixed(metricMode === 'promedio' ? 1 : 0)}
+                        {txtVr && alLado && <tspan dx="2" fontSize="8.5" fontWeight="700" fill={colVr}>{txtVr}</tspan>}
+                      </text>
+                      {txtVr && !alLado && (
+                        <text x={x + ancho / 2} y={yTot - 11} fontSize="8.5" fontWeight="700" fill={colVr} textAnchor="middle" stroke="#fff" strokeWidth="3" paintOrder="stroke">{txtVr}</text>
+                      )}
+                    </g>
+                  );
+                })()}
               </g>
             );
           })}
