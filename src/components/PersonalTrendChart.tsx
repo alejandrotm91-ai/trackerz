@@ -816,24 +816,52 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map(f => Math.round(maxY * f));
 
   return (
-    <div className="ht-card bg-white border border-[#D5DEE2] rounded-xl p-5 sm:p-6 shadow-xs space-y-5" id="personal-trend-chart-card">
+    <div className="ht-card bg-white border border-[#D5DEE2] rounded-xl p-5 sm:p-6 shadow-xs space-y-3" id="personal-trend-chart-card">
       {/* Header Bar: Title, Context Badges & Controls */}
-      <div className="ht-card-title flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#D5DEE2] pb-4">
+      <div className="ht-card-title flex flex-col lg:flex-row lg:items-center justify-between gap-2 border-b border-[#D5DEE2] pb-2">
         <div>
           <div className="flex items-center gap-2.5">
             <div className="hidden w-9 h-9 rounded-xl bg-[#EEF0FB] border border-[#C5BDF7] items-center justify-center text-[#312E81] shadow-xs">
               <TrendingUp className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-[#14212A] tracking-tight flex items-center gap-2">
-                <span className="ht-title">Curva de Tendencia de Personal</span>
-                <span className="text-[10px] bg-[#EEF0FB] text-[#312E81] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider">
-                  Directo vs Indirecto
-                </span>
-              </h3>
-              <p className="ht-sub">
-                Comportamiento y evolución mensual o semanal de la dotación en obra.
-              </p>
+              {/* Decisión del 14-dic-2026: los botones de serie van junto al título y sin los textos de ayuda,
+                  para compactar la tarjeta (también en el A3 del Resumen) */}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <h3 className="text-base font-bold text-[#14212A] tracking-tight flex items-center gap-2 mr-1">
+                  <span className="ht-title whitespace-nowrap">Curva de Tendencia de Personal</span>
+                  <span className="text-[10px] bg-[#EEF0FB] text-[#312E81] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider whitespace-nowrap">
+                    Directo vs Indirecto
+                  </span>
+                </h3>
+                {/* Serie a mostrar (decisión del 3-dic-2026): cada botón FILTRA el gráfico a esa serie —Total = Directo + Indirecto
+                    apilados; Directo = solo Directo; Indirecto = solo Indirecto—, en vez de quitarla */}
+                {([
+                  ['total', 'Personal Total', '#312E81', 'Directo + Indirecto apilados, con el total arriba'],
+                  ['directo', 'Personal Directo', '#312E81', 'Solo el personal Directo (Obra y Campo)'],
+                  ['indirecto', 'Personal Indirecto', '#A5B4FC', 'Solo el personal Indirecto (Campamento, Bodega, Puertas)'],
+                ] as const).map(([k, etq, color, tt]) => {
+                  const activo = serieSel === k;
+                  return (
+                    <button key={k} data-serie-personal={k} aria-pressed={activo} title={tt}
+                      onClick={() => {
+                        setShowTotal(true);
+                        setShowDirecto(k !== 'indirecto');
+                        setShowIndirecto(k !== 'directo');
+                        // Si la pestaña está filtrada a un tipo, el gráfico no podría mostrar el otro: se quita ese filtro
+                        if ((k === 'directo' && tipoFilter === 'Indirecto') || (k === 'indirecto' && tipoFilter === 'Directo') || (k === 'total' && tipoFilter !== 'all')) setTipoFilter('all');
+                      }}
+                      className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-all cursor-pointer font-semibold ${
+                        activo ? 'bg-[#312E81] border-[#312E81] text-white shadow-2xs' : 'bg-white border-[#D5DEE2] text-[#5A6A74] hover:bg-[#F5F8F9]'
+                      }`}>
+                      {k === 'total'
+                        ? <span className="flex"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: '#312E81', outline: activo ? '1px solid #fff' : undefined }} /><span className="w-2.5 h-2.5 rounded-sm -ml-0.5" style={{ background: '#A5B4FC' }} /></span>
+                        : <span className="w-2.5 h-2.5 rounded-sm" style={{ background: color, outline: activo ? '1px solid #fff' : undefined }} />}
+                      <span>{etq}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -1060,43 +1088,6 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
               <span className="text-xs font-medium text-[#5A6A74]">1er per.</span>
             )}
           </div>
-        </div>
-      </div>
-
-      {/* Interactive Legend & Series Toggles */}
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-1">
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Serie a mostrar (decisión del 3-dic-2026): cada botón FILTRA el gráfico a esa serie —Total = Directo + Indirecto
-              apilados; Directo = solo Directo; Indirecto = solo Indirecto—, en vez de quitarla */}
-          {([
-            ['total', 'Personal Total', '#312E81', 'Directo + Indirecto apilados, con el total arriba'],
-            ['directo', 'Personal Directo', '#312E81', 'Solo el personal Directo (Obra y Campo)'],
-            ['indirecto', 'Personal Indirecto', '#A5B4FC', 'Solo el personal Indirecto (Campamento, Bodega, Puertas)'],
-          ] as const).map(([k, etq, color, tt]) => {
-            const activo = serieSel === k;
-            return (
-              <button key={k} data-serie-personal={k} aria-pressed={activo} title={tt}
-                onClick={() => {
-                  setShowTotal(true);
-                  setShowDirecto(k !== 'indirecto');
-                  setShowIndirecto(k !== 'directo');
-                  // Si la pestaña está filtrada a un tipo, el gráfico no podría mostrar el otro: se quita ese filtro
-                  if ((k === 'directo' && tipoFilter === 'Indirecto') || (k === 'indirecto' && tipoFilter === 'Directo') || (k === 'total' && tipoFilter !== 'all')) setTipoFilter('all');
-                }}
-                className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-all cursor-pointer font-semibold ${
-                  activo ? 'bg-[#312E81] border-[#312E81] text-white shadow-2xs' : 'bg-white border-[#D5DEE2] text-[#5A6A74] hover:bg-[#F5F8F9]'
-                }`}>
-                {k === 'total'
-                  ? <span className="flex"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: '#312E81', outline: activo ? '1px solid #fff' : undefined }} /><span className="w-2.5 h-2.5 rounded-sm -ml-0.5" style={{ background: '#A5B4FC' }} /></span>
-                  : <span className="w-2.5 h-2.5 rounded-sm" style={{ background: color, outline: activo ? '1px solid #fff' : undefined }} />}
-                <span>{etq}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="text-[11px] text-[#5A6A74] font-medium">
-          Pasa el cursor por una barra para ver el desglose; clic para filtrar ese período
         </div>
       </div>
 
