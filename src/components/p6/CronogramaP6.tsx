@@ -25,7 +25,7 @@ import { DialogoRemanente } from './remanenteP6';
 import { DialogoCuatroSemanas } from './cuatroSemanasP6';
 import { aplicarRestantes } from '../../utils/p6/duracionRestante';
 import { MenuVistas, type AjustesVista } from './vistasP6';
-import { useNombresVistas } from './nombresVistas';
+import { useNombresVistas, type ClaveVista } from './nombresVistas';
 import { DialogoCorte } from './corteP6';
 import { calcularCorte } from '../../utils/p6/corte';
 import { DialogoLlegadas } from './llegadasP6';
@@ -2774,7 +2774,8 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       )}
       {verGrupo && m && (
         <DialogoGrupo
-          constructiva={enEjecucion} niveles={niveles} opciones={opcGrupo} paleta={enEjecucion ? paletas.constr : paletas.wbs}
+          agrupacion={enEjecucion ? 'ejecucion' : 'wbs'} hayMaster={hayMaster} nombreVista={nv}
+          niveles={niveles} opciones={opcGrupo} paletas={paletas}
           nombreRaiz={arbolWbs.raices[0]?.codCompleto || 'Project'}
           info={enEjecucion ? [
             `${arbolEjec.enMaster.toLocaleString('en-US')} activities linked by Activity ID`,
@@ -2782,8 +2783,13 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
             arbolEjec.soloMaster ? `${arbolEjec.soloMaster.toLocaleString('en-US')} Master-only items (not yet in T₃)` : '',
             arbolEjec.excluidas ? `${arbolEjec.excluidas.toLocaleString('en-US')} activities from WBS «Pending confirmation» (.D) excluded` : '',
           ].filter(Boolean) : []}
-          onAplicar={(nv, op, pal) => {
-            if (enEjecucion) { setNiveles(nv); setPaletas(p => ({ ...p, constr: pal })); } else setPaletas(p => ({ ...p, wbs: pal }));
+          onAplicar={(agr, nvs, op, pals) => {
+            // Cambiar de agrupación desde Group & Sort (decisión del 15-dic-2026): como al aplicar un layout
+            if (agr !== (enEjecucion ? 'ejecucion' : 'wbs')) {
+              setAgrupacion(agr);
+              setAbiertos(new Set([RAIZ_CONSTRUCTIVA, ...arbolWbs.raices.map(x => x.id)]));
+            }
+            setNiveles(nvs); setPaletas(pals);
             setOpcGrupo(op);
           }}
           onCerrar={() => setVerGrupo(false)} />
@@ -3949,14 +3955,23 @@ const Seccion: React.FC<{ titulo: string; children: React.ReactNode }> = ({ titu
   </div>
 );
 
-/** Ventana «Group & Sort» al estilo de P6: opciones de bandas, niveles de agrupación y colores. */
+/**
+ * Ventana «Group & Sort» al estilo de P6: agrupación (T₃ WBS o por campos —la vista Constructiva—), opciones de bandas,
+ * niveles de agrupación y colores. Decisión del 15-dic-2026: desde la WBS se puede pasar a agrupar por campos (01.Grupos,
+ * 05.Tipo…) aquí mismo, sin depender de un layout.
+ */
 const DialogoGrupo: React.FC<{
-  constructiva: boolean; niveles: CampoAgrupacion[]; opciones: OpcionesGrupo; paleta: [string, string][]; nombreRaiz: string; info: string[];
-  onAplicar: (niveles: CampoAgrupacion[], opciones: OpcionesGrupo, paleta: [string, string][]) => void; onCerrar: () => void;
-}> = ({ constructiva, niveles, opciones, paleta, nombreRaiz, info, onAplicar, onCerrar }) => {
+  agrupacion: 'wbs' | 'ejecucion'; hayMaster: boolean; nombreVista: (k: ClaveVista) => string;
+  niveles: CampoAgrupacion[]; opciones: OpcionesGrupo; paletas: Paletas; nombreRaiz: string; info: string[];
+  onAplicar: (agrupacion: 'wbs' | 'ejecucion', niveles: CampoAgrupacion[], opciones: OpcionesGrupo, paletas: Paletas) => void; onCerrar: () => void;
+}> = ({ agrupacion, hayMaster, nombreVista, niveles, opciones, paletas, nombreRaiz, info, onAplicar, onCerrar }) => {
+  const [agr, setAgr] = React.useState<'wbs' | 'ejecucion'>(agrupacion);
+  const constructiva = agr === 'ejecucion';
   const [nv, setNv] = React.useState<CampoAgrupacion[]>(niveles);
   const [op, setOp] = React.useState<OpcionesGrupo>(opciones);
-  const [pal, setPal] = React.useState<[string, string][]>(paleta);
+  const [pals, setPals] = React.useState<Paletas>(paletas);
+  const pal = constructiva ? pals.constr : pals.wbs;
+  const setPal = (f: (p: [string, string][]) => [string, string][]) => setPals(x => (constructiva ? { ...x, constr: f(x.constr) } : { ...x, wbs: f(x.wbs) }));
   // Filas de la tabla Group By
   const filas: { etq: React.ReactNode; k?: CampoAgrupacion; j?: number }[] = constructiva
     ? [{ etq: 'Project' }, { etq: 'Location (02.Ubicacion)' }, ...nv.map((k, j) => ({ etq: etiquetaCampo(k), k, j }))]
@@ -3974,7 +3989,7 @@ const DialogoGrupo: React.FC<{
     <div className="fixed inset-0 z-[90] bg-black/30 flex items-center justify-center p-4" onClick={onCerrar}>
       <div className="w-[860px] max-w-full max-h-[90vh] overflow-auto bg-[#F0F0F0] border border-[#9A9A9A] shadow-2xl text-[11.5px] text-[#1A1A1A]" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-3 py-1.5 bg-white border-b border-[#C3C3C3]">
-          <b>Group and Sort{constructiva ? ' · Construction view' : ' · T₃ WBS'}</b>
+          <b>Group and Sort · {nombreVista(agr)}</b>
           <button onClick={onCerrar} className="p-1 hover:bg-[#F0F0F0] rounded cursor-pointer"><X className="w-4 h-4" /></button>
         </div>
         <div className="flex gap-3 p-3">
@@ -3985,6 +4000,14 @@ const DialogoGrupo: React.FC<{
               </div>
             </Seccion>
             <Seccion titulo="Group By">
+              <div id="p6-grupo-agrupacion" className="flex items-center gap-3 mb-2">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input id="p6-grupo-wbs" type="radio" checked={!constructiva} onChange={() => setAgr('wbs')} /> {nombreVista('wbs')} (WBS hierarchy)
+                </label>
+                <label className={`flex items-center gap-1.5 ${hayMaster ? 'cursor-pointer' : 'opacity-50'}`} title={hayMaster ? 'Group by activity fields (01.Grupos, 05.Tipo, 07.SCAP…)' : 'Needs the Master (M₃) loaded'}>
+                  <input id="p6-grupo-campos" type="radio" disabled={!hayMaster} checked={constructiva} onChange={() => setAgr('ejecucion')} /> {nombreVista('ejecucion')} (by fields)
+                </label>
+              </div>
               <table className="w-full border-collapse">
                 <thead><tr className="text-left text-[10.5px] text-[#3A3A3A] bg-[#F5F5F5]">
                   <th className="px-2 py-1 border border-[#D5D5D5]">Group By</th>
@@ -4025,9 +4048,16 @@ const DialogoGrupo: React.FC<{
                 </tbody>
               </table>
               {constructiva && nv.length < 6 && (
-                <select value="" onChange={e => { const k = e.target.value as CampoAgrupacion; if (k) setNv(v => [...v, k]); }} className="mt-2 border border-[#B5B5B5] px-1 py-0.5 bg-white cursor-pointer">
+                <select id="p6-grupo-nivel-mas" value="" onChange={e => { const k = e.target.value as CampoAgrupacion; if (k) setNv(v => [...v, k]); }} className="mt-2 border border-[#B5B5B5] px-1 py-0.5 bg-white cursor-pointer">
                   <option value="">+ Add grouping level</option>
                   {CAMPOS_AGRUPACION.filter(c => c.k !== 'ubicacion' && !nv.includes(c.k)).map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
+                </select>
+              )}
+              {!constructiva && hayMaster && (
+                <select id="p6-grupo-por-campo" value="" title="Regroup the activities by a field instead of the WBS"
+                  onChange={e => { const k = e.target.value as CampoAgrupacion; if (k) { setAgr('ejecucion'); setNv([k]); } }} className="mt-2 border border-[#B5B5B5] px-1 py-0.5 bg-white cursor-pointer">
+                  <option value="">+ Group by field instead of WBS…</option>
+                  {CAMPOS_AGRUPACION.filter(c => c.k !== 'ubicacion').map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
                 </select>
               )}
             </Seccion>
@@ -4043,11 +4073,11 @@ const DialogoGrupo: React.FC<{
             {!!info.length && <div className="text-[10.5px] text-[#5A6A74] leading-snug">{info.join(' · ')}</div>}
           </div>
           <div className="w-[120px] shrink-0 flex flex-col gap-1.5">
-            <button className={botonP6} onClick={() => { onAplicar(nv, op, pal); onCerrar(); }}><span className="text-emerald-600 font-bold">✓</span> OK</button>
+            <button className={botonP6} onClick={() => { onAplicar(agr, nv, op, pals); onCerrar(); }}><span className="text-emerald-600 font-bold">✓</span> OK</button>
             <button className={botonP6} onClick={onCerrar}><span className="text-red-600 font-bold">⊘</span> Cancel</button>
             <div className="h-2" />
-            <button className={botonP6} onClick={() => onAplicar(nv, op, pal)}><span className="text-[#312E81] font-bold">↻</span> Apply</button>
-            <button className={botonP6} onClick={() => { setOp(OPC_GRUPO_DEF); setPal(def); if (constructiva) setNv(NIVELES_POR_DEFECTO); }}><span className="text-emerald-700 font-bold">▶</span> Default</button>
+            <button className={botonP6} onClick={() => onAplicar(agr, nv, op, pals)}><span className="text-[#312E81] font-bold">↻</span> Apply</button>
+            <button className={botonP6} onClick={() => { setOp(OPC_GRUPO_DEF); setPal(() => def); if (constructiva) setNv(NIVELES_POR_DEFECTO); }}><span className="text-emerald-700 font-bold">▶</span> Default</button>
           </div>
         </div>
       </div>
