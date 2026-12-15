@@ -7,7 +7,7 @@
 import React from 'react';
 import { Timer, CalendarRange, ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet, FileText, CalendarClock, Route } from 'lucide-react';
 import { leerXer, escribirXer, codificarXer, decodificarXer, celda } from '../../utils/p6/xer';
-import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
+import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, nivelesConUbicacion, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import type { Actividad, PlanillaItem } from '../../types';
 import { VistaCashflow } from './cashflowP6';
 import { guardarLineaBase, leerLineaBase, guardarComparacion, leerComparacion, lineaBaseDeTexto, lineaBaseDeXer, lineaBasePlanificada, lineaBaseUdf, type LineaBase } from '../../utils/p6/lineaBase';
@@ -273,7 +273,13 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // Agrupación: WBS de P6 o vista de ejecución (clasificación del Master)
   const leerLS = <T,>(k: string, def: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : def; } catch { return def; } };
   const [agrupacion, setAgrupacion] = React.useState<'wbs' | 'ejecucion'>(() => leerLS('p6.agrupacion', 'wbs'));
-  const [niveles, setNiveles] = React.useState<CampoAgrupacion[]>(() => leerLS('p6.niveles', NIVELES_POR_DEFECTO));
+  // Niveles de la Constructiva con la ubicación como un nivel más (decisión del 15-dic-2026); los de antes, en `p6.niveles`, sin ella
+  const [niveles, setNiveles] = React.useState<CampoAgrupacion[]>(() => {
+    const v2 = leerLS<CampoAgrupacion[] | null>('p6.niveles.v2', null);
+    if (Array.isArray(v2) && v2.length) return v2;
+    const v1 = leerLS<CampoAgrupacion[] | null>('p6.niveles', null);
+    return Array.isArray(v1) && v1.length ? nivelesConUbicacion(v1) : NIVELES_POR_DEFECTO;
+  });
   // Group & Sort (como en P6): opciones de presentación de las bandas y colores por nivel
   const [opcGrupo, setOpcGrupo] = React.useState<OpcionesGrupo>(() => ({ ...OPC_GRUPO_DEF, ...leerLS<Partial<OpcionesGrupo>>('p6.grupo', {}) }));
   const [paletas, setPaletas] = React.useState<Paletas>(() => ({ ...PALETAS_DEF, ...leerLS<Partial<Paletas>>('p6.paletas', {}) }));
@@ -324,7 +330,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   // Nombres de las vistas que el usuario puede cambiar (solo el texto en pantalla)
   const nombresVista = useNombresVistas();
   const nv = nombresVista.nombre;
-  React.useEffect(() => { try { localStorage.setItem('p6.agrupacion', JSON.stringify(agrupacion)); localStorage.setItem('p6.niveles', JSON.stringify(niveles)); } catch { /* sin almacenamiento */ } }, [agrupacion, niveles]);
+  React.useEffect(() => { try { localStorage.setItem('p6.agrupacion', JSON.stringify(agrupacion)); localStorage.setItem('p6.niveles.v2', JSON.stringify(niveles)); } catch { /* sin almacenamiento */ } }, [agrupacion, niveles]);
   // Filtros globales de la barra superior (tabla, Gantt y Activity Usage): fase por el nombre y ubicación
   const [fasesG, setFasesG] = React.useState<FaseUso[]>(() => leerLS('p6.fases', [] as FaseUso[]));
   const [ubicG, setUbicG] = React.useState<UbicFiltro[]>(() => leerLS('p6.ubicaciones', [] as UbicFiltro[]));
@@ -658,16 +664,17 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       if (padre) padre.hijos.push(n); else raices.push(n);
       return n;
     };
-    // Primer nivel bajo el proyecto: la ubicación (02.Ubicacion) → PTAR Merinos, EBAR Progreso, Guayacanes
-    const nivelesSinUbic = niveles.filter(k => k !== 'ubicacion');
-    const rutaConstructiva = (a: Actividad, udf?: Clasificacion) => [etiquetaUbicacion(valorCampo(a, 'ubicacion', udf)), ...rutaDe(a, nivelesSinUbic, udf)];
+    // Niveles bajo el proyecto; la ubicación (02.Ubicacion → PTAR Merinos, EBAR Progreso, Guayacanes) es uno más
+    // (decisión del 15-dic-2026: antes era siempre el primero), en su orden propio
+    const rutaConstructiva = (a: Actividad, udf?: Clasificacion) =>
+      niveles.map(k => (k === 'ubicacion' ? etiquetaUbicacion(valorCampo(a, 'ubicacion', udf)) : rutaDe(a, [k], udf)[0]));
     const nodoDe = (ruta: string[]): Nodo => {
       let padre: Nodo | undefined;
       for (let j = 0; j < ruta.length; j++) {
         const id = `g:${ruta.slice(0, j + 1).join('\u241f')}`;
         let n = nodos.get(id);
         if (!n) {
-          n = { id, padre: padre?.id ?? '', cod: '', codCompleto: '', nombre: ruta[j], seq: j === 0 ? ordenUbicacion(ruta[0]) : 0, hijos: [], tareas: [], nivel: j, ini: null, fin: null, n: 0, criticas: 0 };
+          n = { id, padre: padre?.id ?? '', cod: '', codCompleto: '', nombre: ruta[j], seq: niveles[j] === 'ubicacion' ? ordenUbicacion(ruta[j]) : 0, hijos: [], tareas: [], nivel: j, ini: null, fin: null, n: 0, criticas: 0 };
           nodos.set(id, n);
           if (padre) padre.hijos.push(n); else raices.push(n);
         }
@@ -3018,13 +3025,13 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
                       {/* Barra «Layout:» encima de Activity ID, a lo ancho de la tabla (como en P6) */}
                       <div id="p6-franja-layout" className="flex items-center px-0.5 border-b border-[#D5DEE2] bg-[#ECEFF1] font-normal text-[10.5px] text-[#14212A] shrink-0" style={{ height: 18 }}>
                             <MenuVistas comoBarra inicio={inicioVistas} mostrar={mostrar} esAdmin={editable} nombreVista={nv}
-                              actual={(): AjustesVista => ({ agrupacion, niveles, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, filtros: selFiltros, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG, tipos: tiposG })}
+                              actual={(): AjustesVista => ({ agrupacion, niveles, nivelesV2: true, ambito, opcGrupo, paletas, columnas: columnasSel, anchos: anchosCol, orden, filtroEstado, filtrosUdf, filtros: selFiltros, px, verUso, verRelaciones, verLB, uso: usoCfg, fases: fasesG, ubicaciones: ubicG, tipos: tiposG })}
                               onAplicar={a => {
                                 if (a.agrupacion === 'wbs' || a.agrupacion === 'ejecucion') {
                                   setAgrupacion(a.agrupacion);
                                   setAbiertos(new Set([RAIZ_CONSTRUCTIVA, ...arbolWbs.raices.map(x => x.id)]));
                                 }
-                                if (Array.isArray(a.niveles) && a.niveles.length) setNiveles(a.niveles as CampoAgrupacion[]);
+                                if (Array.isArray(a.niveles) && a.niveles.length) setNiveles(a.nivelesV2 ? a.niveles as CampoAgrupacion[] : nivelesConUbicacion(a.niveles));
                                 if (a.opcGrupo && typeof a.opcGrupo === 'object') setOpcGrupo({ ...OPC_GRUPO_DEF, ...(a.opcGrupo as Partial<OpcionesGrupo>) });
                                 if (a.paletas && typeof a.paletas === 'object') setPaletas({ ...PALETAS_DEF, ...(a.paletas as Partial<Paletas>) });
                                 if (Array.isArray(a.columnas) && a.columnas.length) setColumnasSel(a.columnas);
@@ -3974,7 +3981,7 @@ const DialogoGrupo: React.FC<{
   const setPal = (f: (p: [string, string][]) => [string, string][]) => setPals(x => (constructiva ? { ...x, constr: f(x.constr) } : { ...x, wbs: f(x.wbs) }));
   // Filas de la tabla Group By
   const filas: { etq: React.ReactNode; k?: CampoAgrupacion; j?: number }[] = constructiva
-    ? [{ etq: 'Project' }, { etq: 'Location (02.Ubicacion)' }, ...nv.map((k, j) => ({ etq: etiquetaCampo(k), k, j }))]
+    ? [{ etq: 'Project' }, ...nv.map((k, j) => ({ etq: k === 'ubicacion' ? 'Location (02.Ubicacion)' : etiquetaCampo(k), k, j }))]
     : [{ etq: `Project (${nombreRaiz})` }, ...Array.from({ length: 7 }, (_, j) => ({ etq: `WBS level ${j + 1}` }))];
   const color = (i: number) => pal[i] ?? bandaWbs(i);
   const ponerColor = (i: number, c: 0 | 1, v: string) => setPal(p => { const q = [...p]; while (q.length <= i) q.push(bandaWbs(q.length)); q[i] = c === 0 ? [v, q[i][1]] : [q[i][0], v]; return q; });
@@ -4022,7 +4029,7 @@ const DialogoGrupo: React.FC<{
                         <td className="px-2 py-1 border border-[#D5D5D5]">
                           {f.k != null && f.j != null ? (
                             <select value={f.k} onChange={e => { const k = e.target.value as CampoAgrupacion; setNv(v => v.map((x, y) => (y === f.j ? k : x))); }} className="border border-[#B5B5B5] px-1 py-0.5 bg-white">
-                              {CAMPOS_AGRUPACION.filter(c => c.k !== 'ubicacion' && (c.k === f.k || !nv.includes(c.k))).map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
+                              {CAMPOS_AGRUPACION.filter(c => c.k === f.k || !nv.includes(c.k)).map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
                             </select>
                           ) : <span className="text-[#5A5A5A]">{f.etq}</span>}
                         </td>
@@ -4047,17 +4054,17 @@ const DialogoGrupo: React.FC<{
                   })}
                 </tbody>
               </table>
-              {constructiva && nv.length < 6 && (
+              {constructiva && nv.length < 7 && (
                 <select id="p6-grupo-nivel-mas" value="" onChange={e => { const k = e.target.value as CampoAgrupacion; if (k) setNv(v => [...v, k]); }} className="mt-2 border border-[#B5B5B5] px-1 py-0.5 bg-white cursor-pointer">
                   <option value="">+ Add grouping level</option>
-                  {CAMPOS_AGRUPACION.filter(c => c.k !== 'ubicacion' && !nv.includes(c.k)).map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
+                  {CAMPOS_AGRUPACION.filter(c => !nv.includes(c.k)).map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
                 </select>
               )}
               {!constructiva && hayMaster && (
                 <select id="p6-grupo-por-campo" value="" title="Regroup the activities by a field instead of the WBS"
-                  onChange={e => { const k = e.target.value as CampoAgrupacion; if (k) { setAgr('ejecucion'); setNv([k]); } }} className="mt-2 border border-[#B5B5B5] px-1 py-0.5 bg-white cursor-pointer">
+                  onChange={e => { const k = e.target.value as CampoAgrupacion; if (k) { setAgr('ejecucion'); setNv(k === 'ubicacion' ? [k] : ['ubicacion', k]); } }} className="mt-2 border border-[#B5B5B5] px-1 py-0.5 bg-white cursor-pointer">
                   <option value="">+ Group by field instead of WBS…</option>
-                  {CAMPOS_AGRUPACION.filter(c => c.k !== 'ubicacion').map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
+                  {CAMPOS_AGRUPACION.map(c => <option key={c.k} value={c.k}>{c.etq}</option>)}
                 </select>
               )}
             </Seccion>

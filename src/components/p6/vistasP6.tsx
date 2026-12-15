@@ -14,6 +14,8 @@ import { NOMBRES_VISTA_DEF, type ClaveVista } from './nombresVistas';
 export interface AjustesVista {
   agrupacion?: 'wbs' | 'ejecucion';
   niveles?: string[];
+  /** Los niveles ya traen la ubicación donde va (o sin ella); sin la marca, va delante (layouts de antes del 15-dic-2026). */
+  nivelesV2?: boolean;
   ambito?: string;
   opcGrupo?: unknown;
   paletas?: unknown;

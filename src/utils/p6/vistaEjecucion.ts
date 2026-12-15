@@ -21,7 +21,15 @@ export const CAMPOS_AGRUPACION: { k: CampoAgrupacion; etq: string }[] = [
   { k: 'ubicacion', etq: 'Location' },
 ];
 
-export const NIVELES_POR_DEFECTO: CampoAgrupacion[] = ['grupo', 'componente', 'scap'];
+/** Niveles por defecto de la Constructiva: la ubicación (02.Ubicacion) y luego Grupo › Componente › SCAP. */
+export const NIVELES_POR_DEFECTO: CampoAgrupacion[] = ['ubicacion', 'grupo', 'componente', 'scap'];
+/**
+ * Hasta el 15-dic-2026 la ubicación era un nivel fijo, siempre el primero, y no se guardaba en los niveles.
+ * Los niveles guardados antes (localStorage `p6.niveles` o un layout sin `nivelesV2`) la llevan delante.
+ */
+export function nivelesConUbicacion(nv: string[]): CampoAgrupacion[] {
+  return ['ubicacion', ...nv.filter(k => k !== 'ubicacion')] as CampoAgrupacion[];
+}
 
 export const SIN_MASTER = '(No Master data)';
 
