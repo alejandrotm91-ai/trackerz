@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo, useId, useEffect } from 'react';
+import React, { useState, useMemo, useId, useEffect, useRef } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -179,12 +179,26 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
   // Mode: 'promedio' (Promedio diario) | 'acumulado' (Total acumulado)
   const [metricMode, setMetricMode] = useState<'promedio' | 'acumulado'>('promedio');
   // Alto del gráfico al exportar el A3 del Resumen (decisión del 14-dic-2026): el exportador pide un alto menor con el
-  // evento «a3-personal-alto» (px, o null para volver) y el viewBox se ajusta en proporción para no deformar los textos
+  // evento «a3-personal-alto» (px, o null para volver) y el viewBox mide eso mismo (escala 1:1, sin deformar los textos)
   const [altoA3, setAltoA3] = useState<number | null>(null);
   useEffect(() => {
     const f = (e: Event) => setAltoA3((e as CustomEvent<number | null>).detail ?? null);
     window.addEventListener('a3-personal-alto', f);
     return () => window.removeEventListener('a3-personal-alto', f);
+  }, []);
+  // Ancho real del gráfico (decisión del 15-dic-2026): el viewBox mide lo mismo que el SVG en pantalla para que la
+  // escala sea 1:1; antes era 960 × 340 estirado a todo el ancho (×1,28 en horizontal, ×0,94 en vertical) y los
+  // números y textos se veían ~36 % más anchos que la misma fuente en el resto del Resumen
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [anchoSvg, setAnchoSvg] = useState(960);
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const medir = () => { const w = Math.round(el.getBoundingClientRect().width); if (w > 0) setAnchoSvg(w); };
+    medir();
+    const ro = new ResizeObserver(medir);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
   // Granularity: 'mensual' | 'semanal' | 'diario' (Default: mensual o definido por prop)
   const [granularity, setGranularity] = useState<'mensual' | 'semanal' | 'diario'>(defaultGranularity);
@@ -687,8 +701,8 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
   };
 
   // Chart Rendering Variables (SVG ViewBox Dimensions)
-  const chartWidth = 960;
-  const chartHeight = altoA3 ? Math.round(altoA3 * 340 / 320) : 340;
+  const chartWidth = anchoSvg;
+  const chartHeight = altoA3 ?? 320;
   // En el A3 (sin cabecera, nota al pie debajo) el margen inferior justo para los meses y los años
   const padding = { top: 25, right: 78, bottom: altoA3 ? 38 : 50, left: 60 };
   const graphWidth = chartWidth - padding.left - padding.right;
@@ -983,6 +997,7 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
         <svg
           viewBox={`0 0 ${chartWidth} ${chartHeight}`}
           className="w-full min-w-[720px] h-[320px] block mx-auto"
+          ref={svgRef}
           data-grafico-personal="1"
           style={altoA3 ? { height: altoA3 } : undefined}
           preserveAspectRatio="none"
@@ -1028,7 +1043,6 @@ export const PersonalTrendChart: React.FC<PersonalTrendChartProps> = ({
                   fontSize="11"
                   fill="#64748b"
                   fontWeight="700"
-                  fontFamily="ui-monospace, monospace"
                   textAnchor="end"
                 >
                   {val}
