@@ -2603,7 +2603,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           onCerrar={() => setVerRemanente(false)} />
       )}
       {verCuatroSem && m && (
-        <DialogoCuatroSemanas m={m} clasif={clasifXer} master={idxMaster} version={version} filtroTabla={filtroTabla4s}
+        <DialogoCuatroSemanas m={m} clasif={clasifXer} master={idxMaster} version={version} filtroTabla={filtroTabla4s} nombreVista={nv}
           onIr={i => { setVerCuatroSem(false); setVista('actividades'); irAActividad(i); }}
           onCerrar={() => setVerCuatroSem(false)} />
       )}
