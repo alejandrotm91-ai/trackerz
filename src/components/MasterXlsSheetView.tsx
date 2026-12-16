@@ -732,6 +732,9 @@ export function MasterXlsSheetView({
   useEffect(() => {
     if (!isOpen || hoja !== 'cdo') return;
     const tecla = (e: KeyboardEvent) => {
+      // MasterTab sigue montado (oculto) tras visitarlo: solo con la hoja a la vista y sin T₃ abierto encima,
+      // si no se comería los atajos de T₃ y de las demás pestañas (decisión del 16-dic-2026)
+      if (!tablaRef.current?.getClientRects().length || document.getElementById('cronograma-p6')) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); e.stopPropagation(); abrirBuscador(); }
       // Ctrl/⌘ + «+» despliega todo y Ctrl/⌘ + «−» lo pliega (en lugar del zoom del navegador), como «Expandir / Colapsar todo»
       else if ((e.ctrlKey || e.metaKey) && !e.altKey && ['+', '=', 'Add'].includes(e.key) || ((e.ctrlKey || e.metaKey) && e.code === 'NumpadAdd')) { e.preventDefault(); e.stopPropagation(); expandAllNodes(); }
