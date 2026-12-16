@@ -66,6 +66,7 @@ import {
 import {
   calculateMasterTotals,
   initializeMasterCdoFromActividades,
+  repararDesdeExcel,
   saveMasterCdoToCloud,
   loadLatestMasterCdoFromCloud,
   loadMasterCdoMetaFromCloud,
@@ -109,6 +110,8 @@ export function MasterTab({
   const [items, setItems] = useState<MasterCdoItem[]>([]);
   // Las demás pestañas (p. ej. CDO vs Planilla) ven lo mismo que se edita aquí
   useEffect(() => { publicarMasterVivo(items); }, [items]);
+  // Cant. Presup. y Step guardados con errores ya corregidos (16-dic-2026): se reparan con el Excel del Master
+  useEffect(() => { if (items.length && actividades?.length) setItems(prev => repararDesdeExcel(prev, actividades)); }, [items, actividades]);
   const [semanas, setSemanas] = useState<MasterCdoWeek[]>([]);
   const [fileName, setFileName] = useState<string>('Master_CDO_Online.xlsx');
   const [planId, setPlanId] = useState<string>('master_cdo_default');

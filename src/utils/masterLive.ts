@@ -10,7 +10,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { MasterCdoItem } from '../types/masterCdo';
 import type { Actividad } from '../types';
 import { loadLocalMasterDraft } from './masterCdoLocalDraft';
-import { initializeMasterCdoFromActividades, loadLatestMasterCdoFromCloud } from './masterCdoSync';
+import { initializeMasterCdoFromActividades, loadLatestMasterCdoFromCloud, repararDesdeExcel } from './masterCdoSync';
 
 export type FuenteMaster = 'master' | 'borrador' | 'nube' | 'excel';
 
@@ -51,12 +51,12 @@ async function cargar(actividades: Actividad[], mapaColumnasMes?: Record<string,
   try {
     const borrador = await loadLocalMasterDraft();
     if (estado.fuente === 'master') return;
-    if (borrador?.items?.length) return cambiar({ items: borrador.items, fuente: 'borrador' });
+    if (borrador?.items?.length) return cambiar({ items: repararDesdeExcel(borrador.items, actividades), fuente: 'borrador' });
   } catch { /* sin borrador */ }
   try {
     const nube = await loadLatestMasterCdoFromCloud(undefined, 25000);
     if (estado.fuente === 'master') return;
-    if (nube?.items?.length) return cambiar({ items: nube.items, fuente: 'nube' });
+    if (nube?.items?.length) return cambiar({ items: repararDesdeExcel(nube.items, actividades), fuente: 'nube' });
   } catch { /* sin Master en la nube */ }
   if (estado.fuente === 'master') return;
   actividadesSemilla = actividades;
