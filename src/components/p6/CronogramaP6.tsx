@@ -1357,7 +1357,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     }
   };
   /** Columnas cuyo total muestra la banda (la etiqueta ocupa las columnas iniciales sin total). */
-  const conTotalBanda = (id: string) => ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC', `udf:${evUdf}`, 'evPV', 'evEV', 'evAC', 'evSV', 'evCV', 'evSPI', 'evCPI', 'avance', 'pctCost', 'pctSched', 'pctPlan'].includes(id);
+  const conTotalBanda = (id: string) => udfFechaCols.some(c => c.id === id) || ['ini', 'fin', 'es', 'ef', 'bls', 'blf', 'varFin', 'cmpIni', 'cmpFin', 'varIniCmp', 'varFinCmp', 'varDurCmp', 'varIncCmp', 'durO', 'tf', 'qBud', 'qAct', 'qRem', 'qAtC', 'cBud', 'cAct', 'cRem', 'cAtC', `udf:${evUdf}`, 'evPV', 'evEV', 'evAC', 'evSV', 'evCV', 'evSPI', 'evCPI', 'avance', 'pctCost', 'pctSched', 'pctPlan'].includes(id);
   /** Total de una banda en una columna (pantalla y Export Excel de la tabla). */
   const totalBanda = (id: string, n: Nodo, claro: boolean): React.ReactNode => {
     const rs = resumenWbs.get(n.id);
@@ -1418,7 +1418,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           const r = celdaVg(id, rs.vg, true, claro);
           return <span className={r.clase} title={r.title}>{r.txt}</span>;
         }
-        default:
+        default: {
+          // Campos de usuario de fecha: la más temprana de sus actividades o, si es de fin, la más tardía
+          const uf = udfFechaCols.find(c => c.id === id);
+          if (uf) { const x = rs?.udfF.get(id); return fCorta(x ? (uf.fin ? x[1] : x[0]) : null); }
+        }
           // Valor ganado del grupo: suma de sus actividades que pasan los filtros
           if (evUdf && id === `udf:${evUdf}` && rs?.hayEv) return rs.ev.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
           return '';
@@ -2298,19 +2302,32 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   }, [irPendiente, filaDeActividad]);
   const enRojo = React.useCallback((v: Vt) => (filtroEstado === 'longest' ? v.lp && v.estado !== 'TK_Complete' : v.tf != null && v.tf <= 0), [filtroEstado]);
   // Resumen de cada WBS para su barra (solo las actividades que pasan el filtro)
+  /**
+   * Columnas visibles de campos de usuario de fecha (p. ej. «21. blStartP6» / «20. blFinishP6»; decisión del 16-dic-2026):
+   * las bandas muestran la más temprana de sus actividades o, si el campo es de fin, la más tardía.
+   */
+  const udfFechaCols = React.useMemo(() => cols.filter(c => c.id.startsWith('udf:') && (tipoUdf.get(c.id.slice(4)) || '').includes('DATE'))
+    .map(c => ({ id: c.id, udf: c.id.slice(4), fin: /finish|\bfin|end|t[eé]rmino/i.test(c.titulo) })), [cols, tipoUdf]);
   const resumenWbs = React.useMemo(() => {
     type R = { ini: number | null; fin: number | null; realIni: number | null; realFin: number | null; restIni: number | null; restFin: number | null; roja: boolean; lbIni: number | null; lbFin: number | null; cmpIni: number | null; cmpFin: number | null; qb: number; qa: number; qr: number; cb: number; ca: number; cr: number; hayQ: boolean; tf: number | null; hdTf: number; ev: number; hayEv: boolean; vg: ValorGanadoAct; hayVg: boolean; sT: number; sD: number; hayS: boolean; pPv: number; pBac: number; hayP: boolean; fc: number; wc: number; fd: number; wd: number;
       /** Nº de actividades y de críticas de la banda que pasan los filtros (etiqueta «(n) · n critical»). */
       nAct: number; nCrit: number;
       /** Tramos con trabajo (decisión del 4-dic-2026): la barra de la banda plegada deja ver los huecos entre sus actividades. */
-      tramos: Tramo[]; tReal: Tramo[]; tRest: Tramo[] };
+      tramos: Tramo[]; tReal: Tramo[]; tRest: Tramo[];
+      /** Campos de usuario de fecha visibles: [más temprana, más tardía] de sus actividades que pasan los filtros. */
+      udfF: Map<string, [number | null, number | null]> };
     const out = new Map<string, R>();
     if (!m) return out;
     const filtrandoR = !!filtro || filtroEstado !== 'todas' || hayFiltroUdf || hayFiltroGlobal;
     const mn = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.min(a, b));
     const mx = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.max(a, b));
     const ver = (n: Nodo): R => {
-      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false, vg: { pv: 0, ev: 0, ac: 0 }, hayVg: false, sT: 0, sD: 0, hayS: false, pPv: 0, pBac: 0, hayP: false, fc: 0, wc: 0, fd: 0, wd: 0, nAct: 0, nCrit: 0, tramos: [], tReal: [], tRest: [] };
+      const r: R = { ini: null, fin: null, realIni: null, realFin: null, restIni: null, restFin: null, roja: false, lbIni: null, lbFin: null, cmpIni: null, cmpFin: null, qb: 0, qa: 0, qr: 0, cb: 0, ca: 0, cr: 0, hayQ: false, tf: null, hdTf: 8, ev: 0, hayEv: false, vg: { pv: 0, ev: 0, ac: 0 }, hayVg: false, sT: 0, sD: 0, hayS: false, pPv: 0, pBac: 0, hayP: false, fc: 0, wc: 0, fd: 0, wd: 0, nAct: 0, nCrit: 0, tramos: [], tReal: [], tRest: [], udfF: new Map() };
+      const ponerUdfF = (id: string, a: number | null, b: number | null) => {
+        if (a == null && b == null) return;
+        const x = r.udfF.get(id);
+        r.udfF.set(id, x ? [mn(x[0], a), mx(x[1], b)] : [a, b]);
+      };
       const juntar = (o: R) => {
         r.tramos.push(...o.tramos); r.tReal.push(...o.tReal); r.tRest.push(...o.tRest);
         r.ini = mn(r.ini, o.ini); r.fin = mx(r.fin, o.fin);
@@ -2324,6 +2341,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
         r.vg.pv += o.vg.pv; r.vg.ev += o.vg.ev; r.vg.ac += o.vg.ac; r.hayVg ||= o.hayVg;
         r.sT += o.sT; r.sD += o.sD; r.hayS ||= o.hayS; r.pPv += o.pPv; r.pBac += o.pBac; r.hayP ||= o.hayP; r.fc += o.fc; r.wc += o.wc; r.fd += o.fd; r.wd += o.wd; r.nAct += o.nAct; r.nCrit += o.nCrit;
         if (o.tf != null && (r.tf == null || o.tf < r.tf)) { r.tf = o.tf; r.hdTf = o.hdTf; }
+        for (const [id, [a, b]] of o.udfF) ponerUdfF(id, a, b);
       };
       for (const h of n.hijos) juntar(ver(h));
       // Con el filtro «Solo en Master», el grupo resume las fechas del Master de esos rubros
@@ -2334,6 +2352,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       for (const v of n.tareas) {
         if (filtrandoR && !pasa(v)) continue;
         r.nAct++; if (v.tf != null && v.tf <= 0) r.nCrit++;
+        for (const c of udfFechaCols) { const x = aMinutos(udfVals.get(c.udf)?.get(v.id) ?? ''); ponerUdfF(c.id, x, x); }
         r.ini = mn(r.ini, v.ini); r.fin = mx(r.fin, v.fin);
         // Total Float del grupo: la menor (más negativa) de sus actividades no terminadas, como «BL Finish Var.»
         if (v.tf != null && v.estado !== 'TK_Complete' && (r.tf == null || v.tf < r.tf)) { r.tf = v.tf; r.hdTf = v.hd; }
@@ -2379,7 +2398,7 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
     };
     arbol.raices.forEach(ver);
     return out;
-  }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc, evVivo, vgVivo, pctSchedPorAct, pvBacPorTarea]);
+  }, [m, arbol, filtro, filtroEstado, pasa, pasaGlobalMaster, hayFiltroGlobal, enRojo, lbPorAct, cmpPorAct, unidadesRsrc, evVivo, vgVivo, pctSchedPorAct, pvBacPorTarea, udfFechaCols, udfVals]);
   /** Nº de actividades y de críticas de una banda: solo las que pasan los filtros (decisión del 8-dic-2026). */
   const nBanda = (n: Nodo) => resumenWbs.get(n.id)?.nAct ?? n.n;
   const critBanda = (n: Nodo) => resumenWbs.get(n.id)?.nCrit ?? n.criticas;
