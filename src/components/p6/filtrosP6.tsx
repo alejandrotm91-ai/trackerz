@@ -8,21 +8,29 @@
 import React from 'react';
 import { X, Filter, Check, Ban, ListChecks, Plus, Trash2, Copy, ClipboardPaste, Pencil } from 'lucide-react';
 import { ValorUdf } from './valorUdf';
+import { SelectorWbs } from './selectorWbs';
+import type { OpcionWbs } from '../../utils/p6/edicion';
 import {
-  FILTROS_DEF, ID_M3_ONLY, NOMBRE_OP, OPS_TIPO, conRango, esPredeterminado, sinValor, valorValido,
+  FILTROS_DEF, ID_M3_ONLY, NOMBRE_OP, conRango, opsDeCampo, esPredeterminado, sinValor, valorValido,
   type CondFiltro, type FiltroP6, type OpFiltro, type SeleccionFiltros, type TipoCampo,
 } from '../../utils/p6/filtrosP6';
 
 export interface CampoFiltro { id: string; titulo: string; grupo: string; tipo: TipoCampo }
 
-const resumenCond = (c: CondFiltro, campos: Map<string, CampoFiltro>) =>
-  `${campos.get(c.campo)?.titulo ?? c.campo} ${NOMBRE_OP[c.op]}${sinValor(c.op) ? '' : ` ${c.valor}${conRango(c.op) ? ` – ${c.valor2 ?? ''}` : ''}`}`;
+/** Nombre de cada WBS por su código completo en minúsculas (para el resumen de las condiciones sobre WBS Code). */
+type NombresWbs = Map<string, string>;
+const resumenCond = (c: CondFiltro, campos: Map<string, CampoFiltro>, nombresWbs?: NombresWbs) => {
+  const nw = c.campo === 'wbs' ? nombresWbs?.get(c.valor.trim().toLowerCase()) : undefined;
+  return `${campos.get(c.campo)?.titulo ?? c.campo} ${NOMBRE_OP[c.op]}${sinValor(c.op) ? '' : ` ${c.valor}${nw ? ` (${nw})` : ''}${conRango(c.op) ? ` – ${c.valor2 ?? ''}` : ''}`}`;
+};
 
 /** Editor de un filtro (New… / Modify…). */
 const EditorFiltro: React.FC<{
   inicial: FiltroP6; nombresUsados: Set<string>; campos: CampoFiltro[]; opcionesDe: (campo: string) => [string, number][];
+  wbs?: OpcionWbs[];
   onOk: (f: FiltroP6) => void; onCancelar: () => void;
-}> = ({ inicial, nombresUsados, campos, opcionesDe, onOk, onCancelar }) => {
+}> = ({ inicial, nombresUsados, campos, opcionesDe, wbs, onOk, onCancelar }) => {
+  const wbsPorCodigo = React.useMemo(() => new Map((wbs ?? []).map(o => [o.codigo.toLowerCase(), o])), [wbs]);
   const [f, setF] = React.useState<FiltroP6>(() => ({ ...inicial, conds: inicial.conds.length ? inicial.conds.map(c => ({ ...c })) : [{ campo: '', op: 'eq', valor: '' }] }));
   const porId = React.useMemo(() => new Map(campos.map(c => [c.id, c])), [campos]);
   const grupos = React.useMemo(() => {
@@ -78,11 +86,18 @@ const EditorFiltro: React.FC<{
               {f.conds.map((c, k) => {
                 const campo = porId.get(c.campo);
                 const tipo = campo?.tipo ?? 'texto';
-                const ops = OPS_TIPO[tipo];
+                const ops = opsDeCampo(c.campo, tipo);
                 const valorInp = (v: string, cambiar: (s: string) => void, segundo: boolean) => {
                   const mal = !sinValor(c.op) && (segundo ? conRango(c.op) : true) && (!v.trim() || !valorValido(tipo, v));
                   if (tipo === 'fecha') return <input type="date" value={v} onChange={e => cambiar(e.target.value)} className={`${inp} w-full ${mal ? 'border-red-400' : ''}`} />;
                   if (tipo === 'numero') return <input value={v} onChange={e => cambiar(e.target.value)} placeholder="Number…" className={`${inp} w-full text-right ${mal ? 'border-red-400' : ''}`} />;
+                  // WBS Code (decisión del 16-dic-2026): el valor se elige en el árbol de la WBS, en orden, como en el panel de la actividad
+                  if (c.campo === 'wbs' && wbs?.length && (c.op === 'bajo' || c.op === 'eq' || c.op === 'ne')) {
+                    const o = wbsPorCodigo.get(v.trim().toLowerCase());
+                    return <SelectorWbs opciones={wbs} actual={o?.id ?? ''} editable prefijo="p6-filtro-wbs" vacio={v.trim() ? v : 'Choose a WBS…'}
+                      ayuda="Click to choose the WBS in the tree" pie="" etqActual="selected" onElegir={id => { const x = wbs.find(w => w.id === id); if (x) cambiar(x.codigo); }}
+                      clase={`${inp} w-full ${mal ? 'border-red-400' : ''}`} />;
+                  }
                   return <ValorUdf valor={v} onCambiar={cambiar} opciones={c.campo ? opcionesDe(c.campo) : []} deshabilitado={!c.campo} />;
                 };
                 return (
@@ -90,7 +105,8 @@ const EditorFiltro: React.FC<{
                     <td className="px-1 py-1">
                       <select value={c.campo} data-filtro-campo onChange={e => {
                         const t = porId.get(e.target.value)?.tipo ?? 'texto';
-                        poner(k, { campo: e.target.value, valor: '', valor2: '', op: OPS_TIPO[t].includes(c.op) ? c.op : 'eq' });
+                        const ops2 = opsDeCampo(e.target.value, t);
+                        poner(k, { campo: e.target.value, valor: '', valor2: '', op: e.target.value === 'wbs' ? 'bajo' : ops2.includes(c.op) ? c.op : 'eq' });
                       }} className={`${inp} w-full ${!c.campo ? 'border-red-400' : ''}`}>
                         <option value="">Parameter…</option>
                         {grupos.map(([g, cs]) => <optgroup key={g} label={g}>{cs.map(x => <option key={x.id} value={x.id}>{x.titulo}</option>)}</optgroup>)}
@@ -141,8 +157,11 @@ export const DialogoFiltros: React.FC<{
   avisoAntiguo?: string;
   /** Sin el predeterminado «M₃ Only» (visor de T₃ del Cronograma: no tiene los rubros del Master). */
   sinM3Only?: boolean;
+  /** WBS del XER en orden de árbol (`listaWbs`), para elegir el valor de «WBS Code» en el árbol. */
+  wbs?: OpcionWbs[];
   onCerrar: () => void;
-}> = ({ filtros, seleccion, campos, opcionesDe, onGuardarFiltros, onAplicar, contar, total, avisoAntiguo, sinM3Only = false, onCerrar }) => {
+}> = ({ filtros, seleccion, campos, opcionesDe, onGuardarFiltros, onAplicar, contar, total, avisoAntiguo, sinM3Only = false, wbs, onCerrar }) => {
+  const nombresWbs = React.useMemo<NombresWbs>(() => new Map((wbs ?? []).map(o => [o.codigo.toLowerCase(), o.nombre])), [wbs]);
   const inicial = React.useRef(seleccion);
   const aplicado = React.useRef(false);
   const [lista, setLista] = React.useState<FiltroP6[]>(filtros);
@@ -198,7 +217,7 @@ export const DialogoFiltros: React.FC<{
 
   const fila = (f: FiltroP6, def: boolean) => {
     const on = !todas && sel.has(f.nombre);
-    const conds = f.conds.map(c => resumenCond(c, porId)).join(f.modo === 'alguna' ? ' OR ' : ' AND ');
+    const conds = f.conds.map(c => resumenCond(c, porId, nombresWbs)).join(f.modo === 'alguna' ? ' OR ' : ' AND ');
     return (
       <tr key={(def ? 'd:' : 'u:') + f.nombre} data-filtro={f.nombre} onClick={() => setMarcado(f.nombre)} onDoubleClick={() => { setMarcado(f.nombre); if (!def) setEditor({ original: f.nombre, f }); }}
         className={`cursor-pointer border-b border-[#EEF0F3] ${marcado === f.nombre ? 'bg-[#DCE3F5]' : 'hover:bg-[#F5F7FB]'}`}>
@@ -259,8 +278,8 @@ export const DialogoFiltros: React.FC<{
               </table>
             </div>
             {deMarcado && deMarcado.conds.length > 0 && (
-              <div className="text-[10.5px] text-[#5A6A74] truncate" title={deMarcado.conds.map(c => resumenCond(c, porId)).join('\n')}>
-                <b>{deMarcado.nombre}:</b> {deMarcado.conds.map(c => resumenCond(c, porId)).join(deMarcado.modo === 'alguna' ? ' OR ' : ' AND ')}
+              <div className="text-[10.5px] text-[#5A6A74] truncate" title={deMarcado.conds.map(c => resumenCond(c, porId, nombresWbs)).join('\n')}>
+                <b>{deMarcado.nombre}:</b> {deMarcado.conds.map(c => resumenCond(c, porId, nombresWbs)).join(deMarcado.modo === 'alguna' ? ' OR ' : ' AND ')}
               </div>
             )}
             {avisoAntiguo && <div className="text-[10.5px] text-[#C9701E]">{avisoAntiguo}</div>}
@@ -282,7 +301,7 @@ export const DialogoFiltros: React.FC<{
       </div>
       {editor && (
         <div onClick={e => e.stopPropagation()}>
-          <EditorFiltro inicial={editor.f} nombresUsados={nombresUsados} campos={campos} opcionesDe={opcionesDe}
+          <EditorFiltro inicial={editor.f} nombresUsados={nombresUsados} campos={campos} opcionesDe={opcionesDe} wbs={wbs}
             onCancelar={() => setEditor(null)}
             onOk={f => {
               const orig = editor.original;

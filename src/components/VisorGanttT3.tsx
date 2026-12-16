@@ -9,6 +9,7 @@ import { ChevronDown, ChevronRight, Filter, RefreshCw, Search, X } from 'lucide-
 import { DialogoFiltros } from './p6/filtrosP6';
 import { FILTROS_DEF, ID_M3_ONLY, escribirFiltros, leerFiltros, pasaFiltro, type FiltroP6, type SeleccionFiltros } from '../utils/p6/filtrosP6';
 import { crearFiltroVisor } from '../utils/p6/filtroVisor';
+import { listaWbs } from '../utils/p6/edicion';
 import { cargarVisorT3, esHitoT3, filtrarVisor, type ActT3, type NodoT3, type TramoT3, type VisorT3 } from '../utils/p6/visorT3';
 
 const FILA = 22;
@@ -113,6 +114,7 @@ export const VisorGanttT3: React.FC<PropsVisorT3> = ({ filtroIds = null, etiquet
   React.useEffect(() => { leerFiltros().then(setFiltrosP6).catch(() => { /* sin filtros guardados */ }); }, []);
   React.useEffect(() => { try { localStorage.setItem('cronograma.t3.filtros', JSON.stringify(selFiltros)); } catch { /* sin almacenamiento */ } }, [selFiltros]);
   const fv = React.useMemo(() => (visor ? crearFiltroVisor(visor.m, visor.wbs, visor.lb) : null), [visor]);
+  const wbsFiltros = React.useMemo(() => (verFiltros && visor ? listaWbs(visor.m) : undefined), [verFiltros, visor]);
   const filtroPorNombre = React.useCallback((n: string) => filtrosP6.find(f => f.nombre === n) ?? FILTROS_DEF.find(f => f.nombre === n) ?? null, [filtrosP6]);
   const filtrosAplicados = React.useMemo(() => selFiltros.sel.filter(n => n !== ID_M3_ONLY).map(filtroPorNombre).filter((f): f is FiltroP6 => !!f), [selFiltros, filtroPorNombre]);
   const pasaSeleccion = React.useCallback((fs: FiltroP6[], modo: SeleccionFiltros['modo'], i: number) => {
@@ -442,7 +444,7 @@ export const VisorGanttT3: React.FC<PropsVisorT3> = ({ filtroIds = null, etiquet
       )}
       {verFiltros && fv && visor && (
         <DialogoFiltros filtros={filtrosP6} seleccion={{ ...selFiltros, sel: selFiltros.sel.filter(n => n !== ID_M3_ONLY) }} sinM3Only
-          campos={fv.campos} opcionesDe={fv.opciones} total={visor.nActividades}
+          campos={fv.campos} opcionesDe={fv.opciones} total={visor.nActividades} wbs={wbsFiltros}
           contar={sx => {
             const fs = sx.sel.map(filtroPorNombre).filter((f): f is FiltroP6 => !!f);
             let k = 0;

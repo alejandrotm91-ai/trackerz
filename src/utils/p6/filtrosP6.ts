@@ -7,7 +7,7 @@
  */
 import { apiFetch } from '../api';
 
-export type OpFiltro = 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le' | 'entre' | 'fuera' | 'contiene' | 'noContiene' | 'empieza' | 'vacio' | 'noVacio';
+export type OpFiltro = 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le' | 'entre' | 'fuera' | 'contiene' | 'noContiene' | 'empieza' | 'vacio' | 'noVacio' | 'bajo';
 export interface CondFiltro { campo: string; op: OpFiltro; valor: string; valor2?: string }
 export interface FiltroP6 {
   nombre: string;
@@ -24,13 +24,18 @@ export type ValorFiltro = string | number | null;
 export const NOMBRE_OP: Record<OpFiltro, string> = {
   eq: 'equals', ne: 'is not equal to', gt: 'is greater than', ge: 'is greater than or equal to', lt: 'is less than',
   le: 'is less than or equal to', entre: 'is within range of', fuera: 'is not within range of', contiene: 'contains',
-  noContiene: 'does not contain', empieza: 'starts with', vacio: 'is empty', noVacio: 'is not empty',
+  noContiene: 'does not contain', empieza: 'starts with', vacio: 'is empty', noVacio: 'is not empty', bajo: 'is under',
 };
 export const OPS_TIPO: Record<TipoCampo, OpFiltro[]> = {
   texto: ['eq', 'ne', 'contiene', 'noContiene', 'empieza', 'vacio', 'noVacio'],
   numero: ['eq', 'ne', 'gt', 'ge', 'lt', 'le', 'entre', 'fuera', 'vacio', 'noVacio'],
   fecha: ['eq', 'ne', 'gt', 'ge', 'lt', 'le', 'entre', 'fuera', 'vacio', 'noVacio'],
 };
+/**
+ * Operadores de un campo: WBS Code añade «is under» (decisión del 16-dic-2026, como P6): la WBS elegida en el árbol
+ * y todas las que cuelgan de ella; es el primero y el que se pone al elegir el campo.
+ */
+export const opsDeCampo = (campo: string, tipo: TipoCampo): OpFiltro[] => (campo === 'wbs' ? ['bajo', ...OPS_TIPO.texto] : OPS_TIPO[tipo]);
 export const sinValor = (op: OpFiltro) => op === 'vacio' || op === 'noVacio';
 export const conRango = (op: OpFiltro) => op === 'entre' || op === 'fuera';
 
@@ -95,6 +100,7 @@ export function cumple(c: CondFiltro, tipo: TipoCampo, valor: ValorFiltro): bool
       case 'contiene': return v.includes(q);
       case 'noContiene': return !v.includes(q);
       case 'empieza': return v.startsWith(q);
+      case 'bajo': return v === q || v.startsWith(`${q}.`);
       default: return false;
     }
   }
