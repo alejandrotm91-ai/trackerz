@@ -87,11 +87,20 @@ export function valorValido(tipo: TipoCampo, s: string): boolean {
   return true;
 }
 
+/** Separador de varias WBS en el valor de «WBS Code» (decisión del 16-dic-2026: se eligen varias en el árbol). */
+export const SEP_WBS = '; ';
+export const codigosWbs = (valor: string) => valor.split(';').map(x => x.trim()).filter(Boolean);
 /** ¿Cumple el valor del campo la condición? Texto sin distinguir mayúsculas; fechas por día. */
 export function cumple(c: CondFiltro, tipo: TipoCampo, valor: ValorFiltro): boolean {
   const vacio = valor == null || (typeof valor === 'string' && valor.trim() === '');
   if (c.op === 'vacio') return vacio;
   if (c.op === 'noVacio') return !vacio;
+  // WBS Code con varias WBS (separadas por «;»): «is under» / equals = alguna de ellas; is not equal to = ninguna
+  if (c.campo === 'wbs' && (c.op === 'bajo' || c.op === 'eq' || c.op === 'ne')) {
+    const v = (valor == null ? '' : String(valor)).trim().toLowerCase();
+    const alguna = codigosWbs(c.valor.toLowerCase()).some(q => (c.op === 'bajo' ? v === q || v.startsWith(`${q}.`) : v === q));
+    return c.op === 'ne' ? !alguna : alguna;
+  }
   if (tipo === 'texto') {
     const v = (valor == null ? '' : String(valor)).trim().toLowerCase(), q = c.valor.trim().toLowerCase();
     switch (c.op) {

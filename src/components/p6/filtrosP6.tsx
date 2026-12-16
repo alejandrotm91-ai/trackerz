@@ -11,7 +11,7 @@ import { ValorUdf } from './valorUdf';
 import { SelectorWbs } from './selectorWbs';
 import type { OpcionWbs } from '../../utils/p6/edicion';
 import {
-  FILTROS_DEF, ID_M3_ONLY, NOMBRE_OP, conRango, opsDeCampo, esPredeterminado, sinValor, valorValido,
+  FILTROS_DEF, ID_M3_ONLY, NOMBRE_OP, SEP_WBS, codigosWbs, conRango, opsDeCampo, esPredeterminado, sinValor, valorValido,
   type CondFiltro, type FiltroP6, type OpFiltro, type SeleccionFiltros, type TipoCampo,
 } from '../../utils/p6/filtrosP6';
 
@@ -20,8 +20,12 @@ export interface CampoFiltro { id: string; titulo: string; grupo: string; tipo: 
 /** Nombre de cada WBS por su código completo en minúsculas (para el resumen de las condiciones sobre WBS Code). */
 type NombresWbs = Map<string, string>;
 const resumenCond = (c: CondFiltro, campos: Map<string, CampoFiltro>, nombresWbs?: NombresWbs) => {
-  const nw = c.campo === 'wbs' ? nombresWbs?.get(c.valor.trim().toLowerCase()) : undefined;
-  return `${campos.get(c.campo)?.titulo ?? c.campo} ${NOMBRE_OP[c.op]}${sinValor(c.op) ? '' : ` ${c.valor}${nw ? ` (${nw})` : ''}${conRango(c.op) ? ` – ${c.valor2 ?? ''}` : ''}`}`;
+  const tit = `${campos.get(c.campo)?.titulo ?? c.campo} ${NOMBRE_OP[c.op]}`;
+  if (c.campo === 'wbs' && !sinValor(c.op) && (c.op === 'bajo' || c.op === 'eq' || c.op === 'ne')) {
+    const cs = codigosWbs(c.valor).map(x => { const nw = nombresWbs?.get(x.toLowerCase()); return nw ? `${x} (${nw})` : x; });
+    return `${tit} ${cs.length > 1 ? `any of ${cs.join(', ')}` : cs[0] ?? ''}`;
+  }
+  return `${tit}${sinValor(c.op) ? '' : ` ${c.valor}${conRango(c.op) ? ` – ${c.valor2 ?? ''}` : ''}`}`;
 };
 
 /** Editor de un filtro (New… / Modify…). */
@@ -93,9 +97,11 @@ const EditorFiltro: React.FC<{
                   if (tipo === 'numero') return <input value={v} onChange={e => cambiar(e.target.value)} placeholder="Number…" className={`${inp} w-full text-right ${mal ? 'border-red-400' : ''}`} />;
                   // WBS Code (decisión del 16-dic-2026): el valor se elige en el árbol de la WBS, en orden, como en el panel de la actividad
                   if (c.campo === 'wbs' && wbs?.length && (c.op === 'bajo' || c.op === 'eq' || c.op === 'ne')) {
-                    const o = wbsPorCodigo.get(v.trim().toLowerCase());
-                    return <SelectorWbs opciones={wbs} actual={o?.id ?? ''} editable prefijo="p6-filtro-wbs" vacio={v.trim() ? v : 'Choose a WBS…'}
-                      ayuda="Click to choose the WBS in the tree" pie="" etqActual="selected" onElegir={id => { const x = wbs.find(w => w.id === id); if (x) cambiar(x.codigo); }}
+                    // Varias a la vez (decisión del 16-dic-2026): el valor guarda sus códigos completos separados por «; »
+                    const ids = codigosWbs(v).map(x => wbsPorCodigo.get(x.toLowerCase())?.id).filter((x): x is string => !!x);
+                    return <SelectorWbs opciones={wbs} actual="" editable prefijo="p6-filtro-wbs" vacio={v.trim() ? v : 'Choose one or more WBS…'}
+                      ayuda="Click to check one or more WBS in the tree" pie="" etqActual="selected" onElegir={() => {}}
+                      varios={{ ids, onCambiar: nuevos => cambiar(nuevos.map(id => wbs.find(w => w.id === id)?.codigo).filter(Boolean).join(SEP_WBS)) }}
                       clase={`${inp} w-full ${mal ? 'border-red-400' : ''}`} />;
                   }
                   return <ValorUdf valor={v} onCambiar={cambiar} opciones={c.campo ? opcionesDe(c.campo) : []} deshabilitado={!c.campo} />;
