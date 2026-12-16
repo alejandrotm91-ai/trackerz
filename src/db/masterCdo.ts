@@ -17,7 +17,8 @@ function normalizeItem(item: MasterCdoItem): MasterCdoItem {
     unidad: item.unidad || '',
     cantidadPresupuesto: item.cantidadPresupuesto || 0,
     precio: item.precio || 0,
-    step: item.step || 1,
+    // Step 0 es un valor real (la partida no vende: p. ej. suministros .A); antes `|| 1` lo volvía 1 (16-dic-2026)
+    step: item.step === null || item.step === undefined || (item.step as unknown) === '' ? 1 : Number(item.step) || 0,
     venta: item.venta || 0,
     subcontratista: item.subcontratista || '',
     pAc: item.pAc || '',

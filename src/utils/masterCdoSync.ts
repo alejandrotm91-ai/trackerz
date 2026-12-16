@@ -6,7 +6,7 @@
 import * as XLSX from 'xlsx';
 import { MasterCdoItem, MasterCdoWeek, MasterCdoPlanDoc, MasterCdoTotals } from '../types/masterCdo';
 import { Actividad } from '../types';
-import { parseWbsAndDescription, stepDeFila, ventaDeFila } from './masterCdoHierarchy';
+import { parseWbsAndDescription, stepDeFila, ventaDeFila, ventaSemanal } from './masterCdoHierarchy';
 import { parseFlexibleDate } from '../hooks/useMasterPlan';
 import { apiFetch } from './api';
 
@@ -375,6 +375,7 @@ export async function parseMasterCdoFromExcel(
   let stepCol = 7;
   let precioCol = 6;
   let cantCol = 5;
+  let cantExacta = false, cantVista = false;
   let subcCol = 9;
   let obsCol = 37; // Column AL fallback
 
@@ -382,7 +383,10 @@ export async function parseMasterCdoFromExcel(
     const h = normalize(headers[c]);
     if (h.includes('step')) stepCol = c;
     if (h.includes('precio') || h.includes('p.u.') || h.includes('pu') || h.includes('unit price')) precioCol = c;
-    if (h.includes('cant') || h.includes('cantidad') || h.includes('presupuesto')) cantCol = c;
+    // «Cantidad» (columna F): la primera columna con «cant»; antes ganaba la última y era «Cantidad Ex» (la ejecutada,
+    // columna AQ), así M₃ mostraba como Cant. Presup. lo mismo que la Cant. Acum. (corregido el 16-dic-2026)
+    if (h === 'cantidad') { cantCol = c; cantExacta = true; }
+    else if (!cantExacta && !cantVista && (h.includes('cant') || h.includes('presupuesto')) && !/\bex\b|acum/.test(h)) { cantCol = c; cantVista = true; }
     if (h.includes('subc') || h.includes('subcontrat')) subcCol = c;
     if (h === 'obs' || h.startsWith('obs')) obsCol = c;
   }
@@ -652,4 +656,55 @@ export function exportMasterCdoToExcel(
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'CDO');
   XLSX.writeFile(wb, fileName);
+}
+
+/**
+ * Repara partidas de M₃ guardadas con dos errores ya corregidos (16-dic-2026), con el Excel del Master (`Actividad`):
+ * - Cant. Presup.: el lector tomaba la columna «Cantidad Ex» en vez de «Cantidad». Si la partida tiene Cant. Presup. =
+ *   suma de sus cantidades semanales y el Excel (`cantidadCdo`, columna F) dice otra cosa, se pone la del Excel.
+ * - Step: al guardar en la nube, Step 0 pasaba a 1, y la venta semanal calculada (Cantidad × Precio × Step) salía con
+ *   valor. Si el Excel tiene Step 0 y la partida 1, vuelve a 0 y se quitan las ventas semanales que eran ese cálculo.
+ * Por fila (row_n) y si no, por Activity ID; las actividades p6 y sus rubros también. Mismo arreglo si no cambia nada.
+ */
+export function repararDesdeExcel(items: MasterCdoItem[], actividades: Actividad[]): MasterCdoItem[] {
+  if (!items.length || !actividades?.length) return items;
+  type Ref = { id: string; c: number | null | undefined; step: number | null | undefined };
+  const porFila = new Map<string, Ref>();
+  const porId = new Map<string, Ref>();
+  const poner = (id: string | undefined, activityId: string | null | undefined, c: number | null | undefined, step: number | null | undefined) => {
+    const k = String(activityId || '').trim().toLowerCase();
+    const r = { id: k, c, step };
+    if (id) porFila.set(id, r);
+    if (k && !porId.has(k)) porId.set(k, r);
+  };
+  for (const a of actividades) {
+    poner(a.id, a.activityId, a.cantidadCdo, a.step);
+    for (const h of a.hijosP6 || []) poner(h.id, h.activityId, h.cantidadCdo, h.step);
+  }
+  let cambio = false;
+  const out = items.map(it => {
+    const k = String(it.activityId || '').trim().toLowerCase();
+    const f = porFila.get(it.id);
+    const ref = f && f.id === k ? f : k ? porId.get(k) : undefined;
+    if (!ref) return it;
+    let nuevo: MasterCdoItem = it;
+    const c = ref.c;
+    if (c != null && Number.isFinite(c)) {
+      const p = Number(it.cantidadPresupuesto) || 0;
+      const acum = Object.values(it.cantidadesSemanales || {}).reduce((t, v) => t + (Number(v) || 0), 0);
+      if (Math.abs(p - acum) <= 1e-6 && Math.abs(p - c) > 1e-6) nuevo = { ...nuevo, cantidadPresupuesto: c };
+    }
+    if (ref.step === 0 && Number(it.step) === 1) {
+      const ventas: Record<string, number> = {};
+      for (const [w, v] of Object.entries(it.ventasSemanales || {})) {
+        const q = it.cantidadesSemanales?.[w];
+        if (q && Math.abs((Number(v) || 0) - ventaSemanal(q, it.precio, 1)) < 0.011) continue;
+        ventas[w] = v;
+      }
+      nuevo = { ...nuevo, step: 0, ventasSemanales: ventas };
+    }
+    if (nuevo !== it) cambio = true;
+    return nuevo;
+  });
+  return cambio ? out : items;
 }
