@@ -2904,7 +2904,8 @@ export function MasterXlsSheetView({
                             : isP6 ? 'bg-[#ffedd5] border-orange-200 text-orange-950 font-black' : 'border-slate-300 text-indigo-900 bg-indigo-50/30 hover:bg-indigo-50/60'
                         }`}
                       >
-                        {!isLeaf ? '' : cantAcum > 0 ? cantAcum.toLocaleString('es-ES', { maximumFractionDigits: 3 }) : '—'}
+                        {/* Actividades p6: suma de la Cant. Acum. de sus rubros (decisión del 16-dic-2026) */}
+                        {!isLeaf && !isP6 ? '' : cantAcum > 0 ? cantAcum.toLocaleString('es-ES', { maximumFractionDigits: 3 }) : '—'}
                         {activeCell?.nodeKey === node.key && activeCell?.field === 'cantAcum' && (
                           <span className="absolute bottom-0 right-0 w-1.5 h-1.5 bg-[#107c41] pointer-events-none z-30" />
                         )}
