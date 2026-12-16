@@ -733,11 +733,14 @@ export function MasterXlsSheetView({
     if (!isOpen || hoja !== 'cdo') return;
     const tecla = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); e.stopPropagation(); abrirBuscador(); }
+      // Ctrl/⌘ + «+» despliega todo y Ctrl/⌘ + «−» lo pliega (en lugar del zoom del navegador), como «Expandir / Colapsar todo»
+      else if ((e.ctrlKey || e.metaKey) && !e.altKey && ['+', '=', 'Add'].includes(e.key) || ((e.ctrlKey || e.metaKey) && e.code === 'NumpadAdd')) { e.preventDefault(); e.stopPropagation(); expandAllNodes(); }
+      else if ((e.ctrlKey || e.metaKey) && !e.altKey && ['-', '_', 'Subtract'].includes(e.key) || ((e.ctrlKey || e.metaKey) && e.code === 'NumpadSubtract')) { e.preventDefault(); e.stopPropagation(); collapseAllNodes(); }
       else if (e.key === 'F3' && buscador) { e.preventDefault(); irAHallado(posBuscar + (e.shiftKey ? -1 : 1)); }
     };
     window.addEventListener('keydown', tecla, true);
     return () => window.removeEventListener('keydown', tecla, true);
-  }, [isOpen, hoja, buscador, abrirBuscador, irAHallado, posBuscar]);
+  }, [isOpen, hoja, buscador, abrirBuscador, irAHallado, posBuscar, expandAllNodes, collapseAllNodes]);
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
@@ -751,6 +754,10 @@ export function MasterXlsSheetView({
   // General summary totals for the first row of table (Venta $, Avance Económico $, Semanales)
   // Calculates real totals across all matching leaves in the dataset
   const sumaPlanned = (hojas: MasterHierarchyNode[]) => hojas.reduce((a, h) => a + ((h.itemRef && plannedItem.get(h.itemRef.id)) || 0), 0);
+  // Cant. Presup. y Cant. Acum. se suman en todos los niveles aunque mezclen unidades (decisión del 16-dic-2026)
+  const sumaCantidades = (hojas: MasterHierarchyNode[]) => hojas.reduce((a, h) => {
+    a.totalCantPres += Number(h.cantidadPresupuesto) || 0; a.totalCantAcum += Number(h.cantAcum) || 0; return a;
+  }, { totalCantPres: 0, totalCantAcum: 0 });
   const summaryTotals = useMemo(() => {
     if (nodeMap && rootKeys) {
       const matchingLeaves = getMatchingLeafNodes(
@@ -761,10 +768,10 @@ export function MasterXlsSheetView({
         searchTerm,
         { predicadoHoja }
       );
-      return { ...calculateMasterTableSummary(matchingLeaves, semanas, items), totalPlanned: sumaPlanned(matchingLeaves) };
+      return { ...calculateMasterTableSummary(matchingLeaves, semanas, items), totalPlanned: sumaPlanned(matchingLeaves), ...sumaCantidades(matchingLeaves) };
     }
     const leafNodes = filteredNodes.filter(n => n.esHoja);
-    return { ...calculateMasterTableSummary(leafNodes, semanas, items), totalPlanned: sumaPlanned(leafNodes) };
+    return { ...calculateMasterTableSummary(leafNodes, semanas, items), totalPlanned: sumaPlanned(leafNodes), ...sumaCantidades(leafNodes) };
   }, [nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja, semanas, items, filteredNodes, plannedItem]);
 
   // In-cell editing
@@ -2255,8 +2262,8 @@ export function MasterXlsSheetView({
                     </>)}
 
                     {/* Col F: Cant. Presupuesto */}
-                    <td className="py-1 px-2 text-right border-r border-indigo-200 font-black text-slate-800 bg-indigo-50/95" title="Sin total: las cantidades tienen unidades distintas">
-                      {/* Sin total de cantidades: mezclan unidades */}
+                    <td className="py-1 px-2 text-right border-r border-indigo-200 font-black text-slate-800 bg-indigo-50/95" title="Suma de Cant. Presup. de las partidas (puede mezclar unidades)">
+                      {summaryTotals.totalCantPres ? summaryTotals.totalCantPres.toLocaleString('es-ES', { maximumFractionDigits: 3 }) : '—'}
                     </td>
 
                     {!avanza && (<>
@@ -2299,9 +2306,9 @@ export function MasterXlsSheetView({
                     {/* Col K: Cant. Acum. */}
                     <td
                       className="py-1 px-2 text-right border-r border-indigo-200 font-black text-slate-800 bg-indigo-50/95"
-                      title="Sin total: las cantidades tienen unidades distintas"
+                      title="Suma de Cant. Acum. de las partidas (puede mezclar unidades)"
                     >
-                      {/* Sin total de cantidades: mezclan unidades */}
+                      {summaryTotals.totalCantAcum ? summaryTotals.totalCantAcum.toLocaleString('es-ES', { maximumFractionDigits: 3 }) : '—'}
                     </td>
 
                     {/* Col L: Avance Econ. ($) - TOTALIZADO */}
@@ -2706,8 +2713,8 @@ export function MasterXlsSheetView({
                           />
                         ) : (
                           <>
-                            {/* Sin subtotales de cantidad en la jerarquía (mezclan unidades) */}
-                            {isLeaf ? cantPres.toLocaleString('es-ES', { maximumFractionDigits: 3 }) : ''}
+                            {/* Subtotal en todos los niveles, aunque mezcle unidades (decisión del 16-dic-2026) */}
+                            {isLeaf || cantPres ? cantPres.toLocaleString('es-ES', { maximumFractionDigits: 3 }) : ''}
                             {activeCell?.nodeKey === node.key && activeCell?.field === 'cantPres' && (
                               <span className="absolute bottom-0 right-0 w-1.5 h-1.5 bg-[#107c41] pointer-events-none z-30" />
                             )}
@@ -2904,8 +2911,8 @@ export function MasterXlsSheetView({
                             : isP6 ? 'bg-[#ffedd5] border-orange-200 text-orange-950 font-black' : 'border-slate-300 text-indigo-900 bg-indigo-50/30 hover:bg-indigo-50/60'
                         }`}
                       >
-                        {/* Actividades p6: suma de la Cant. Acum. de sus rubros (decisión del 16-dic-2026) */}
-                        {!isLeaf && !isP6 ? '' : cantAcum > 0 ? cantAcum.toLocaleString('es-ES', { maximumFractionDigits: 3 }) : '—'}
+                        {/* Niveles y actividades p6: suma de la Cant. Acum. de sus partidas (decisión del 16-dic-2026) */}
+                        {cantAcum > 0 ? cantAcum.toLocaleString('es-ES', { maximumFractionDigits: 3 }) : '—'}
                         {activeCell?.nodeKey === node.key && activeCell?.field === 'cantAcum' && (
                           <span className="absolute bottom-0 right-0 w-1.5 h-1.5 bg-[#107c41] pointer-events-none z-30" />
                         )}
