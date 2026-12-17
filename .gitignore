@@ -9,3 +9,6 @@ coverage/
 .wrangler/
 .dev.vars
 .claude/settings.local.json
+
+# Documentos de trabajo generados en las sesiones (no son código de la app)
+docw/
