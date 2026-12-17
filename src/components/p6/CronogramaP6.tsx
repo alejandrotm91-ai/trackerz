@@ -10,7 +10,7 @@ import { leerXer, escribirXer, codificarXer, decodificarXer, celda } from '../..
 import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, nivelesConUbicacion, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import type { Actividad, PlanillaItem } from '../../types';
 import { VistaCashflow } from './cashflowP6';
-import { guardarLineaBase, leerLineaBase, guardarComparacion, leerComparacion, lineaBaseDeTexto, lineaBaseDeXer, lineaBasePlanificada, lineaBaseUdf, type LineaBase } from '../../utils/p6/lineaBase';
+import { guardarLineaBase, leerLineaBase, guardarComparacion, leerComparacion, lineaBaseDeTexto, lineaBaseDeXer, lineaBasePlanificada, lineaBaseUdf, FIN_LB_PROVISIONAL, type LineaBase } from '../../utils/p6/lineaBase';
 import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } from '../../utils/p6/modelo';
 import { predecesorasConductoras } from '../../utils/p6/conductoras';
 import { holguraRelacion, type TipoRel } from '../../utils/p6/cpm';
@@ -2352,7 +2352,12 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
       for (const v of n.tareas) {
         if (filtrandoR && !pasa(v)) continue;
         r.nAct++; if (v.tf != null && v.tf <= 0) r.nCrit++;
-        for (const c of udfFechaCols) { const x = aMinutos(udfVals.get(c.udf)?.get(v.id) ?? ''); ponerUdfF(c.id, x, x); }
+        for (const c of udfFechaCols) {
+          // La fecha comodín 30-abr-2027 (partidas pendientes de confirmar) no cuenta en la banda
+          const t = (udfVals.get(c.udf)?.get(v.id) ?? '').trim();
+          if (t.startsWith(FIN_LB_PROVISIONAL)) continue;
+          const x = aMinutos(t); ponerUdfF(c.id, x, x);
+        }
         r.ini = mn(r.ini, v.ini); r.fin = mx(r.fin, v.fin);
         // Total Float del grupo: la menor (más negativa) de sus actividades no terminadas, como «BL Finish Var.»
         if (v.tf != null && v.estado !== 'TK_Complete' && (r.tf == null || v.tf < r.tf)) { r.tf = v.tf; r.hdTf = v.hd; }
