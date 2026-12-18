@@ -524,11 +524,33 @@ export function PersonalTab() {
     return Array.from(set).sort();
   }, [normalizedRegistros]);
 
+  // Filtros que no son de período (ubicación, tipo, empresa, frente, turno, género, búsqueda)
+  const pasaSinPeriodo = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return (r: PersonalRegistro): boolean => {
+      if (ubicacionFilter !== 'all' && r.ubicacion !== ubicacionFilter) return false;
+      if (tipoFilter !== 'all' && r.tipo !== tipoFilter) return false;
+      if (empresaFilter !== 'all' && r.empresa !== empresaFilter) return false;
+      if (frenteFilter !== 'all' && r.frente !== frenteFilter) return false;
+      if (turnoFilter === 'diurno' && (r.hd + r.md) === 0) return false;
+      if (turnoFilter === 'noche' && (r.hn + r.mn) === 0) return false;
+      if (generoFilter === 'hombres' && r.h === 0) return false;
+      if (generoFilter === 'mujeres' && r.m === 0) return false;
+      if (q) {
+        const emp = (r.empresa || '').toLowerCase();
+        const f = (r.frente || '').toLowerCase();
+        const act = (r.actividad || '').toLowerCase();
+        const u = (r.ubicacion || '').toLowerCase();
+        if (!emp.includes(q) && !f.includes(q) && !act.includes(q) && !u.includes(q)) return false;
+      }
+      return true;
+    };
+  }, [ubicacionFilter, tipoFilter, empresaFilter, frenteFilter, turnoFilter, generoFilter, searchQuery]);
+
   // Filtered dataset
   const filteredRegistros = useMemo(() => {
     return normalizedRegistros.filter(r => {
-      // Ubicacion
-      if (ubicacionFilter !== 'all' && r.ubicacion !== ubicacionFilter) return false;
+      if (!pasaSinPeriodo(r)) return false;
       // Meses (Multi-selección)
       if (!isAllMesesSelected) {
         if (selectedMeses.size === 0) return false;
@@ -544,33 +566,11 @@ export function PersonalTab() {
         if (selectedFechas.size === 0) return false;
         if (!r.fecha || !selectedFechas.has(r.fecha)) return false;
       }
-      // Tipo (Directo / Indirecto)
-      if (tipoFilter !== 'all' && r.tipo !== tipoFilter) return false;
-      // Empresa
-      if (empresaFilter !== 'all' && r.empresa !== empresaFilter) return false;
-      // Frente
-      if (frenteFilter !== 'all' && r.frente !== frenteFilter) return false;
-      // Turno
-      if (turnoFilter === 'diurno' && (r.hd + r.md) === 0) return false;
-      if (turnoFilter === 'noche' && (r.hn + r.mn) === 0) return false;
-      // Genero
-      if (generoFilter === 'hombres' && r.h === 0) return false;
-      if (generoFilter === 'mujeres' && r.m === 0) return false;
-      // Search
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const emp = (r.empresa || '').toLowerCase();
-        const f = (r.frente || '').toLowerCase();
-        const act = (r.actividad || '').toLowerCase();
-        const u = (r.ubicacion || '').toLowerCase();
-        if (!emp.includes(q) && !f.includes(q) && !act.includes(q) && !u.includes(q)) {
-          return false;
-        }
-      }
       return true;
     });
   }, [
     normalizedRegistros,
+    pasaSinPeriodo,
     ubicacionFilter,
     isAllMesesSelected,
     selectedMeses,
@@ -635,6 +635,29 @@ export function PersonalTab() {
   const resumenPorEmpresa = useMemo(() => {
     return agruparPorEmpresa(filteredRegistros, mesCorrienteKey);
   }, [filteredRegistros, mesCorrienteKey]);
+
+  // Variación % MoM del promedio diario de cada contratista (Top 12; decisión del 18-dic-2026): mismo cálculo que el mes
+  // en curso —personas del contratista en el mes ÷ días con registros en ese mes— con los mismos filtros salvo los de período.
+  // Solo con un mes (sin filtro de semanas ni días).
+  const mesAnterior = useMemo(() => {
+    const multiMes = !isAllMesesSelected && selectedMeses.size !== 1;
+    if (multiMes || !isAllSemanasSelected || !isAllFechasSelected || !mesCorrienteKey) return null;
+    const i = availableMeses.findIndex(([k]) => k === mesCorrienteKey);
+    const prev = i >= 0 ? availableMeses[i + 1] : undefined;
+    if (!prev) return null;
+    const porEmpresa = new Map<string, number>();
+    const fechas = new Set<string>();
+    normalizedRegistros.forEach(r => {
+      if (r.mesKey !== prev[0] || !pasaSinPeriodo(r)) return;
+      const emp = r.empresa || 'SIN EMPRESA';
+      porEmpresa.set(emp, (porEmpresa.get(emp) || 0) + r.total);
+      if (r.fecha) fechas.add(r.fecha);
+    });
+    const dias = Math.max(1, fechas.size);
+    const promedio = new Map<string, number>();
+    porEmpresa.forEach((v, k) => promedio.set(k, v / dias));
+    return { label: prev[1], promedio };
+  }, [normalizedRegistros, pasaSinPeriodo, availableMeses, mesCorrienteKey, isAllMesesSelected, selectedMeses, isAllSemanasSelected, isAllFechasSelected]);
 
   // Global & Monthly Average KPI Calculations (El foco principal es el Promedio Diario del Mes Corriente)
   const stats = useMemo(() => {
@@ -2875,6 +2898,7 @@ export function PersonalTab() {
                 </h3>
                 <p className="ht-sub">
                   Promedio diario y dotación por empresa en <strong className="text-[#312E81]">{stats.mesCorrienteLabel}</strong> clasificada por tipo.
+                  {mesAnterior && <> Variación % contra <strong className="text-[#312E81]">{mesAnterior.label}</strong>.</>}
                 </p>
               </div>
               <div className="flex items-center gap-4 text-xs font-bold">
@@ -2898,10 +2922,12 @@ export function PersonalTab() {
               const tramo = [1, 2, 2.5, 5, 10].map(m => m * paso).find(t => t * 4 >= maxAvg) || maxAvg / 4;
               const tope = tramo * 4;
               const ALTO = 240;
+              // margen superior: el valor y, encima, la variación % MoM
+              const MT = mesAnterior ? 30 : 18;
               return (
                 <div className="flex gap-2">
                   {/* Eje Y */}
-                  <div className="relative shrink-0 w-8 text-[10px] font-mono text-slate-400" style={{ height: ALTO, marginTop: 18 }}>
+                  <div className="relative shrink-0 w-8 text-[10px] font-mono text-slate-400" style={{ height: ALTO, marginTop: MT }}>
                     {[0, 1, 2, 3, 4].map(i => (
                       <span key={i} className="absolute right-0 -translate-y-1/2" style={{ top: ALTO - (i * tramo / tope) * ALTO }}>
                         {Math.round(i * tramo)}
@@ -2910,25 +2936,35 @@ export function PersonalTab() {
                   </div>
                   <div className="flex-1 min-w-0 overflow-x-auto">
                     <div className="min-w-[640px]">
-                      <div className="relative" style={{ height: ALTO + 18 }}>
+                      <div className="relative" style={{ height: ALTO + MT }}>
                         {/* Líneas guía */}
                         {[0, 1, 2, 3, 4].map(i => (
                           <div
                             key={i}
                             className={`absolute left-0 right-0 border-t ${i === 0 ? 'border-slate-300' : 'border-dashed border-slate-200'}`}
-                            style={{ top: 18 + ALTO - (i * tramo / tope) * ALTO }}
+                            style={{ top: MT + ALTO - (i * tramo / tope) * ALTO }}
                           />
                         ))}
-                        <div className="absolute inset-x-0 bottom-0 flex items-end justify-around gap-2 px-1" style={{ height: ALTO + 18 }}>
+                        <div className="absolute inset-x-0 bottom-0 flex items-end justify-around gap-2 px-1" style={{ height: ALTO + MT }}>
                           {top.map(r => {
                             const hDir = (r.directoPromedioMesCorriente / tope) * ALTO;
                             const hInd = (r.indirectoPromedioMesCorriente / tope) * ALTO;
+                            // Variación % MoM, como en la curva de tendencia de personal (verde sube, rojo baja)
+                            const ant = mesAnterior?.promedio.get(r.empresa);
+                            const vr = mesAnterior ? (ant && ant > 0 ? ((r.promedioDiarioMesCorriente - ant) / ant) * 100 : null) : undefined;
+                            const txtVr = vr === undefined ? '' : vr === null ? 'nuevo' : `${vr >= 0 ? '+' : ''}${vr.toFixed(1)}%`;
+                            const colVr = vr === null || vr === undefined ? '#5A6A74' : vr >= 0 ? '#15803D' : '#BE123C';
                             return (
                               <div
                                 key={r.empresa}
                                 className="flex-1 max-w-[88px] flex flex-col items-center justify-end h-full"
-                                title={`${r.empresa}\nDirecto: ${r.directoPromedioMesCorriente.toFixed(1)}/día\nIndirecto: ${r.indirectoPromedioMesCorriente.toFixed(1)}/día\nPromedio: ${r.promedioDiarioMesCorriente.toFixed(1)}/día (${r.porcentaje.toFixed(1)} %)\nAcumulado: ${r.total}`}
+                                title={`${r.empresa}\nDirecto: ${r.directoPromedioMesCorriente.toFixed(1)}/día\nIndirecto: ${r.indirectoPromedioMesCorriente.toFixed(1)}/día\nPromedio: ${r.promedioDiarioMesCorriente.toFixed(1)}/día (${r.porcentaje.toFixed(1)} %)\nAcumulado: ${r.total}${mesAnterior ? `\n${mesAnterior.label}: ${(ant ?? 0).toFixed(1)}/día${txtVr ? ` (${txtVr})` : ''}` : ''}`}
                               >
+                                {txtVr && (
+                                  <span data-variacion-contratista={txtVr} className="text-[9px] font-bold leading-none mb-0.5" style={{ color: colVr }}>
+                                    {txtVr}
+                                  </span>
+                                )}
                                 <span className="text-[11px] font-black text-[#1E1B4B] font-mono leading-none mb-1">
                                   {r.promedioDiarioMesCorriente.toFixed(1)}
                                 </span>
