@@ -4,7 +4,8 @@
  */
 
 import React from 'react';
-import { ctTipoCfg, isIgnoredFinishDate } from '../utils/helpers';
+import { ctTipoCfg } from '../utils/helpers';
+import { hojasTarjetas, filtrarEstadoHolgura } from '../utils/filtroTarjetasGantt';
 
 interface GanttTipologiaProps {
   actividades: any[];
@@ -31,86 +32,9 @@ export const GanttTipologia: React.FC<GanttTipologiaProps> = ({
   ganttTipoOpen,
   setGanttTipoOpen,
 }) => {
-  const normalize = (wbs: string) => wbs.replace(/^p\d{4}\./, 'p.');
-  const hasPWbs = React.useMemo(() => {
-    return actividades.some(a => a.esItemHoja && (normalize(a.wbs || '').startsWith('p.') || normalize(a.wbs || '').startsWith('p.D')));
-  }, [actividades]);
-
-  const hojas = React.useMemo(() => {
-    return actividades.filter(a => {
-      if (!a.esItemHoja) return false;
-      if (hasPWbs) {
-        const wbs = normalize(a.wbs || '');
-        if (!(wbs.startsWith('p.') || wbs.startsWith('p.D'))) return false;
-      }
-      if (isIgnoredFinishDate(a.finish)) return false;
-      return true;
-    });
-  }, [actividades, hasPWbs]);
-
-  const filteredHojas = React.useMemo(() => {
-    let list = hojas;
-
-    if (ganttStatus !== 'all') {
-      const allowedStatuses = ganttStatus.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-      list = list.filter(n => {
-        const rawP = String(n.p6Status || n.status || n.p6 || '').trim().toLowerCase();
-        let cat = 'other';
-        if (rawP === 'completed' || rawP.includes('complet') || rawP.includes('finaliz')) cat = 'completed';
-        else if (rawP === 'in progress' || rawP.includes('progress') || rawP.includes('progreso') || rawP.includes('curso')) cat = 'in progress';
-        else if (rawP === 'not started' || rawP.includes('not start') || rawP.includes('no inic') || rawP.includes('no-inic')) cat = 'not started';
-
-        const matchCat = allowedStatuses.includes(cat);
-        const matchRaw = allowedStatuses.includes(rawP);
-        const matchOther = allowedStatuses.includes('__other__') && cat === 'other';
-        return matchCat || matchRaw || matchOther;
-      });
-    }
-
-    if (ganttFloat !== 'all') {
-      const validFloats = hojas
-        .map(n => n.totalFloat)
-        .filter((f): f is number => f !== null && f !== undefined && !isNaN(Number(f)))
-        .map(f => Number(f));
-      const minFloat = validFloats.length > 0 ? Math.min(...validFloats) : 0;
-      const hasNegativeFloat = minFloat < 0;
-
-      const allowedFloats = ganttFloat.split(',');
-      list = list.filter(n => {
-        const tf = n.totalFloat;
-        return allowedFloats.some(fVal => {
-          if (fVal === 'atrasados') {
-            return !!n.estaAtrasadoCronograma;
-          } else if (fVal === 'criticos') {
-            return !!(n.diasAtrasoMaximo > 30);
-          } else if (fVal === 'criticas' || fVal === '0') {
-            if (tf === null || tf === undefined || isNaN(Number(tf))) return false;
-            const val = Number(tf);
-            return hasNegativeFloat ? val === minFloat : val === 0;
-          } else if (fVal === 'subcriticas' || fVal === 'negativos') {
-            if (tf === null || tf === undefined || isNaN(Number(tf))) return false;
-            const val = Number(tf);
-            return hasNegativeFloat ? (val > minFloat && val < 0) : false;
-          } else if (fVal === 'riesgosas' || fVal === 'lte20' || fVal === 'lte20sub' || fVal === 'lte40sub') {
-            if (tf === null || tf === undefined || isNaN(Number(tf))) return false;
-            const val = Number(tf);
-            return val >= 0 && val <= 20;
-          } else if (fVal === 'lte10') {
-            return tf !== null && tf >= 0 && tf <= 10;
-          } else if (fVal === 'lte50' || fVal === 'lte45') {
-            return tf !== null && tf <= 50;
-          } else if (fVal === 'gt50') {
-            return tf !== null && tf > 50;
-          } else if (fVal === 'sd') {
-            return tf === null;
-          }
-          return false;
-        });
-      });
-    }
-
-    return list;
-  }, [hojas, ganttStatus, ganttFloat]);
+  // Mismas reglas que el filtro del visor de T₃ (`filtroTarjetasGantt.ts`)
+  const hojas = React.useMemo(() => hojasTarjetas(actividades), [actividades]);
+  const filteredHojas = React.useMemo(() => filtrarEstadoHolgura(hojas, ganttStatus, ganttFloat), [hojas, ganttStatus, ganttFloat]);
 
   const total = filteredHojas.length;
 
@@ -210,7 +134,7 @@ export const GanttTipologia: React.FC<GanttTipologiaProps> = ({
           <div 
             id="gantt-tip-all"
             onClick={(e) => handleTipo('all', e)}
-            className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border cursor-pointer text-[9px] select-none ${ganttTipo === 'all' ? 'bg-[#EEECFB] border-[#442dd7]/40 text-[#442dd7] ring-2 ring-offset-1 ring-[#442dd7]' : 'bg-[#F5F8F9] border-[#D5DEE2] hover:bg-[#EEF2F3]'}`}
+            className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border cursor-pointer text-[9px] select-none ${ganttTipo === 'all' ? 'bg-[#FBE9E9] border-[#CD0000]/40 text-[#CD0000] ring-2 ring-offset-1 ring-[#CD0000]' : 'bg-[#F5F8F9] border-[#D5DEE2] hover:bg-[#EEF2F3]'}`}
           >
             <span className="font-semibold text-[#14212A]">Todos</span>
             <span className="font-bold font-mono text-[#14212A]">{total.toLocaleString()}</span>
@@ -223,7 +147,7 @@ export const GanttTipologia: React.FC<GanttTipologiaProps> = ({
                 key={tipo} 
                 id={`gantt-tip-${tipo.replace(/[^a-zA-Z0-9]/g, '-')}`}
                 onClick={(e) => handleTipo(tipo, e)}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg border cursor-pointer text-[9px] select-none ${active ? `${cfg.bg} ${cfg.border} ring-2 ring-offset-1 ring-[#442dd7] shadow-xs` : 'bg-white border-[#D5DEE2] hover:bg-[#F5F8F9]'}`}
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg border cursor-pointer text-[9px] select-none ${active ? `${cfg.bg} ${cfg.border} ring-2 ring-offset-1 ring-[#CD0000] shadow-xs` : 'bg-white border-[#D5DEE2] hover:bg-[#F5F8F9]'}`}
               >
                 <span className={`w-2 h-2 rounded-sm flex-shrink-0 ${cfg.bar}`} />
                 <span className={`font-semibold ${active ? cfg.text : 'text-[#5A6A74]'} truncate max-w-24`}>{lbl}</span>
