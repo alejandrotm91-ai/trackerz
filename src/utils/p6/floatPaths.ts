@@ -21,6 +21,9 @@
  * Con «Ending activity» (o en modo Free Float) solo entran las actividades que conducen a la actividad final.
  */
 import { esLoe, holguraRelacion, holguraTotalRelacion, type ActividadCpm, type Rel } from './cpm';
+import { celda } from './xer';
+import { aMinutos } from './calendario';
+import type { ModeloP6 } from './modelo';
 
 export interface OpcionesFloatPaths {
   /** Total Float (por defecto, como el XER del proyecto) o Free Float. */
@@ -197,4 +200,33 @@ export function embeberHitos(
     l.forEach(([i], j) => out.set(i, [nuevoK.get(k)!, j + 1]));
   }
   return { rutas: out, n: ks.length, embebidos, quitados: pend.length };
+}
+
+/**
+ * Rutas guardadas en el XER (TASK.float_path / float_path_order: las de la última F9 o las que trajo P6), por
+ * índice de TASK → [ruta, orden]; las rutas que son solo de hitos se reparten como al calcular (`embeberHitos`):
+ * cada hito va a la ruta de su predecesora que termina más tarde o, si no tiene ninguna en una ruta, de su sucesora
+ * más temprana. Vacío si el XER no trae rutas.
+ */
+export function rutasGuardadas(m: ModeloP6): Map<number, [number, number]> {
+  const t = m.task, p = m.pred;
+  const crudo = new Map<number, [number, number]>();
+  if (t.idx.float_path === undefined) return crudo;
+  t.filas.forEach((f, i) => { const k = Number(celda(t, f, 'float_path')); if (k) crudo.set(i, [k, Number(celda(t, f, 'float_path_order')) || 0]); });
+  if (!crudo.size) return crudo;
+  const predsDe = new Map<number, number[]>(), succsDe = new Map<number, number[]>();
+  for (const f of p.filas) {
+    const a = m.porId.get(celda(p, f, 'pred_task_id')), b = m.porId.get(celda(p, f, 'task_id'));
+    if (a === undefined || b === undefined) continue;
+    (predsDe.get(b) ?? predsDe.set(b, []).get(b)!).push(a);
+    (succsDe.get(a) ?? succsDe.set(a, []).get(a)!).push(b);
+  }
+  const fecha = (i: number, c: string) => aMinutos(celda(t, t.filas[i], c)) ?? 0;
+  const tipoDe = (i: number) => celda(t, t.filas[i], 'task_type');
+  return embeberHitos(crudo, i => tipoDe(i) === 'TT_Mile' || tipoDe(i) === 'TT_FinMile', (i, enRuta) => {
+    const pr = (predsDe.get(i) ?? []).filter(enRuta).sort((a, b) => fecha(b, 'early_end_date') - fecha(a, 'early_end_date'))[0];
+    if (pr !== undefined) return { j: pr, antes: false };
+    const su = (succsDe.get(i) ?? []).filter(enRuta).sort((a, b) => fecha(a, 'early_start_date') - fecha(b, 'early_start_date'))[0];
+    return su !== undefined ? { j: su, antes: true } : null;
+  }).rutas;
 }

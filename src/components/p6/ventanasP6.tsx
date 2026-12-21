@@ -42,14 +42,22 @@ interface Archivo {
 
 const CLAVE = 'p6.ventanas';
 // ── Agrupación jerárquica de las pestañas de detalle (decisión del 21-dic-2026: por SCAP, de mayor a menor) ──
-type CampoMip = Exclude<CampoAgrupacion, 'macro'> | 'fase';
+type CampoMip = Exclude<CampoAgrupacion, 'macro'> | 'fase' | 'floatPath';
 const CAMPOS_MIP: { k: CampoMip; etq: string }[] = [
   ...CAMPOS_AGRUPACION.filter(c => c.k !== 'macro').map(c => ({ k: c.k as CampoMip, etq: c.etq })),
   { k: 'fase', etq: 'Phase' },
+  { k: 'floatPath', etq: 'Float Path (N)' },
 ];
 const etqCampo = (k: CampoMip) => CAMPOS_MIP.find(c => c.k === k)?.etq ?? k;
 const FASE_TXT: Record<string, string> = { procura: 'Procurement', flete: 'Freight', montaje: 'Installation', construccion: 'Construction' };
 const MAX_NIVELES = 4;
+/** Valor de un campo de agrupación para una actividad de la ventana (Float Path = la ruta de N). */
+const valorCampo = (w: Ventana, codigo: string, nombre: string, k: CampoMip): string =>
+  k === 'fase' ? FASE_TXT[faseDe(nombre)] ?? ''
+    : k === 'floatPath' ? (w.fp?.[codigo] ? String(w.fp[codigo][0]) : '')
+      : w.clasif?.[codigo]?.[k] ?? '';
+/** Celda «Float Path» de N: ruta y, en el tooltip, su orden. */
+const textoFp = (w: Ventana, codigo: string) => { const r = w.fp?.[codigo]; return r ? `${r[0]}` : ''; };
 /** Colores de las bandas por nivel (escala azul marino de T₃). */
 const BANDA = [
   { bg: '#C9CDEB', fg: '#1E1B4B' },
@@ -71,7 +79,7 @@ function arbol<T>(items: T[], niveles: CampoMip[], val: (t: T, k: CampoMip) => s
     const key = `${prefijo}|${k}:${v}`;
     return { key, campo: k, valor: v || `(no ${etqCampo(k)})`, vacio: !v, nivel, items: ts, hijos: arbol(ts, niveles, val, peso, desc, key, nivel + 1), peso: peso(ts) };
   });
-  return nodos.sort((a, b) => Number(a.vacio) - Number(b.vacio) || (desc ? b.peso - a.peso : a.peso - b.peso) || a.valor.localeCompare(b.valor));
+  return nodos.sort((a, b) => Number(a.vacio) - Number(b.vacio) || (desc ? b.peso - a.peso : a.peso - b.peso) || a.valor.localeCompare(b.valor, undefined, { numeric: true }));
 }
 
 interface Ajustes { seguimiento: string; hitos: string; soloRuta: boolean; concurrencia: boolean; niveles: CampoMip[]; desc: boolean }
@@ -201,19 +209,22 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     // Una columna por nivel de agrupación (p. ej. SCAP) para filtrar en Excel
     const nivelesX = aj.niveles;
     const etqNiv = nivelesX.map(etqCampo);
-    const valNiv = (w: Ventana, codigo: string, nombre: string) => nivelesX.map(k => (k === 'fase' ? FASE_TXT[faseDe(nombre)] ?? '' : w.clasif?.[codigo]?.[k] ?? '') || null);
+    const valNiv = (w: Ventana, codigo: string, nombre: string) => nivelesX.map(k => valorCampo(w, codigo, nombre, k) || null);
+    const fpX = (w: Ventana, codigo: string | undefined) => (codigo && w.fp?.[codigo] ? w.fp[codigo][0] : null);
+    const fpOrdX = (w: Ventana, codigo: string | undefined) => (codigo && w.fp?.[codigo] ? w.fp[codigo][1] : null);
     // Summary
     const ws = wb.addWorksheet('Summary', { views: [{ state: 'frozen', ySplit: 3, xSplit: 3 }] });
     ws.getCell('A1').value = `Window Analysis · AACE RP 29R-03 MIP 3.4 (Contemporaneous Split) · ${[...new Set(usados.map(h => h.nombreProyecto))].join(' / ')} · tracking: ${seg} · ${usados.length} updates · calendar days, + = delay`;
     ws.getCell('A1').font = { bold: true, color: { argb: NAVY } };
     ws.getCell('A2').value = 'Progress = half-step H − N (N with only the progress of N+1, at the data date of N+1) · Revisions = N+1 − H (non-progress changes) · Progress + Revisions = Total';
     ws.getCell('A2').font = { italic: true, color: { argb: 'FF5A6A74' } };
-    const colsS = ['Window', 'N data date', 'N+1 data date', 'Period (d)', 'Finish N', 'Finish H (half-step)', 'Finish N+1', 'Progress (d)', 'Revisions (d)', 'Total (d)', 'Cumulative (d)', 'Progress (work d)', 'Revisions (work d)', 'Revisions (n)', 'Revisions on LP / near-critical', 'Nuisances (n)', 'Starts', 'Finishes', 'Delay chains (n)', 'Chains delaying alone (n)', 'Explained by chains (d)', 'Concurrent (d)', 'Dominant chain only (d)', 'Checks', 'N file', 'N+1 file'];
+    const colsS = ['Window', 'N data date', 'N+1 data date', 'Period (d)', 'Finish N', 'Finish H (half-step)', 'Finish N+1', 'Progress (d)', 'Revisions (d)', 'Total (d)', 'Cumulative (d)', 'Progress (work d)', 'Revisions (work d)', 'Revisions (n)', 'Revisions on LP / near-critical', 'Nuisances (n)', 'Starts', 'Finishes', 'Delay chains (n)', 'Chains delaying alone (n)', 'Explained by chains (d)', 'Concurrent (d)', 'Dominant chain only (d)', 'Float paths of N', 'Checks', 'N file', 'N+1 file'];
     cabecera(ws, 3, colsS);
     ventanas.forEach((w, k) => {
       const r = ws.addRow([w.n, fecha(w.a.fechaDatos), fecha(w.b.fechaDatos), w.diasPeriodo, fecha(w.finN), fecha(w.finH), fecha(w.finN1), w.dAvance, w.dRevision, w.dTotal, acumulados[k], w.dAvanceLab, w.dRevisionLab,
         w.revisiones.length, w.revisiones.filter(x => x.ruta).length, w.molestias.length, w.avance.inicios, w.avance.fines,
         w.concurrencia?.cadenas.length ?? null, w.concurrencia ? w.concurrencia.cadenas.filter(c => c.propio > 0).length : null, w.concurrencia?.explicado ?? null, w.concurrencia?.concurrentes ?? null, w.concurrencia?.solo ?? null,
+        w.fpN ? `${w.fpN.rutas} paths · ${w.fpN.acts} activities · ${w.fpN.origen === 'XER' ? 'from the XER' : 'calculated by T3'}` : null,
         w.avisos.join(' | ') || null, w.a.archivo, w.b.archivo]);
       [8, 9, 10, 11].forEach(c => rojoVerde(r.getCell(c), r.getCell(c).value as number));
     });
@@ -225,37 +236,37 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     [8, 9, 18, 12, 18, 18, 11, 11, 11, 11, 13, 12, 12, 11, 14, 11, 8, 8, 11, 12, 12, 11, 12, 60, 28, 28].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     // Progress
     const wp = wb.addWorksheet('Progress', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
-    cabecera(wp, 1, ['Window', 'N data date', 'Activity ID', 'Activity Name', 'Path in N', 'Longest path in H', 'Status N', 'Status N+1', 'Start N', 'Finish N', 'Start H', 'Finish H', 'Start var. (d)', 'Finish var. (d)', 'TF N (d)', 'TF H (d)', ...etqNiv]);
+    cabecera(wp, 1, ['Window', 'N data date', 'Activity ID', 'Activity Name', 'Path in N', 'Longest path in H', 'Float Path (N)', 'Float Path order (N)', 'Status N', 'Status N+1', 'Start N', 'Finish N', 'Start H', 'Finish H', 'Start var. (d)', 'Finish var. (d)', 'TF N (d)', 'TF H (d)', ...etqNiv]);
     for (const w of ventanas) for (const f of w.filasAvance) {
-      const r = wp.addRow([w.n, fecha(w.a.fechaDatos), f.codigo, f.nombre, f.ruta === 'LP' ? 'Longest path' : 'Near-critical', f.lpH ? 'Yes' : null, est(f.estadoN), est(f.estadoN1), fecha(f.inicioN), fecha(f.finN), fecha(f.inicioH), fecha(f.finH), f.dInicio, f.dFin, f.tfN, f.tfH, ...valNiv(w, f.codigo, f.nombre)]);
+      const r = wp.addRow([w.n, fecha(w.a.fechaDatos), f.codigo, f.nombre, f.ruta === 'LP' ? 'Longest path' : 'Near-critical', f.lpH ? 'Yes' : null, fpX(w, f.codigo), fpOrdX(w, f.codigo), est(f.estadoN), est(f.estadoN1), fecha(f.inicioN), fecha(f.finN), fecha(f.inicioH), fecha(f.finH), f.dInicio, f.dFin, f.tfN, f.tfH, ...valNiv(w, f.codigo, f.nombre)]);
       rojoVerde(r.getCell(13), f.dInicio); rojoVerde(r.getCell(14), f.dFin);
     }
     [2, 9, 10, 11, 12].forEach(c => { wp.getColumn(c).numFmt = 'dd-mmm-yy'; });
-    [8, 11, 18, 50, 13, 10, 12, 12, 11, 11, 11, 11, 10, 10, 8, 8, ...etqNiv.map(() => 20)].forEach((w, k) => { wp.getColumn(k + 1).width = w; });
+    [8, 11, 18, 50, 13, 10, 10, 10, 12, 12, 11, 11, 11, 11, 10, 10, 8, 8, ...etqNiv.map(() => 20)].forEach((w, k) => { wp.getColumn(k + 1).width = w; });
     // Concurrency (fase 1: cadenas de retraso y prueba but-for; sin responsables)
     if (ventanas.some(w => w.concurrencia)) {
       const wc = wb.addWorksheet('Concurrency', { views: [{ state: 'frozen', ySplit: 2, xSplit: 4 }] });
       wc.getCell('A1').value = 'Delay chains: critical / near-critical activities of N that did not progress as N planned by the data date of N+1, joined by logic · Own delay (but-for) = tracking finish with only this chain as it was and the others cured − tracking finish with all cured · No responsibility assigned';
       wc.getCell('A1').font = { italic: true, color: { argb: 'FF5A6A74' } };
-      cabecera(wc, 2, ['Window', 'N+1 data date', 'Chain', 'Own delay (d)', 'Concurrent with chains', 'Activity ID', 'Activity Name', 'Path in N', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var. (d)', 'Subcontractor', ...etqNiv]);
+      cabecera(wc, 2, ['Window', 'N+1 data date', 'Chain', 'Own delay (d)', 'Concurrent with chains', 'Activity ID', 'Activity Name', 'Path in N', 'Float Path (N)', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var. (d)', 'Subcontractor', ...etqNiv]);
       for (const w of ventanas) for (const c of w.concurrencia?.cadenas ?? []) for (const a of c.acts) {
-        const r = wc.addRow([w.n, fecha(w.b.fechaDatos), c.k, c.propio, c.concurre.join(', ') || null, a.codigo, a.nombre, a.ruta === 'LP' ? 'Longest path' : 'Near-critical', a.deficit, fecha(a.desde), fecha(a.finN), fecha(a.finH), a.dFin, a.subc || null, ...valNiv(w, a.codigo, a.nombre)]);
+        const r = wc.addRow([w.n, fecha(w.b.fechaDatos), c.k, c.propio, c.concurre.join(', ') || null, a.codigo, a.nombre, a.ruta === 'LP' ? 'Longest path' : 'Near-critical', fpX(w, a.codigo), a.deficit, fecha(a.desde), fecha(a.finN), fecha(a.finH), a.dFin, a.subc || null, ...valNiv(w, a.codigo, a.nombre)]);
         rojoVerde(r.getCell(4), c.propio); rojoVerde(r.getCell(13), a.dFin);
         if (c.concurre.length) r.getCell(5).font = { bold: true, color: { argb: 'FFB30000' } };
       }
       [2, 10, 11, 12].forEach(c => { wc.getColumn(c).numFmt = 'dd-mmm-yy'; });
-      [8, 11, 7, 10, 14, 18, 50, 13, 40, 12, 11, 11, 10, 18, ...etqNiv.map(() => 20)].forEach((w, k) => { wc.getColumn(k + 1).width = w; });
+      [8, 11, 7, 10, 14, 18, 50, 13, 10, 40, 12, 11, 11, 10, 18, ...etqNiv.map(() => 20)].forEach((w, k) => { wc.getColumn(k + 1).width = w; });
     }
     // Revisions
     const wr = wb.addWorksheet('Revisions', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
-    cabecera(wr, 1, ['Window', 'N+1 data date', 'Type', 'Predecessor', 'Activity ID (successor)', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path (H / N+1)', ...etqNiv]);
+    cabecera(wr, 1, ['Window', 'N+1 data date', 'Type', 'Predecessor', 'Activity ID (successor)', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path (H / N+1)', 'Float Path (N)', ...etqNiv]);
     const nombreTipo = new Map(TIPOS_REVISION.map(t => [t.id, t.nombre]));
     for (const w of ventanas) for (const x of w.revisiones) {
-      const r = wr.addRow([w.n, fecha(w.b.fechaDatos), nombreTipo.get(x.tipo), x.pred || null, x.codigo, x.nombre, x.antes || null, x.despues || null, x.ruta === 'LP' ? 'Longest path' : x.ruta === 'NC' ? 'Near-critical' : null, ...valNiv(w, x.codigo, x.nombre).map((y, j) => y ?? (x.pred && nivelesX[j] !== 'fase' ? w.clasif?.[x.pred]?.[nivelesX[j] as Exclude<CampoMip, 'fase'>] ?? null : null))]);
+      const r = wr.addRow([w.n, fecha(w.b.fechaDatos), nombreTipo.get(x.tipo), x.pred || null, x.codigo, x.nombre, x.antes || null, x.despues || null, x.ruta === 'LP' ? 'Longest path' : x.ruta === 'NC' ? 'Near-critical' : null, fpX(w, x.codigo) ?? fpX(w, x.pred), ...valNiv(w, x.codigo, x.nombre).map((y, j) => y ?? (x.pred && nivelesX[j] !== 'fase' ? valorCampo(w, x.pred, '', nivelesX[j]) || null : null))]);
       if (x.ruta === 'LP') r.getCell(9).font = { bold: true, color: { argb: 'FFB30000' } };
     }
     wr.getColumn(2).numFmt = 'dd-mmm-yy';
-    [8, 11, 34, 18, 18, 50, 24, 24, 14, ...etqNiv.map(() => 20)].forEach((w, k) => { wr.getColumn(k + 1).width = w; });
+    [8, 11, 34, 18, 18, 50, 24, 24, 14, 10, ...etqNiv.map(() => 20)].forEach((w, k) => { wr.getColumn(k + 1).width = w; });
     // Nuisances
     const wn = wb.addWorksheet('Nuisances', { views: [{ state: 'frozen', ySplit: 1 }] });
     cabecera(wn, 1, ['Window', 'N+1 data date', 'Type', 'Activity ID / option', 'Activity Name', 'Before (N)', 'After (N+1)']);
@@ -330,8 +341,11 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   const codigo = (c: string) => <button onClick={() => onIr(c)} className="text-[#312E81] font-semibold hover:underline cursor-pointer" title={`${c} · go to the activity in the open schedule`}>{c}</button>;
   const etiquetaRuta = (r: string) => (r === 'LP' ? <span className="px-1 rounded bg-[#FDE2E2] text-[#B30000] font-semibold">LP</span> : r === 'NC' ? <span className="px-1 rounded bg-[#FEF3C7] text-[#92400E]">near</span> : null);
 
-  const valorDe = (w: Ventana, codigo: string, nombre: string, k: CampoMip) =>
-    (k === 'fase' ? FASE_TXT[faseDe(nombre)] ?? '' : w.clasif?.[codigo]?.[k] ?? '');
+  const valorDe = valorCampo;
+  const celdaFp = (w: Ventana, codigo: string | undefined) => {
+    const r = codigo ? w.fp?.[codigo] : undefined;
+    return <td className={`${td} text-right ${r && r[0] === 1 ? 'text-[#B30000] font-semibold' : ''}`} data-mip-fp={r ? r[0] : undefined} title={r ? `Float Path ${r[0]} of N · order ${r[1]}` : 'Not in a float path of N'}>{codigo ? textoFp(w, codigo) : ''}</td>;
+  };
   /** En relaciones, el de la sucesora o, si no tiene (p. ej. un hito), el de la predecesora. */
   const valorRev = (w: Ventana, r: Revision, k: CampoMip) => valorDe(w, r.codigo, r.nombre, k) || (r.pred && k !== 'fase' ? valorDe(w, r.pred, '', k) : '');
   const niveles = aj.niveles;
@@ -420,6 +434,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               <td className={td} style={{ paddingLeft: sangria(nivel) + 10 }}>{codigo(a.codigo)}</td>
               <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={a.nombre}>{a.nombre}</td>
               <td className={td}>{etiquetaRuta(a.ruta)}</td>
+              {celdaFp(w, a.codigo)}
               <td className={td}>{a.deficit}</td>
               <td className={`${td} text-right`}>{fFecha(a.desde)}</td>
               <td className={`${td} text-right`}>{fFecha(a.finN)}</td>
@@ -452,7 +467,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               return (
                 <React.Fragment key={key}>
                   <tr data-mip-cadena={ch.k} onClick={() => alternar(key)} className="cursor-pointer bg-white hover:bg-[#F7F8FC] border-l-2 border-[#312E81]">
-                    <td colSpan={4} className={`${td} font-semibold text-[#312E81]`} style={{ paddingLeft: sangria(nivel) }}>
+                    <td colSpan={5} className={`${td} font-semibold text-[#312E81]`} style={{ paddingLeft: sangria(nivel) }}>
                       {chevron(ab)} Chain {ch.k} · {ch.acts.length} activit{ch.acts.length === 1 ? 'y' : 'ies'}{l.length < ch.acts.length ? ` (${l.length} here)` : ''} · since {fFecha(ch.desde)}
                       <span className={`ml-2 ${colVar(ch.propio)}`}>own delay {fVar(ch.propio)} d</span>
                       {ch.concurre.length ? <span className="ml-2 px-1 rounded bg-[#FDE2E2] text-[#B30000]">concurrent with chain{ch.concurre.length === 1 ? '' : 's'} {ch.concurre.join(', ')}</span> : null}
@@ -475,7 +490,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
             return (
               <React.Fragment key={nd.key}>
                 <tr data-mip-grupo={nd.valor} data-mip-grupo-campo={nd.campo} data-mip-grupo-nivel={nd.nivel} onClick={() => alternar(nd.key)} className="cursor-pointer hover:brightness-95" style={{ background: col.bg, color: col.fg }}>
-                  <td colSpan={4} className={`${td} font-semibold`} style={{ paddingLeft: sangria(nd.nivel) }}>
+                  <td colSpan={5} className={`${td} font-semibold`} style={{ paddingLeft: sangria(nd.nivel) }}>
                     {chevron(ab)} <span className="font-normal opacity-70">{etqCampo(nd.campo)}:</span> <span className={nd.vacio ? 'italic font-normal' : ''}>{nd.valor}</span> · {nd.items.length}{extra(nd)}
                   </td>
                   {resumenC(nd.items.map(i => i.a))}
@@ -486,10 +501,10 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
           });
           return (
             <table className="w-full border-collapse">
-              <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var.', 'SCAP', 'Subcontractor'].map(x => <th key={x} className={th}>{x}</th>)}</tr></thead>
+              <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'FP N', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var.', 'SCAP', 'Subcontractor'].map(x => <th key={x} className={th}>{x}</th>)}</tr></thead>
               <tbody>
                 {niveles.length ? pintarC(nodos) : hojas(items, 0, `cc${w.n}`)}
-                {!c.cadenas.length && <tr><td colSpan={10} className={`${td} text-[#5A6A74]`}>No critical or near-critical activity fell behind what N planned for the period.</td></tr>}
+                {!c.cadenas.length && <tr><td colSpan={11} className={`${td} text-[#5A6A74]`}>No critical or near-critical activity fell behind what N planned for the period.</td></tr>}
               </tbody>
             </table>
           );
@@ -536,6 +551,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                 <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={f.nombre}>{f.nombre}</td>
                 <td className={td}>{etiquetaRuta(f.ruta)}</td>
                 <td className={td}>{f.lpH ? etiquetaRuta('LP') : ''}</td>
+                {celdaFp(v, f.codigo)}
                 <td className={td}>{est(f.estadoN)} → {est(f.estadoN1)}</td>
                 <td className={`${td} text-right`}>{fFecha(f.inicioN)}</td>
                 <td className={`${td} text-right`}>{fFecha(f.inicioH)}</td>
@@ -557,7 +573,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               const iN = minDe(fs.map(f => f.inicioN)), iH = minDe(fs.map(f => f.inicioH)), fN = maxF(fs.map(f => f.finN)), fH = maxF(fs.map(f => f.finH));
               const eN = estadoBanda(fs.map(f => f.estadoN)), e1 = estadoBanda(fs.map(f => f.estadoN1));
               return {
-                span: 4,
+                span: 5,
                 celdas: <>
                   <td className={`${td} font-semibold`} data-mip-grupo-estado title={`N: ${cuentaEstados(fs.map(f => f.estadoN))}\nN+1: ${cuentaEstados(fs.map(f => f.estadoN1))}`}>{est(eN)} → {est(e1)}</td>
                   <td className={`${td} text-right font-semibold`} title="Earliest start in N">{fFecha(iN)}</td>
@@ -573,8 +589,8 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
             };
             return (
               <table className="w-full border-collapse">
-                <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'LP in H', 'Status N → N+1', 'Start N', 'Start H', 'Start var.', 'Finish N', 'Finish H', 'Finish var.', 'TF N', 'TF H'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
-                <tbody>{niveles.length ? pintar(nodos, 13, extra, hojas, 0, resumenAv) : hojas(v.filasAvance, 0)}</tbody>
+                <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'LP in H', 'FP N', 'Status N → N+1', 'Start N', 'Start H', 'Start var.', 'Finish N', 'Finish H', 'Finish var.', 'TF N', 'TF H'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
+                <tbody>{niveles.length ? pintar(nodos, 14, extra, hojas, 0, resumenAv) : hojas(v.filasAvance, 0)}</tbody>
               </table>
             );
           })()}
@@ -589,6 +605,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                 <td className={td}>{r.antes}</td>
                 <td className={td}>{r.despues}</td>
                 <td className={td}>{etiquetaRuta(r.ruta)}</td>
+                {celdaFp(v, v.fp?.[r.codigo] ? r.codigo : r.pred)}
               </tr>
             );
             const rango = (r: Revision) => (r.ruta === 'LP' ? 2 : r.ruta === 'NC' ? 1 : 0);
@@ -601,7 +618,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               .sort((a, b) => (aj.desc ? pesoRev(b.l) - pesoRev(a.l) : pesoRev(a.l) - pesoRev(b.l)));
             return (
               <table className="w-full border-collapse">
-                <thead><tr>{['Activity ID / Predecessor', 'Successor', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
+                <thead><tr>{['Activity ID / Predecessor', 'Successor', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path', 'FP N'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
                 <tbody>
                   {tipos.map(({ t, l }) => {
                     const ab = tiposAbiertos.has(t.id);
@@ -611,17 +628,17 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                       <React.Fragment key={t.id}>
                         <tr data-mip-tipo={t.id} onClick={() => setTiposAbiertos(s => { const n = new Set(s); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n; })}
                           className="cursor-pointer bg-[#312E81] text-white hover:bg-[#1E1B4B]">
-                          <td colSpan={6} className={`${td} font-semibold`}>
+                          <td colSpan={7} className={`${td} font-semibold`}>
                             {chevron(ab)} {t.nombre} · {l.length}
                             {enLp ? <span className="ml-2 text-[#FCA5A5]">{enLp} on longest path</span> : null}
                             {nc ? <span className="ml-2 text-[#FDE68A]">{nc} near-critical</span> : null}
                           </td>
                         </tr>
-                        {ab && (niveles.length ? pintar(nodos, 6, extra, hojas, 1) : hojas(l, 1))}
+                        {ab && (niveles.length ? pintar(nodos, 7, extra, hojas, 1) : hojas(l, 1))}
                       </React.Fragment>
                     );
                   })}
-                  {!revs.length && <tr><td colSpan={6} className={`${td} text-[#5A6A74]`}>No revisions{aj.soloRuta ? ' on the longest path or near-critical' : ''}.</td></tr>}
+                  {!revs.length && <tr><td colSpan={7} className={`${td} text-[#5A6A74]`}>No revisions{aj.soloRuta ? ' on the longest path or near-critical' : ''}.</td></tr>}
                 </tbody>
               </table>
             );
@@ -807,7 +824,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                 </div>
                 <div id="p6-mip-ventanas" className={`overflow-auto ${v ? 'max-h-[32%]' : 'flex-1'}`}>
                   <table className="w-full border-collapse">
-                    <thead><tr>{['Window', 'N data date', 'N+1 data date', 'Days', 'Finish N', 'Finish H', 'Finish N+1', 'Progress', 'Revisions', 'Total', 'Cumulative', 'Chains', 'Concurrent', 'Revisions (LP)', 'Nuisances', 'Checks'].map(c => <th key={c} className={`${th} ${c === 'Window' || c.includes('date') ? '' : 'text-right'}`}>{c}</th>)}</tr></thead>
+                    <thead><tr>{['Window', 'N data date', 'N+1 data date', 'Days', 'Finish N', 'Finish H', 'Finish N+1', 'Progress', 'Revisions', 'Total', 'Cumulative', 'Chains', 'Concurrent', 'Float paths N', 'Revisions (LP)', 'Nuisances', 'Checks'].map(c => <th key={c} className={`${th} ${c === 'Window' || c.includes('date') ? '' : 'text-right'}`}>{c}</th>)}</tr></thead>
                     <tbody>
                       {ventanas.map((w, k) => (
                         <tr key={k} data-mip-ventana={w.n} onClick={() => setSel(k)} className={`cursor-pointer ${sel === k ? 'bg-[#EEF0FB] font-semibold' : 'hover:bg-[#F7F8FC]'}`}>
@@ -826,6 +843,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                             {w.concurrencia ? <>{w.concurrencia.cadenas.length}{w.concurrencia.cadenas.some(c => c.propio > 0) ? ` (${w.concurrencia.cadenas.filter(c => c.propio > 0).length})` : ''}</> : '—'}
                           </td>
                           <td className={`${td} text-right ${w.concurrencia?.concurrentes ? 'text-[#B30000] font-semibold' : ''}`}>{w.concurrencia ? (w.concurrencia.concurrentes ? `${w.concurrencia.concurrentes}` : '0') : '—'}</td>
+                          <td className={`${td} text-right`} data-mip-fp-ventana={w.n} title={w.fpN ? `${w.fpN.rutas} float paths of N with ${w.fpN.acts} activities, ${w.fpN.origen === 'XER' ? 'stored in the XER of N (P6 or the last F9)' : 'calculated by T₃ (the XER of N has none)'}` : ''}>{w.fpN ? `${w.fpN.rutas} · ${w.fpN.origen}` : '—'}</td>
                           <td className={`${td} text-right`}>{w.revisiones.length} ({w.revisiones.filter(r => r.ruta === 'LP').length})</td>
                           <td className={`${td} text-right`}>{w.molestias.length}</td>
                           <td className={`${td} text-right ${w.avisos.length ? 'text-[#92400E]' : 'text-[#15803D]'}`} title={w.avisos.join('\n')}>{w.avisos.length ? `⚠ ${w.avisos.length}` : '✓'}</td>
@@ -836,7 +854,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                         <td className={`${td} text-right`}>{fFecha(tot.finPrimero)}</td><td className={td} /><td className={`${td} text-right`}>{fFecha(tot.finUltimo)}</td>
                         <td className={`${td} text-right ${colVar(tot.avance)}`}>{fVar(tot.avance)}</td><td className={`${td} text-right ${colVar(tot.revision)}`}>{fVar(tot.revision)}</td><td className={`${td} text-right ${colVar(tot.total)}`}>{fVar(tot.total)}</td>
                         <td className={td} /><td className={`${td} text-right ${tot.concurrentes ? 'text-[#B30000]' : ''}`}>{ventanas.some(w => w.concurrencia) ? tot.concurrentes : ''}</td>
-                        <td colSpan={3} className={td} />
+                        <td colSpan={4} className={td} />
                       </tr>
                     </tbody>
                   </table>

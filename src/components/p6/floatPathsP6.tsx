@@ -11,7 +11,7 @@ import { celda } from '../../utils/p6/xer';
 import type { ModeloP6 } from '../../utils/p6/modelo';
 import { aMinutos } from '../../utils/p6/calendario';
 import { opcionesFloatPaths, listaWbs } from '../../utils/p6/edicion';
-import { embeberHitos } from '../../utils/p6/floatPaths';
+import { rutasGuardadas } from '../../utils/p6/floatPaths';
 import { clasificacionXer, CAMPOS_AGRUPACION, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import { faseDe } from '../../utils/p6/uso';
 
@@ -43,25 +43,8 @@ interface Ruta {
 
 export function rutasDeXer(m: ModeloP6): Ruta[] {
   const t = m.task, p = m.pred;
-  // Rutas tal como vienen en el XER; las que son solo de hitos se reparten (como al calcular, `embeberHitos`): cada hito
-  // va a la ruta de su predecesora que termina más tarde o, si no tiene ninguna en una ruta, de su sucesora más temprana
-  const crudo = new Map<number, [number, number]>();
-  t.filas.forEach((f, i) => { const k = Number(celda(t, f, 'float_path')); if (k) crudo.set(i, [k, Number(celda(t, f, 'float_path_order')) || 0]); });
-  const predsDe = new Map<number, number[]>(), succsDe = new Map<number, number[]>();
-  for (const f of p.filas) {
-    const a = m.porId.get(celda(p, f, 'pred_task_id')), b = m.porId.get(celda(p, f, 'task_id'));
-    if (a === undefined || b === undefined) continue;
-    (predsDe.get(b) ?? predsDe.set(b, []).get(b)!).push(a);
-    (succsDe.get(a) ?? succsDe.set(a, []).get(a)!).push(b);
-  }
-  const fecha = (i: number, c: string) => aMinutos(celda(t, t.filas[i], c)) ?? 0;
-  const tipoDe = (i: number) => celda(t, t.filas[i], 'task_type');
-  const { rutas: asignadas } = embeberHitos(crudo, i => tipoDe(i) === 'TT_Mile' || tipoDe(i) === 'TT_FinMile', (i, enRuta) => {
-    const pr = (predsDe.get(i) ?? []).filter(enRuta).sort((a, b) => fecha(b, 'early_end_date') - fecha(a, 'early_end_date'))[0];
-    if (pr !== undefined) return { j: pr, antes: false };
-    const su = (succsDe.get(i) ?? []).filter(enRuta).sort((a, b) => fecha(a, 'early_start_date') - fecha(b, 'early_start_date'))[0];
-    return su !== undefined ? { j: su, antes: true } : null;
-  });
+  // Rutas tal como vienen en el XER, con los hitos repartidos (`rutasGuardadas`)
+  const asignadas = rutasGuardadas(m);
   const porK = new Map<number, ActFp[]>();
   t.filas.forEach((f, i) => {
     const kr = asignadas.get(i);

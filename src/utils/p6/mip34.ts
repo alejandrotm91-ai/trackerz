@@ -14,6 +14,8 @@ import { Calendario, aMinutos, type Minutos } from './calendario';
 import { programar, rutaMasLarga, esLoe, type ActividadCpm, type Rel } from './cpm';
 import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } from './modelo';
 import { clasificacionXer, type Clasificacion } from './vistaEjecucion';
+import { calcularFloatPaths, rutasGuardadas } from './floatPaths';
+import { opcionesFloatPaths } from './edicion';
 import { celda, type TablaXer, type Xer } from './xer';
 
 const DIA = 1440;
@@ -485,6 +487,14 @@ export interface Ventana {
    * (Progress, Revisions, Delay chains), por Activity ID; la de N+1 o, si se borró, la de N. Para agruparlas.
    */
   clasif: Record<string, Clasificacion>;
+  /**
+   * Float Path de N (Multiple Float Paths) de las actividades que salen en la ventana, por Activity ID: las rutas que
+   * trae el XER de N (las de P6 o de la última F9) o, si no trae, las que calcula T₃ con el mismo motor (decisión del
+   * 21-dic-2026, para agrupar también por Float Path).
+   */
+  fp: Record<string, [number, number]>;
+  /** De dónde salen las rutas de N, cuántas y cuántas actividades tienen ruta. */
+  fpN: { origen: 'XER' | 'T₃'; rutas: number; acts: number };
   a: HuellaXer;
   b: HuellaXer;
   /** Días calendario entre las dos fechas de datos. */
@@ -584,16 +594,37 @@ export function analizarVentana(n: number, xN: Xer, pN: Programa, hN: HuellaXer,
   const cN = clasificacionXer(xN), c1 = clasificacionXer(xN1);
   const clasif: Record<string, Clasificacion> = {};
   const poner = (cod: string | undefined) => { if (cod && !clasif[cod]) { const c = c1.get(cod) ?? cN.get(cod); if (c) clasif[cod] = c; } };
-  filasAvance.forEach(f => poner(f.codigo));
+  const fpN = floatPathsDe(pN);
+  const fp: Record<string, [number, number]> = {};
+  const ponerFp = (cod: string | undefined) => { if (cod && !fp[cod]) { const i = pN.porCodigo.get(cod); const r = i === undefined ? undefined : fpN.rutas.get(i); if (r) fp[cod] = r; } };
+  filasAvance.forEach(f => { poner(f.codigo); ponerFp(f.codigo); });
+  revisiones.forEach(r => { ponerFp(r.codigo); ponerFp(r.pred); });
+  concurrencia?.cadenas.forEach(c => c.acts.forEach(a => ponerFp(a.codigo)));
   revisiones.forEach(r => { poner(r.codigo); poner(r.pred); });
   concurrencia?.cadenas.forEach(c => c.acts.forEach(a => poner(a.codigo)));
   return {
-    n, clasif, a: hN, b: h1, diasPeriodo, finN, finH, finN1, dAvance, dRevision, dTotal,
+    n, clasif, fp, fpN: { origen: fpN.origen, rutas: fpN.n, acts: fpN.rutas.size }, a: hN, b: h1, diasPeriodo, finN, finH, finN1, dAvance, dRevision, dTotal,
     dAvanceLab: lab(finN, finH), dRevisionLab: lab(finH, finN1),
     hitos, avance: hs.avance, filasAvance, revisiones, molestias: [...hs.molestias, ...molestias], avisos,
     motorN: pN.motor, motorN1: p1.motor, lpN: pN.lp.size, lpH: H.lp.size, lpN1: p1.lp.size,
     concurrencia,
   };
+}
+
+/**
+ * Float paths de un programa: los que trae su XER o, si no trae ninguno, los que calcula T₃ (con las opciones de
+ * SCHEDOPTIONS si están activas, como mucho 100 rutas; si no, Total Float y 10 rutas).
+ */
+export function floatPathsDe(p: Programa): { origen: 'XER' | 'T₃'; rutas: Map<number, [number, number]>; n: number } {
+  const g = rutasGuardadas(p.m);
+  if (g.size) return { origen: 'XER', rutas: g, n: new Set([...g.values()].map(r => r[0])).size };
+  const op = opcionesFloatPaths(p.m);
+  const t = p.m.task;
+  const r = calcularFloatPaths(p.acts, p.rels, i => celda(t, t.filas[i], 'task_code'), {
+    modo: op.activo ? op.modo : 'total', max: op.activo ? Math.min(op.max, 100) : 10,
+    final: op.activo && op.final ? (p.m.porId.get(op.final) ?? null) : null,
+  });
+  return { origen: 'T₃', rutas: r.rutas, n: r.n };
 }
 
 // ── Concurrencia: cadenas de retraso y prueba but-for (fase 1, sin responsables) ─────────────────
