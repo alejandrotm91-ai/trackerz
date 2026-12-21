@@ -1,0 +1,555 @@
+/**
+ * Ventana «Window Analysis · MIP 3.4» de T₃ (decisión del 21-dic-2026; AACE RP 29R-03, Observational / Dynamic /
+ * Contemporaneous Split). El usuario sube sus XER de actualización (no se guardan: se procesan en el navegador
+ * de dos en dos) y, por cada período N → N+1, se arma el half-step H (N con solo el avance de N+1) y se separa
+ * el movimiento del fin en avance (H − N) y revisiones (N+1 − H). Solo consulta: no cambia el cronograma.
+ */
+import React from 'react';
+import { ChevronDown, ChevronRight, Download, FileUp, Play, Square, SplitSquareHorizontal, Trash2, X } from 'lucide-react';
+import type { ModeloP6 } from '../../utils/p6/modelo';
+import { codificarXer, decodificarXer, escribirXer, leerXer } from '../../utils/p6/xer';
+import {
+  analizarCadena, huellaDe, huellaTexto, sha256, totalCadena, TIPOS_MOLESTIA, TIPOS_REVISION,
+  type FuenteXer, type HuellaXer, type Ventana,
+} from '../../utils/p6/mip34';
+
+const MES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fFecha = (t: number | null | undefined) => {
+  if (t == null) return '';
+  const d = new Date(t * 60000);
+  return `${String(d.getUTCDate()).padStart(2, '0')}-${MES[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(2)}`;
+};
+const fFechaHora = (t: number | null | undefined) => {
+  if (t == null) return '';
+  const d = new Date(t * 60000);
+  return `${fFecha(t)} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+};
+/** Variación en días con signo (+ = retraso). */
+const fVar = (x: number | null | undefined) => (x == null ? '' : x === 0 ? '0' : `${x > 0 ? '+' : '−'}${Math.abs(x)}`);
+const colVar = (x: number | null | undefined) => (x == null || x === 0 ? 'text-[#14212A]' : x > 0 ? 'text-[#B30000]' : 'text-[#15803D]');
+const ESTADO: Record<string, string> = { NotStart: 'Not Started', Active: 'In Progress', Complete: 'Completed' };
+const est = (s: string) => ESTADO[s] ?? s;
+
+interface Archivo {
+  id: string;
+  /** null = el cronograma abierto en T₃. */
+  file: File | null;
+  huella: HuellaXer | null;
+  error?: string;
+}
+
+const CLAVE = 'p6.ventanas';
+interface Ajustes { seguimiento: string; hitos: string; soloRuta: boolean }
+const leerAjustes = (): Ajustes => {
+  try { return { seguimiento: '', hitos: '', soloRuta: false, ...JSON.parse(localStorage.getItem(CLAVE) || '{}') }; } catch { return { seguimiento: '', hitos: '', soloRuta: false }; }
+};
+
+type Pestana = 'avance' | 'revisiones' | 'molestias' | 'hitos' | 'chequeos';
+
+export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
+  m: ModeloP6 | null;
+  visible: boolean;
+  /** Ir a la actividad en la tabla de T₃ (si está en el cronograma abierto). */
+  onIr: (codigo: string) => void;
+  onCerrar: () => void;
+}) {
+  const [archivos, setArchivos] = React.useState<Archivo[]>([]);
+  const [aj, setAj] = React.useState<Ajustes>(leerAjustes);
+  const [ventanas, setVentanas] = React.useState<Ventana[]>([]);
+  const [usados, setUsados] = React.useState<HuellaXer[]>([]);
+  const [ajUsados, setAjUsados] = React.useState<Ajustes | null>(null);
+  const [progreso, setProgreso] = React.useState<{ k: number; n: number; texto: string } | null>(null);
+  const [error, setError] = React.useState('');
+  const [sel, setSel] = React.useState<number | null>(null);
+  const [pestana, setPestana] = React.useState<Pestana>('avance');
+  const [tiposAbiertos, setTiposAbiertos] = React.useState<Set<string>>(new Set());
+  const cancelar = React.useRef(false);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => { try { localStorage.setItem(CLAVE, JSON.stringify(aj)); } catch { /* sin almacenamiento */ } }, [aj]);
+
+  const agregar = async (lista: FileList | null) => {
+    if (!lista?.length) return;
+    const nuevos: Archivo[] = Array.from(lista).map(f => ({ id: `${f.name}|${f.size}|${f.lastModified}`, file: f, huella: null }));
+    setArchivos(prev => [...prev, ...nuevos.filter(n => !prev.some(p => p.id === n.id))]);
+    for (const a of nuevos) {
+      try {
+        const bytes = new Uint8Array(await a.file!.arrayBuffer());
+        const h = huellaTexto(a.file!.name, bytes.length, await sha256(bytes), decodificarXer(bytes));
+        if (!h.nAct) throw new Error('No TASK table: not a P6 XER?');
+        setArchivos(prev => prev.map(p => (p.id === a.id ? { ...p, huella: h } : p)));
+      } catch (e) {
+        setArchivos(prev => prev.map(p => (p.id === a.id ? { ...p, error: e instanceof Error ? e.message : String(e) } : p)));
+      }
+    }
+  };
+  const incluirActual = async (si: boolean) => {
+    if (!si) { setArchivos(prev => prev.filter(a => a.file)); return; }
+    if (!m) return;
+    const bytes = codificarXer(escribirXer(m.xer));
+    const h = huellaDe('(open T₃ schedule)', bytes.length, await sha256(bytes), m.xer);
+    setArchivos(prev => [...prev.filter(a => a.file), { id: 'actual', file: null, huella: h }]);
+  };
+  const hayActual = archivos.some(a => !a.file);
+
+  // Cadena: ordenada por fecha de datos; con dos de la misma fecha de datos solo entra la primera
+  const cadena = React.useMemo(() => {
+    const ok = archivos.filter(a => a.huella).sort((a, b) => a.huella!.fechaDatos - b.huella!.fechaDatos);
+    const vistos = new Map<number, string>();
+    return ok.map(a => {
+      const dup = vistos.get(a.huella!.fechaDatos);
+      if (!dup) vistos.set(a.huella!.fechaDatos, a.huella!.archivo);
+      return { a, dup };
+    });
+  }, [archivos]);
+  const enCadena = cadena.filter(c => !c.dup).map(c => c.a);
+  const proyectos = new Set(enCadena.map(a => a.huella!.nombreProyecto));
+  const leyendo = archivos.some(a => !a.huella && !a.error);
+
+  const correr = async () => {
+    setError(''); setVentanas([]); setSel(null); cancelar.current = false;
+    const fuentes: FuenteXer[] = enCadena.map(a => ({
+      huella: a.huella!,
+      cargar: async () => (a.file ? leerXer(decodificarXer(new Uint8Array(await a.file.arrayBuffer()))) : m!.xer),
+    }));
+    const op = { seguimiento: aj.seguimiento.trim(), hitos: aj.hitos.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean) };
+    try {
+      const v = await analizarCadena(fuentes, op, async (k, n, texto) => {
+        setProgreso({ k, n, texto });
+        await new Promise(r => setTimeout(r, 0));
+      }, () => cancelar.current);
+      setVentanas(v);
+      setUsados(enCadena.map(a => a.huella!));
+      setAjUsados({ ...aj });
+      if (v.length) setSel(0);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setProgreso(null);
+    }
+  };
+
+  const tot = React.useMemo(() => totalCadena(ventanas), [ventanas]);
+  const v = sel != null ? ventanas[sel] : null;
+  const acumulados = React.useMemo(() => { let s = 0; return ventanas.map(w => (s = Math.round((s + (w.dTotal ?? 0)) * 10) / 10)); }, [ventanas]);
+
+  // ── Excel ──
+  const exportar = async () => {
+    if (!ventanas.length) return;
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    const NAVY = 'FF312E81';
+    const fecha = (x: number | null | undefined) => (x == null ? null : new Date(x * 60000));
+    const cabecera = (ws: import('exceljs').Worksheet, fila: number, cols: string[]) => {
+      const r = ws.getRow(fila);
+      r.values = cols;
+      r.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      r.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; c.alignment = { vertical: 'middle', wrapText: true }; });
+      ws.autoFilter = { from: { row: fila, column: 1 }, to: { row: fila, column: cols.length } };
+    };
+    const rojoVerde = (c: import('exceljs').Cell, x: number | null | undefined) => { if (x) c.font = { color: { argb: x > 0 ? 'FFB30000' : 'FF15803D' } }; };
+    const seg = ajUsados?.seguimiento || 'Project finish (latest early finish)';
+    // Summary
+    const ws = wb.addWorksheet('Summary', { views: [{ state: 'frozen', ySplit: 3, xSplit: 3 }] });
+    ws.getCell('A1').value = `Window Analysis · AACE RP 29R-03 MIP 3.4 (Contemporaneous Split) · ${[...new Set(usados.map(h => h.nombreProyecto))].join(' / ')} · tracking: ${seg} · ${usados.length} updates · calendar days, + = delay`;
+    ws.getCell('A1').font = { bold: true, color: { argb: NAVY } };
+    ws.getCell('A2').value = 'Progress = half-step H − N (N with only the progress of N+1, at the data date of N+1) · Revisions = N+1 − H (non-progress changes) · Progress + Revisions = Total';
+    ws.getCell('A2').font = { italic: true, color: { argb: 'FF5A6A74' } };
+    const colsS = ['Window', 'N data date', 'N+1 data date', 'Period (d)', 'Finish N', 'Finish H (half-step)', 'Finish N+1', 'Progress (d)', 'Revisions (d)', 'Total (d)', 'Cumulative (d)', 'Progress (work d)', 'Revisions (work d)', 'Revisions (n)', 'Revisions on LP / near-critical', 'Nuisances (n)', 'Starts', 'Finishes', 'Checks', 'N file', 'N+1 file'];
+    cabecera(ws, 3, colsS);
+    ventanas.forEach((w, k) => {
+      const r = ws.addRow([w.n, fecha(w.a.fechaDatos), fecha(w.b.fechaDatos), w.diasPeriodo, fecha(w.finN), fecha(w.finH), fecha(w.finN1), w.dAvance, w.dRevision, w.dTotal, acumulados[k], w.dAvanceLab, w.dRevisionLab,
+        w.revisiones.length, w.revisiones.filter(x => x.ruta).length, w.molestias.length, w.avance.inicios, w.avance.fines, w.avisos.join(' | ') || null, w.a.archivo, w.b.archivo]);
+      [8, 9, 10, 11].forEach(c => rojoVerde(r.getCell(c), r.getCell(c).value as number));
+    });
+    const rt = ws.addRow(['Total', fecha(ventanas[0].a.fechaDatos), fecha(ventanas[ventanas.length - 1].b.fechaDatos), null, fecha(tot.finPrimero), null, fecha(tot.finUltimo), tot.avance, tot.revision, tot.total, tot.directo]);
+    rt.font = { bold: true };
+    rt.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE3E5F6' } }; });
+    [2, 3, 5, 6, 7].forEach(c => { ws.getColumn(c).numFmt = 'dd-mmm-yy'; });
+    [8, 9, 18, 12, 18, 18, 11, 11, 11, 11, 13, 12, 12, 11, 14, 11, 8, 8, 60, 28, 28].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
+    // Progress
+    const wp = wb.addWorksheet('Progress', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
+    cabecera(wp, 1, ['Window', 'N data date', 'Activity ID', 'Activity Name', 'Path in N', 'Longest path in H', 'Status N', 'Status N+1', 'Start N', 'Finish N', 'Start H', 'Finish H', 'Start var. (d)', 'Finish var. (d)', 'TF N (d)', 'TF H (d)']);
+    for (const w of ventanas) for (const f of w.filasAvance) {
+      const r = wp.addRow([w.n, fecha(w.a.fechaDatos), f.codigo, f.nombre, f.ruta === 'LP' ? 'Longest path' : 'Near-critical', f.lpH ? 'Yes' : null, est(f.estadoN), est(f.estadoN1), fecha(f.inicioN), fecha(f.finN), fecha(f.inicioH), fecha(f.finH), f.dInicio, f.dFin, f.tfN, f.tfH]);
+      rojoVerde(r.getCell(13), f.dInicio); rojoVerde(r.getCell(14), f.dFin);
+    }
+    [2, 9, 10, 11, 12].forEach(c => { wp.getColumn(c).numFmt = 'dd-mmm-yy'; });
+    [8, 11, 18, 50, 13, 10, 12, 12, 11, 11, 11, 11, 10, 10, 8, 8].forEach((w, k) => { wp.getColumn(k + 1).width = w; });
+    // Revisions
+    const wr = wb.addWorksheet('Revisions', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
+    cabecera(wr, 1, ['Window', 'N+1 data date', 'Type', 'Predecessor', 'Activity ID (successor)', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path (H / N+1)']);
+    const nombreTipo = new Map(TIPOS_REVISION.map(t => [t.id, t.nombre]));
+    for (const w of ventanas) for (const x of w.revisiones) {
+      const r = wr.addRow([w.n, fecha(w.b.fechaDatos), nombreTipo.get(x.tipo), x.pred || null, x.codigo, x.nombre, x.antes || null, x.despues || null, x.ruta === 'LP' ? 'Longest path' : x.ruta === 'NC' ? 'Near-critical' : null]);
+      if (x.ruta === 'LP') r.getCell(9).font = { bold: true, color: { argb: 'FFB30000' } };
+    }
+    wr.getColumn(2).numFmt = 'dd-mmm-yy';
+    [8, 11, 34, 18, 18, 50, 24, 24, 14].forEach((w, k) => { wr.getColumn(k + 1).width = w; });
+    // Nuisances
+    const wn = wb.addWorksheet('Nuisances', { views: [{ state: 'frozen', ySplit: 1 }] });
+    cabecera(wn, 1, ['Window', 'N+1 data date', 'Type', 'Activity ID / option', 'Activity Name', 'Before (N)', 'After (N+1)']);
+    const nombreMol = new Map(TIPOS_MOLESTIA.map(t => [t.id, t.nombre]));
+    for (const w of ventanas) for (const x of w.molestias) wn.addRow([w.n, fecha(w.b.fechaDatos), nombreMol.get(x.tipo), x.codigo, x.nombre || null, x.antes, x.despues]);
+    wn.getColumn(2).numFmt = 'dd-mmm-yy';
+    [8, 11, 40, 22, 50, 30, 30].forEach((w, k) => { wn.getColumn(k + 1).width = w; });
+    // Milestones
+    if (ventanas.some(w => w.hitos.length)) {
+      const wm = wb.addWorksheet('Milestones', { views: [{ state: 'frozen', ySplit: 1 }] });
+      cabecera(wm, 1, ['Window', 'N+1 data date', 'Activity ID', 'Activity Name', 'Finish N', 'Finish H', 'Finish N+1', 'Progress (d)', 'Revisions (d)', 'Total (d)']);
+      const dd = (a: number | null, b: number | null) => (a == null || b == null ? null : Math.round(((b - a) / 1440) * 10) / 10);
+      for (const w of ventanas) for (const h of w.hitos) {
+        const r = wm.addRow([w.n, fecha(w.b.fechaDatos), h.codigo, h.nombre, fecha(h.finN), fecha(h.finH), fecha(h.finN1), dd(h.finN, h.finH), dd(h.finH, h.finN1), dd(h.finN, h.finN1)]);
+        [8, 9, 10].forEach(c => rojoVerde(r.getCell(c), r.getCell(c).value as number));
+      }
+      [2, 5, 6, 7].forEach(c => { wm.getColumn(c).numFmt = 'dd-mmm-yy'; });
+      [8, 11, 18, 50, 11, 11, 11, 11, 11, 11].forEach((w, k) => { wm.getColumn(k + 1).width = w; });
+    }
+    // Files
+    const wf = wb.addWorksheet('Files', { views: [{ state: 'frozen', ySplit: 1 }] });
+    cabecera(wf, 1, ['#', 'File', 'Data date', 'Project', 'Project name', 'Exported', 'P6 version', 'Activities', 'Relationships', 'Must Finish By', 'Bytes', 'SHA-256', 'Retained logic', 'Progress override']);
+    usados.forEach((h, k) => wf.addRow([k + 1, h.archivo, fecha(h.fechaDatos), h.proyecto, h.nombreProyecto, h.exportado, h.version, h.nAct, h.nRel, fecha(h.mustFinishBy), h.bytes, h.sha256, h.opciones.sched_retained_logic || null, h.opciones.sched_progress_override || null]));
+    [3, 10].forEach(c => { wf.getColumn(c).numFmt = 'dd-mmm-yy hh:mm'; });
+    [5, 36, 16, 10, 30, 12, 8, 10, 12, 16, 12, 68, 9, 9].forEach((w, k) => { wf.getColumn(k + 1).width = w; });
+    const buf = await wb.xlsx.writeBuffer();
+    const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    const a = document.createElement('a');
+    const dd = (t: number) => new Date(t * 60000).toISOString().slice(0, 10);
+    a.href = url; a.download = `T3_MIP34_windows_${dd(usados[0].fechaDatos)}_${dd(usados[usados.length - 1].fechaDatos)}.xlsx`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
+  // ── Gráfico: avance y revisiones por período (barras divergentes) y acumulado ──
+  const grafico = () => {
+    if (!ventanas.length) return null;
+    const W = Math.max(520, ventanas.length * 26 + 70), H = 170, mt = 14, mb = 22, ml = 40;
+    const vals = ventanas.flatMap(w => [w.dAvance ?? 0, w.dRevision ?? 0]).concat(acumulados, [0]);
+    const max = Math.max(...vals, 1), min = Math.min(...vals, -1);
+    const y = (x: number) => mt + ((max - x) / (max - min)) * (H - mt - mb);
+    const paso = (W - ml - 10) / ventanas.length;
+    const bw = Math.min(9, paso / 2.6);
+    const linea = acumulados.map((a, k) => `${ml + paso * (k + 0.5)},${y(a)}`).join(' ');
+    const ticks = [max, Math.round((max + min) / 2), min].filter((t, k, l) => l.indexOf(t) === k);
+    return (
+      <svg id="p6-mip-grafico" width={W} height={H} className="block">
+        {ticks.map(t => <g key={t}><line x1={ml} x2={W - 6} y1={y(t)} y2={y(t)} stroke="#EEF0FB" /><text x={ml - 4} y={y(t) + 3} fontSize={9} textAnchor="end" fill="#5A6A74">{fVar(t)}</text></g>)}
+        <line x1={ml} x2={W - 6} y1={y(0)} y2={y(0)} stroke="#8A8FC9" />
+        {ventanas.map((w, k) => {
+          const x0 = ml + paso * (k + 0.5);
+          const barra = (val: number | null, dx: number, color: string, et: string) => (val ? (
+            <rect x={x0 + dx} y={Math.min(y(0), y(val))} width={bw} height={Math.max(1, Math.abs(y(val) - y(0)))} fill={color}>
+              <title>{`Window ${w.n} · ${fFecha(w.a.fechaDatos)} → ${fFecha(w.b.fechaDatos)} · ${et}: ${fVar(val)} d`}</title>
+            </rect>) : null);
+          return (
+            <g key={k} data-mip-barra={w.n} onClick={() => setSel(k)} className="cursor-pointer">
+              <rect x={ml + paso * k} y={mt} width={paso} height={H - mt - mb} fill={sel === k ? '#EEF0FB' : 'transparent'} />
+              {barra(w.dAvance, -bw - 0.5, '#312E81', 'Progress')}
+              {barra(w.dRevision, 0.5, '#F59E0B', 'Revisions')}
+              {(ventanas.length <= 16 || k % Math.ceil(ventanas.length / 16) === 0) && <text x={x0} y={H - 8} fontSize={8.5} textAnchor="middle" fill="#5A6A74">{fFecha(w.b.fechaDatos).slice(0, 6)}</text>}
+            </g>
+          );
+        })}
+        <polyline points={linea} fill="none" stroke="#B30000" strokeWidth={1.5} />
+        {acumulados.map((a, k) => <circle key={k} cx={ml + paso * (k + 0.5)} cy={y(a)} r={2.2} fill="#B30000"><title>{`Cumulative after window ${k + 1}: ${fVar(a)} d`}</title></circle>)}
+      </svg>
+    );
+  };
+
+  const th = 'px-1.5 py-1 text-left font-semibold text-[#5A6A74] bg-[#F5F8F9] sticky top-0 z-10 border-b border-[#D5DEE2] whitespace-nowrap';
+  const td = 'px-1.5 py-[3px] border-b border-[#EEF2F3] whitespace-nowrap';
+  const codigo = (c: string) => <button onClick={() => onIr(c)} className="text-[#312E81] font-semibold hover:underline cursor-pointer" title={`${c} · go to the activity in the open schedule`}>{c}</button>;
+  const etiquetaRuta = (r: string) => (r === 'LP' ? <span className="px-1 rounded bg-[#FDE2E2] text-[#B30000] font-semibold">LP</span> : r === 'NC' ? <span className="px-1 rounded bg-[#FEF3C7] text-[#92400E]">near</span> : null);
+
+  const detalle = () => {
+    if (!v) return null;
+    const revs = aj.soloRuta ? v.revisiones.filter(r => r.ruta) : v.revisiones;
+    const pest: [Pestana, string][] = [
+      ['avance', `Progress · critical & near-critical of N (${v.filasAvance.length})`],
+      ['revisiones', `Revisions (${v.revisiones.length} · ${v.revisiones.filter(r => r.ruta === 'LP').length} on LP)`],
+      ['molestias', `Nuisances (${v.molestias.length})`],
+      ...(v.hitos.length ? [['hitos', `Milestones (${v.hitos.length})`] as [Pestana, string]] : []),
+      ['chequeos', `Checks (${v.avisos.length})`],
+    ];
+    return (
+      <div id="p6-mip-detalle" className="flex flex-col min-h-0 flex-1 border-t border-[#D5DEE2]">
+        <div className="flex items-center gap-1 px-3 pt-2 border-b border-[#D5DEE2] bg-[#FAFBFD]">
+          <b className="text-[#312E81] mr-2">Window {v.n} · {fFecha(v.a.fechaDatos)} → {fFecha(v.b.fechaDatos)}</b>
+          {pest.map(([id, txt]) => (
+            <button key={id} data-mip-pestana={id} onClick={() => setPestana(id)}
+              className={`px-2.5 py-1 rounded-t border border-b-0 cursor-pointer ${pestana === id ? 'bg-white border-[#D5DEE2] text-[#312E81] font-semibold' : 'border-transparent text-[#5A6A74] hover:text-[#312E81]'}`}>{txt}</button>
+          ))}
+          {pestana === 'revisiones' && (
+            <label className="ml-auto mb-1 flex items-center gap-1 text-[#5A6A74]" title="Only the changes on activities of the longest path or near-critical in H or N+1">
+              <input id="p6-mip-solo-ruta" type="checkbox" checked={aj.soloRuta} onChange={e => setAj({ ...aj, soloRuta: e.target.checked })} /> Only longest path / near-critical
+            </label>
+          )}
+        </div>
+        <div className="flex-1 overflow-auto">
+          {pestana === 'avance' && (
+            <table className="w-full border-collapse">
+              <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'LP in H', 'Status N → N+1', 'Start N', 'Start H', 'Start var.', 'Finish N', 'Finish H', 'Finish var.', 'TF N', 'TF H'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
+              <tbody>
+                {v.filasAvance.map(f => (
+                  <tr key={f.codigo} data-mip-avance={f.codigo} className="hover:bg-[#F7F8FC]">
+                    <td className={td}>{codigo(f.codigo)}</td>
+                    <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={f.nombre}>{f.nombre}</td>
+                    <td className={td}>{etiquetaRuta(f.ruta)}</td>
+                    <td className={td}>{f.lpH ? etiquetaRuta('LP') : ''}</td>
+                    <td className={td}>{est(f.estadoN)} → {est(f.estadoN1)}</td>
+                    <td className={`${td} text-right`}>{fFecha(f.inicioN)}</td>
+                    <td className={`${td} text-right`}>{fFecha(f.inicioH)}</td>
+                    <td className={`${td} text-right ${colVar(f.dInicio)}`}>{fVar(f.dInicio)}</td>
+                    <td className={`${td} text-right`}>{fFecha(f.finN)}</td>
+                    <td className={`${td} text-right`}>{fFecha(f.finH)}</td>
+                    <td className={`${td} text-right font-semibold ${colVar(f.dFin)}`}>{fVar(f.dFin)}</td>
+                    <td className={`${td} text-right ${f.tfN != null && f.tfN <= 0 ? 'text-[#B30000]' : ''}`}>{f.tfN ?? ''}</td>
+                    <td className={`${td} text-right ${f.tfH != null && f.tfH <= 0 ? 'text-[#B30000]' : ''}`}>{f.tfH ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {pestana === 'revisiones' && (
+            <table className="w-full border-collapse">
+              <thead><tr>{['Activity ID / Predecessor', 'Successor', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
+              <tbody>
+                {TIPOS_REVISION.map(t => {
+                  const l = revs.filter(r => r.tipo === t.id);
+                  if (!l.length) return null;
+                  const abierto = tiposAbiertos.has(t.id);
+                  const enLp = l.filter(r => r.ruta === 'LP').length, nc = l.filter(r => r.ruta === 'NC').length;
+                  return (
+                    <React.Fragment key={t.id}>
+                      <tr data-mip-tipo={t.id} onClick={() => setTiposAbiertos(s => { const n = new Set(s); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n; })}
+                        className="cursor-pointer bg-[#EEF0FB] hover:bg-[#E3E5F6]">
+                        <td colSpan={6} className={`${td} font-semibold text-[#312E81]`}>
+                          {abierto ? <ChevronDown className="w-3 h-3 inline -mt-0.5" /> : <ChevronRight className="w-3 h-3 inline -mt-0.5" />} {t.nombre} · {l.length}
+                          {enLp ? <span className="ml-2 text-[#B30000]">{enLp} on longest path</span> : null}
+                          {nc ? <span className="ml-2 text-[#92400E]">{nc} near-critical</span> : null}
+                        </td>
+                      </tr>
+                      {abierto && l.map((r, k) => (
+                        <tr key={k} data-mip-revision={r.codigo} className="hover:bg-[#F7F8FC]">
+                          <td className={td} style={{ paddingLeft: 22 }}>{r.tipo === 'calendario_dias' || r.tipo === 'must_finish_by' ? r.codigo : codigo(r.pred || r.codigo)}</td>
+                          <td className={td}>{r.pred ? <>→ {codigo(r.codigo)}</> : ''}</td>
+                          <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={r.nombre}>{r.nombre}</td>
+                          <td className={td}>{r.antes}</td>
+                          <td className={td}>{r.despues}</td>
+                          <td className={td}>{etiquetaRuta(r.ruta)}</td>
+                        </tr>
+                      ))}
+                    </React.Fragment>
+                  );
+                })}
+                {!revs.length && <tr><td colSpan={6} className={`${td} text-[#5A6A74]`}>No revisions{aj.soloRuta ? ' on the longest path or near-critical' : ''}.</td></tr>}
+              </tbody>
+            </table>
+          )}
+          {pestana === 'molestias' && (
+            <table className="w-full border-collapse">
+              <thead><tr>{['Type', 'Activity ID / option', 'Activity Name', 'Before (N)', 'After (N+1)'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
+              <tbody>
+                {v.molestias.map((x, k) => (
+                  <tr key={k} data-mip-molestia={x.tipo} className="hover:bg-[#F7F8FC]">
+                    <td className={td}>{TIPOS_MOLESTIA.find(t => t.id === x.tipo)?.nombre}</td>
+                    <td className={td}>{x.tipo === 'opciones' ? x.codigo : codigo(x.codigo)}</td>
+                    <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={x.nombre}>{x.nombre}</td>
+                    <td className={td}>{x.antes}</td>
+                    <td className={td}>{x.despues}</td>
+                  </tr>
+                ))}
+                {!v.molestias.length && <tr><td colSpan={5} className={`${td} text-[#5A6A74]`}>None.</td></tr>}
+              </tbody>
+            </table>
+          )}
+          {pestana === 'hitos' && (
+            <table className="w-full border-collapse">
+              <thead><tr>{['Activity ID', 'Activity Name', 'Finish N', 'Finish H', 'Finish N+1', 'Progress', 'Revisions', 'Total'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
+              <tbody>
+                {v.hitos.map(h => {
+                  const d = (a: number | null, b: number | null) => (a == null || b == null ? null : Math.round(((b - a) / 1440) * 10) / 10);
+                  return (
+                    <tr key={h.codigo} data-mip-hito={h.codigo}>
+                      <td className={td}>{codigo(h.codigo)}</td><td className={td}>{h.nombre}</td>
+                      <td className={`${td} text-right`}>{fFecha(h.finN)}</td><td className={`${td} text-right`}>{fFecha(h.finH)}</td><td className={`${td} text-right`}>{fFecha(h.finN1)}</td>
+                      {[d(h.finN, h.finH), d(h.finH, h.finN1), d(h.finN, h.finN1)].map((x, k) => <td key={k} className={`${td} text-right font-semibold ${colVar(x)}`}>{fVar(x)}</td>)}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+          {pestana === 'chequeos' && (
+            <div className="p-3 leading-relaxed text-[#14212A] space-y-2">
+              {v.avisos.length ? <ul className="list-disc pl-5 text-[#92400E]">{v.avisos.map((a, k) => <li key={k}>{a}</li>)}</ul> : <div className="text-[#15803D]">No warnings: progress slippage within the period, engine reproduces the stored dates of N and N+1, Retained Logic in both.</div>}
+              <div className="text-[#5A6A74]">
+                Progress applied to H: {v.avance.inicios} actual starts, {v.avance.fines} actual finishes, {v.avance.pct} higher % complete, {v.avance.restante} lower remaining durations.
+                {' '}Longest path: N {v.lpN} · H {v.lpH} · N+1 {v.lpN1} activities.
+                {' '}Engine check (activities with an early finish different from the XER): N {v.motorN.distintas}, N+1 {v.motorN1.distintas}.
+              </div>
+              <div className="text-[#5A6A74]">N: {v.a.archivo} · {v.a.proyecto} · SHA-256 {v.a.sha256.slice(0, 16)}… · N+1: {v.b.archivo} · {v.b.proyecto} · SHA-256 {v.b.sha256.slice(0, 16)}…</div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className={`fixed inset-0 z-[70] bg-black/30 flex items-center justify-center p-3 ${visible ? '' : 'hidden'}`} onClick={onCerrar}>
+      <div id="p6-mip" className="bg-white rounded-xl shadow-2xl w-full max-w-[1800px] h-[92vh] flex flex-col text-xs text-[#14212A]" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2 px-4 py-2.5 border-b border-[#D5DEE2]">
+          <SplitSquareHorizontal className="w-4 h-4 text-[#312E81]" />
+          <b className="text-sm">Window Analysis · MIP 3.4</b>
+          <span className="text-[#5A6A74] truncate" title="AACE RP 29R-03 Forensic Schedule Analysis, MIP 3.4 Observational / Dynamic / Contemporaneous Split (half-step / bifurcated windows)">
+            AACE 29R-03 · each update period split into progress (half-step H − N) and revisions (N+1 − H) · calendar days, + = delay
+          </span>
+          <button id="p6-mip-exportar" onClick={exportar} disabled={!ventanas.length}
+            className="ml-auto shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#C9CDEB] text-[#312E81] font-semibold hover:bg-[#EEF0FB] cursor-pointer disabled:opacity-40">
+            <Download className="w-3.5 h-3.5" /> Export Excel
+          </button>
+          <button onClick={onCerrar} className="p-1 hover:bg-[#F5F8F9] rounded cursor-pointer" title="Close (the analysis stays until you leave T₃)"><X className="w-4 h-4" /></button>
+        </div>
+        <div className="flex flex-1 min-h-0">
+          {/* Actualizaciones */}
+          <div className="w-[360px] shrink-0 flex flex-col border-r border-[#D5DEE2]">
+            <div className="px-3 py-2 border-b border-[#D5DEE2] bg-[#FAFBFD] space-y-1.5">
+              <div className="flex items-center gap-2">
+                <input ref={inputRef} type="file" accept=".xer" multiple className="hidden" onChange={e => { agregar(e.target.files); e.target.value = ''; }} />
+                <button id="p6-mip-archivos" onClick={() => inputRef.current?.click()}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#312E81] text-white font-semibold hover:bg-[#1E1B4B] cursor-pointer">
+                  <FileUp className="w-3.5 h-3.5" /> Add XER files…
+                </button>
+                <button id="p6-mip-limpiar" onClick={() => { setArchivos([]); setVentanas([]); setSel(null); }} disabled={!archivos.length}
+                  className="px-2 py-1 rounded border border-[#D5DEE2] text-[#5A6A74] hover:bg-[#F5F8F9] cursor-pointer disabled:opacity-40" title="Remove all files">Clear</button>
+              </div>
+              <label className="flex items-center gap-1.5 text-[#14212A]" title="Add the schedule open in T₃ (with its unsaved changes) as one more update of the chain, by its data date">
+                <input id="p6-mip-actual" type="checkbox" checked={hayActual} disabled={!m} onChange={e => incluirActual(e.target.checked)} /> Include the open T₃ schedule
+              </label>
+              <div className="text-[10.5px] text-[#5A6A74] leading-snug">Files are read in this browser only, two at a time, and are not stored. Activities are matched by Activity ID.</div>
+            </div>
+            <div className="flex-1 overflow-auto">
+              <table className="w-full border-collapse">
+                <thead><tr><th className={th}>#</th><th className={th}>Data date</th><th className={th}>File</th><th className={`${th} text-right`}>Act.</th><th className={th} /></tr></thead>
+                <tbody>
+                  {cadena.map(({ a, dup }, k) => (
+                    <tr key={a.id} data-mip-archivo={a.huella!.archivo} className={dup ? 'opacity-50' : ''}>
+                      <td className={`${td} text-[#5A6A74]`}>{dup ? '' : cadena.slice(0, k + 1).filter(c => !c.dup).length}</td>
+                      <td className={td}>{fFechaHora(a.huella!.fechaDatos)}</td>
+                      <td className={`${td} max-w-[150px] overflow-hidden text-ellipsis`} title={`${a.huella!.archivo}\n${a.huella!.proyecto} · ${a.huella!.nombreProyecto}\nexported ${a.huella!.exportado} · P6 ${a.huella!.version}\nSHA-256 ${a.huella!.sha256}${dup ? `\nSame data date as ${dup}: not used` : ''}`}>
+                        {a.file ? a.huella!.archivo : <i className="text-[#312E81]">open T₃ schedule</i>}
+                        {dup && <span className="ml-1 text-[#B30000]">dup.</span>}
+                      </td>
+                      <td className={`${td} text-right`}>{a.huella!.nAct.toLocaleString('en-US')}</td>
+                      <td className={td}><button onClick={() => setArchivos(prev => prev.filter(p => p.id !== a.id))} className="text-[#5A6A74] hover:text-[#B30000] cursor-pointer" title="Remove"><Trash2 className="w-3 h-3" /></button></td>
+                    </tr>
+                  ))}
+                  {archivos.filter(a => !a.huella).map(a => (
+                    <tr key={a.id}><td className={td} /><td colSpan={4} className={`${td} ${a.error ? 'text-[#B30000]' : 'text-[#5A6A74]'}`}>{a.file?.name}: {a.error || 'reading…'}</td></tr>
+                  ))}
+                  {!archivos.length && <tr><td colSpan={5} className="p-3 text-[#5A6A74] leading-relaxed">Add the XER of each update (e.g. the weekly cuts exported from Primavera). They are put in order by data date; each pair of consecutive updates is one window.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div className="px-3 py-2 border-t border-[#D5DEE2] bg-[#FAFBFD] space-y-1.5">
+              <label className="flex items-center gap-1.5" title="Activity whose finish tracks the gain or loss of time (3.4.E.2). Empty = the project finish (latest early finish).">
+                <span className="w-[92px] text-[#5A6A74]">Tracking activity</span>
+                <input id="p6-mip-seguimiento" value={aj.seguimiento} onChange={e => setAj({ ...aj, seguimiento: e.target.value })} placeholder="Project finish"
+                  className="flex-1 h-[22px] border border-[#C9CDEB] rounded px-1.5" />
+              </label>
+              <label className="flex items-center gap-1.5" title="Interim milestones also tracked (3.4.E.5), Activity IDs separated by commas">
+                <span className="w-[92px] text-[#5A6A74]">Interim milestones</span>
+                <input id="p6-mip-hitos" value={aj.hitos} onChange={e => setAj({ ...aj, hitos: e.target.value })} placeholder="e.g. 16.Fin, AC7"
+                  className="flex-1 h-[22px] border border-[#C9CDEB] rounded px-1.5" />
+              </label>
+              {proyectos.size > 1 && <div className="text-[#92400E]">The files have different project names ({[...proyectos].join(' / ')}).</div>}
+              <div className="flex items-center gap-2">
+                {progreso ? (
+                  <>
+                    <button id="p6-mip-cancelar" onClick={() => { cancelar.current = true; }} className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#B30000] text-[#B30000] font-semibold cursor-pointer"><Square className="w-3 h-3" /> Stop</button>
+                    <div className="flex-1 min-w-0">
+                      <div className="h-1.5 rounded bg-[#EEF0FB] overflow-hidden"><div className="h-full bg-[#312E81]" style={{ width: `${((progreso.k + 1) / progreso.n) * 100}%` }} /></div>
+                      <div className="text-[10.5px] text-[#5A6A74] truncate">{progreso.k + 1}/{progreso.n} · {progreso.texto}</div>
+                    </div>
+                  </>
+                ) : (
+                  <button id="p6-mip-correr" onClick={correr} disabled={enCadena.length < 2 || leyendo}
+                    className="flex items-center gap-1 px-3 py-1 rounded-lg bg-[#312E81] text-white font-semibold hover:bg-[#1E1B4B] cursor-pointer disabled:opacity-40">
+                    <Play className="w-3.5 h-3.5" /> Run {Math.max(0, enCadena.length - 1)} window{enCadena.length - 1 === 1 ? '' : 's'}
+                  </button>
+                )}
+              </div>
+              {error && <div className="text-[#B30000]">{error}</div>}
+            </div>
+          </div>
+          {/* Resultados */}
+          <div className="flex-1 min-w-0 flex flex-col">
+            {!ventanas.length ? (
+              <div className="p-6 text-[#5A6A74] leading-relaxed max-w-[860px] space-y-2">
+                <p><b className="text-[#312E81]">How it works (AACE RP 29R-03, MIP 3.4).</b> For each pair of consecutive updates N → N+1 a half-step H is built: a copy of N with only the progress reported in N+1 (actual starts, actual finishes, increased % complete, decreased remaining duration) scheduled at the data date of N+1. With the same CPM engine:</p>
+                <ul className="list-disc pl-5">
+                  <li><b>Progress</b> = finish of H − finish of N: time gained or lost by the work done (or not done) in the period.</li>
+                  <li><b>Revisions</b> = finish of N+1 − finish of H: time gained or lost by non-progress changes (activities and relationships added or deleted, lags, constraints, durations, calendars…).</li>
+                  <li>Progress + Revisions = the change between N and N+1, and the sum of all windows = the change between the first and the last update.</li>
+                </ul>
+                <p>Each window lists the critical and near-critical activities of N (longest path, or float ≤ lowest float + the period), every non-progress revision (marked when it is on the longest path or near-critical of H or N+1) and the «nuisances» the analyst must review case by case: actual dates changed after being reported, progress reversed, renamed activities, scheduling options changed.</p>
+              </div>
+            ) : (
+              <>
+                <div className="flex gap-3 px-3 py-2 border-b border-[#D5DEE2] items-stretch">
+                  <div id="p6-mip-total" className="grid grid-cols-3 gap-2 shrink-0 content-start">
+                    {([['Progress', tot.avance], ['Revisions', tot.revision], ['Total', tot.total]] as [string, number][]).map(([n, x]) => (
+                      <div key={n} className="rounded-lg border border-[#C9CDEB] px-3 py-1.5 min-w-[92px]">
+                        <div className="text-[10px] text-[#5A6A74]">{n}</div>
+                        <div className={`text-lg font-bold leading-tight ${colVar(x)}`}>{fVar(x)} d</div>
+                      </div>
+                    ))}
+                    <div className="col-span-3 text-[10.5px] text-[#5A6A74] leading-snug">
+                      {ajUsados?.seguimiento || 'Project finish'}: {fFecha(tot.finPrimero)} ({fFecha(ventanas[0].a.fechaDatos)}) → {fFecha(tot.finUltimo)} ({fFecha(ventanas[ventanas.length - 1].b.fechaDatos)})
+                      {tot.directo != null && Math.abs(tot.directo - tot.total) > 0.05 ? <span className="text-[#B30000]"> · sum ≠ direct difference ({fVar(tot.directo)})</span> : <span> · sum = direct difference ✓</span>}
+                    </div>
+                  </div>
+                  <div className="flex-1 min-w-0 overflow-x-auto">
+                    {grafico()}
+                    <div className="flex gap-3 text-[10px] text-[#5A6A74]"><span><i className="inline-block w-2.5 h-2.5 bg-[#312E81] mr-1 align-middle" />Progress</span><span><i className="inline-block w-2.5 h-2.5 bg-[#F59E0B] mr-1 align-middle" />Revisions</span><span><i className="inline-block w-3 h-0.5 bg-[#B30000] mr-1 align-middle" />Cumulative</span><span>Click a window to see its detail</span></div>
+                  </div>
+                </div>
+                <div id="p6-mip-ventanas" className={`overflow-auto ${v ? 'max-h-[32%]' : 'flex-1'}`}>
+                  <table className="w-full border-collapse">
+                    <thead><tr>{['Window', 'N data date', 'N+1 data date', 'Days', 'Finish N', 'Finish H', 'Finish N+1', 'Progress', 'Revisions', 'Total', 'Cumulative', 'Revisions (LP)', 'Nuisances', 'Checks'].map(c => <th key={c} className={`${th} ${c === 'Window' || c.includes('date') ? '' : 'text-right'}`}>{c}</th>)}</tr></thead>
+                    <tbody>
+                      {ventanas.map((w, k) => (
+                        <tr key={k} data-mip-ventana={w.n} onClick={() => setSel(k)} className={`cursor-pointer ${sel === k ? 'bg-[#EEF0FB] font-semibold' : 'hover:bg-[#F7F8FC]'}`}>
+                          <td className={td}>{w.n}</td>
+                          <td className={td}>{fFecha(w.a.fechaDatos)}</td>
+                          <td className={td}>{fFecha(w.b.fechaDatos)}</td>
+                          <td className={`${td} text-right`}>{w.diasPeriodo}</td>
+                          <td className={`${td} text-right`}>{fFecha(w.finN)}</td>
+                          <td className={`${td} text-right`}>{fFecha(w.finH)}</td>
+                          <td className={`${td} text-right`}>{fFecha(w.finN1)}</td>
+                          <td className={`${td} text-right ${colVar(w.dAvance)}`} title={w.dAvanceLab != null ? `${fVar(w.dAvanceLab)} work days` : ''}>{fVar(w.dAvance)}</td>
+                          <td className={`${td} text-right ${colVar(w.dRevision)}`} title={w.dRevisionLab != null ? `${fVar(w.dRevisionLab)} work days` : ''}>{fVar(w.dRevision)}</td>
+                          <td className={`${td} text-right font-semibold ${colVar(w.dTotal)}`}>{fVar(w.dTotal)}</td>
+                          <td className={`${td} text-right ${colVar(acumulados[k])}`}>{fVar(acumulados[k])}</td>
+                          <td className={`${td} text-right`}>{w.revisiones.length} ({w.revisiones.filter(r => r.ruta === 'LP').length})</td>
+                          <td className={`${td} text-right`}>{w.molestias.length}</td>
+                          <td className={`${td} text-right ${w.avisos.length ? 'text-[#92400E]' : 'text-[#15803D]'}`} title={w.avisos.join('\n')}>{w.avisos.length ? `⚠ ${w.avisos.length}` : '✓'}</td>
+                        </tr>
+                      ))}
+                      <tr className="bg-[#E3E5F6] font-semibold" data-mip-total>
+                        <td className={td}>Total</td><td className={td}>{fFecha(ventanas[0].a.fechaDatos)}</td><td className={td}>{fFecha(ventanas[ventanas.length - 1].b.fechaDatos)}</td><td className={td} />
+                        <td className={`${td} text-right`}>{fFecha(tot.finPrimero)}</td><td className={td} /><td className={`${td} text-right`}>{fFecha(tot.finUltimo)}</td>
+                        <td className={`${td} text-right ${colVar(tot.avance)}`}>{fVar(tot.avance)}</td><td className={`${td} text-right ${colVar(tot.revision)}`}>{fVar(tot.revision)}</td><td className={`${td} text-right ${colVar(tot.total)}`}>{fVar(tot.total)}</td>
+                        <td colSpan={4} className={td} />
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                {detalle()}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

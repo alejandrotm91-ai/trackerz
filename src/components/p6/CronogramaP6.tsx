@@ -5,7 +5,7 @@
  * Todos consultan; solo el administrador edita, programa y guarda.
  */
 import React from 'react';
-import { Timer, CalendarRange, ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet, FileText, CalendarClock, Route } from 'lucide-react';
+import { Timer, CalendarRange, ChevronDown, ChevronRight, Download, Upload, Save, Play, X, Search, Calendar, Layers, BarChart3, Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Network, ShoppingCart, Truck, Wrench, HardHat, Filter, Scissors, CalendarDays, Ship, FilterX, FilePlus2, ShieldAlert, FileSpreadsheet, FileText, CalendarClock, Route, SplitSquareHorizontal } from 'lucide-react';
 import { leerXer, escribirXer, codificarXer, decodificarXer, celda } from '../../utils/p6/xer';
 import { CAMPOS_AGRUPACION, NIVELES_POR_DEFECTO, SIN_MASTER, clasificacionXer, etiquetaUbicacion, ordenUbicacion, type Clasificacion, enAmbito, esConstruccion, valorCampo, RE_HITO_CONSTRUCCION, RE_HITO_EQUIPAMIENTO, ocultoEnEjecucion, A_HITOS_CONTRACTUALES, etiquetaCampo, type Ambito, indiceMaster, minutosDeFecha, rutaDe, nivelesConUbicacion, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import type { Actividad, PlanillaItem } from '../../types';
@@ -35,6 +35,7 @@ import { compararAtributosMaster, aplicarAtributosMaster } from '../../utils/p6/
 import { useMasterVivo, FUENTE_LABEL } from '../../utils/masterLive';
 import { DialogoCalendarios } from './calendariosP6';
 import { DialogoFloatPaths } from './floatPathsP6';
+import { DialogoVentanas } from './ventanasP6';
 import { detallesRelaciones } from '../../utils/p6/detallesRelaciones';
 import { DialogoCuadrillas, useMatrizPersonal } from './cuadrillasP6';
 import { estimarCuadrillas, POR_DEFECTO } from '../../utils/p6/cuadrillas';
@@ -321,6 +322,9 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
   const [verChequeo, setVerChequeo] = React.useState(false);
   const [verCalendarios, setVerCalendarios] = React.useState(false);
   const [verFloatPaths, setVerFloatPaths] = React.useState(false);
+  // Window Analysis (MIP 3.4): se monta al abrirla y queda montada (oculta) para no perder el análisis al ir a una actividad
+  const [verMip, setVerMip] = React.useState(false);
+  const [montadoMip, setMontadoMip] = React.useState(false);
   const [verUso, setVerUso] = React.useState(true); // el panel Activity Usage se abre por defecto
   const [usoCfg, setUsoCfg] = React.useState<CfgUso>(CFG_USO_DEF);
   // Layouts guardados por el usuario (vistasP6): la predeterminada se aplica una vez al abrir T₃
@@ -2650,6 +2654,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
           }} />
       )}
       {verCalendarios && m && <DialogoCalendarios m={m} onCerrar={() => setVerCalendarios(false)} />}
+      {montadoMip && <DialogoVentanas m={m} visible={verMip} onCerrar={() => setVerMip(false)} onIr={cod => {
+        const i = m ? m.task.filas.findIndex(f => celda(m.task, f, 'task_code') === cod) : -1;
+        if (i < 0) { mostrar(`${cod} is not in the open schedule.`); return; }
+        setVerMip(false); setVista('actividades'); irAActividad(i);
+      }} />}
       {verFloatPaths && m && <DialogoFloatPaths m={m} version={version} onIr={i => { setVerFloatPaths(false); setVista('actividades'); irAActividad(i); }} onCerrar={() => setVerFloatPaths(false)} />}
       {verSoloMaster && m && (
         <DialogoSoloMaster m={m} master={actividadesMaster ?? []} editable={editable} version={version} onCerrar={() => setVerSoloMaster(false)}
@@ -3508,6 +3517,11 @@ export const CronogramaP6: React.FC<{ isAdmin: boolean; username?: string; activ
               className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verFloatPaths ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#312E81] hover:bg-white hover:border-[#8A8FC9]'}`}>
               <Route className="w-5 h-5" />
               <span className="text-[8.5px] leading-none text-[#4A4A4A] text-center">Float Paths</span>
+            </button>
+            <button id="p6-mip-btn" onClick={() => { setMontadoMip(true); setVerMip(true); }} title="Window Analysis (AACE 29R-03 MIP 3.4): upload the XER of each update; every period is split into progress (half-step) and revisions"
+              className={`w-[38px] py-1 rounded flex flex-col items-center gap-0.5 cursor-pointer border ${verMip ? 'bg-white border-[#8A8FC9] text-[#312E81] shadow-sm' : 'border-transparent text-[#312E81] hover:bg-white hover:border-[#8A8FC9]'}`}>
+              <SplitSquareHorizontal className="w-5 h-5" />
+              <span className="text-[8.5px] leading-none text-[#4A4A4A] text-center">Windows</span>
             </button>
           </div>
         </div>
