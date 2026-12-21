@@ -12,7 +12,7 @@ import { CAMPOS_AGRUPACION, type CampoAgrupacion } from '../../utils/p6/vistaEje
 import { faseDe } from '../../utils/p6/uso';
 import {
   analizarCadena, huellaDe, huellaTexto, sha256, totalCadena, TIPOS_MOLESTIA, TIPOS_REVISION,
-  type ActRetraso, type CadenaRetraso, type FilaAvance, type FuenteXer, type HuellaXer, type Revision, type Ventana,
+  type ActRetraso, type CadenaRetraso, type Concurrencia, type FilaAvance, type FuenteXer, type HuellaXer, type Revision, type Ventana,
 } from '../../utils/p6/mip34';
 
 const MES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -95,6 +95,14 @@ const leerAjustes = (): Ajustes => {
 
 type Pestana = 'avance' | 'concurrencia' | 'revisiones' | 'molestias' | 'hitos' | 'chequeos';
 
+/** Cadenas que mandan en la ventana: las de mayor retraso propio (> 0; varias si empatan). */
+const cadenasQueMandan = (c: Concurrencia) => {
+  const p1 = c.cadenas[0]?.propio ?? 0;
+  return p1 > 0 ? c.cadenas.filter(x => Math.abs(x.propio - p1) < 0.05).map(x => x.k) : [];
+};
+/** Cadenas que retrasan el fin por sí solas (la que manda y las concurrentes). */
+const cadenasQueRetrasan = (c: Concurrencia) => c.cadenas.filter(x => x.propio > 0).map(x => x.k);
+
 export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   m: ModeloP6 | null;
   visible: boolean;
@@ -114,6 +122,8 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   const [tiposAbiertos, setTiposAbiertos] = React.useState<Set<string>>(new Set());
   /** Bandas de agrupación plegadas (clave del nodo). */
   const [plegados, setPlegados] = React.useState<Set<string>>(new Set());
+  /** Delay chains: solo estas cadenas (k) a la vista; null = todas. */
+  const [verCadenas, setVerCadenas] = React.useState<number[] | null>(null);
   /** Con «*» (− all) todo está plegado y las claves «+k» son las desplegadas a mano. */
   const abierto = (k: string) => (plegados.has('*') ? plegados.has(`+${k}`) : !plegados.has(k));
   const alternar = (k: string) => setPlegados(s => {
@@ -121,6 +131,17 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     if (n.has(c)) n.delete(c); else n.add(c);
     return n;
   });
+  /** Ir a la pestaña Delay chains de la ventana k con la cadena que manda (o también las concurrentes), todo desplegado. */
+  const irACadenas = (k: number, conConcurrentes: boolean) => {
+    const c = ventanas[k]?.concurrencia;
+    setSel(k);
+    if (!c) return;
+    setPestana('concurrencia');
+    const lista = conConcurrentes ? cadenasQueRetrasan(c) : cadenasQueMandan(c);
+    setVerCadenas(lista.length ? lista : null);
+    setPlegados(new Set());
+  };
+  const elegir = (k: number) => { setSel(k); setVerCadenas(null); };
   const cancelar = React.useRef(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => { try { localStorage.setItem(CLAVE, JSON.stringify(aj)); } catch { /* sin almacenamiento */ } }, [aj]);
@@ -322,7 +343,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               <title>{`Window ${w.n} · ${fFecha(w.a.fechaDatos)} → ${fFecha(w.b.fechaDatos)} · ${et}: ${fVar(val)} d`}</title>
             </rect>) : null);
           return (
-            <g key={k} data-mip-barra={w.n} onClick={() => setSel(k)} className="cursor-pointer">
+            <g key={k} data-mip-barra={w.n} onClick={() => elegir(k)} className="cursor-pointer">
               <rect x={ml + paso * k} y={mt} width={paso} height={H - mt - mb} fill={sel === k ? '#EEF0FB' : 'transparent'} />
               {barra(w.dAvance, -bw - 0.5, '#312E81', 'Progress')}
               {barra(w.dRevision, 0.5, '#F59E0B', 'Revisions')}
@@ -424,11 +445,29 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
           {' '}· {ajUsados?.seguimiento || 'project finish'}: H {fFecha(c.finH)}, with every chain as planned {fFecha(c.finSinRetrasos)} → <b className={colVar(c.explicado)}>explained {fVar(c.explicado)} d</b> of progress {fVar(w.dAvance)} d
           {' '}· <b className={c.concurrentes > 0 ? 'text-[#B30000]' : ''}>{c.concurrentes > 0 ? `concurrent ${c.concurrentes} d (${conRetraso.length} chains delay the finish on their own)` : conRetraso.length === 1 ? `no concurrency: only chain ${conRetraso[0].k} delays the finish on its own` : 'no chain delays the finish on its own'}</b>
           {c.dominante != null && c.concurrentes > 0 ? <> · chain {c.dominante} alone {fVar(c.solo)} d more</> : null}
+          {conRetraso.length > 0 && (() => {
+            const manda = cadenasQueMandan(c), todas = cadenasQueRetrasan(c);
+            const igual = (a: number[]) => !!verCadenas && verCadenas.length === a.length && a.every(x => verCadenas.includes(x));
+            const chip = (id: string, act: boolean, onClick: () => void, cont: React.ReactNode, tit: string, rojo = false) => (
+              <button key={id} data-mip-ir-cadena={id} onClick={onClick} title={tit}
+                className={`px-1.5 h-[20px] rounded border cursor-pointer whitespace-nowrap ${act ? 'bg-[#FEF3C7] border-[#F59E0B] text-[#92400E] font-semibold' : rojo ? 'border-[#F5B5B5] text-[#B30000] hover:bg-[#FDE2E2]' : 'border-[#C9CDEB] text-[#312E81] hover:bg-[#EEF0FB]'}`}>{cont}</button>
+            );
+            const ver = (a: number[] | null) => { setVerCadenas(a); setPlegados(new Set()); };
+            return (
+              <div id="p6-mip-conc-ir" className="flex flex-wrap items-center gap-1 mt-1">
+                <span className="text-[#5A6A74] mr-1">Go to:</span>
+                {manda.map(k => { const ch = c.cadenas.find(x => x.k === k)!; return chip(String(k), igual([k]), () => ver([k]), <>{manda.length > 1 ? 'Controlling (tie)' : 'Controlling'} · chain {k} · {fVar(ch.propio)} d</>, 'The chain that delays the finish the most on its own (but-for): it sets the delay of the window'); })}
+                {todas.filter(k => !manda.includes(k)).map(k => { const ch = c.cadenas.find(x => x.k === k)!; return chip(String(k), igual([k]), () => ver([k]), <>Concurrent · chain {k} · {fVar(ch.propio)} d</>, 'Also delays the finish on its own in the same window', true); })}
+                {todas.length > manda.length && chip('todas', igual(todas), () => ver(todas), <>Controlling + concurrent ({todas.length})</>, 'Every chain that delays the finish on its own, together', true)}
+                {verCadenas && chip('quitar', false, () => setVerCadenas(null), <>All chains ✕</>, 'Show every chain of the window')}
+              </div>
+            );
+          })()}
           <div className="text-[10.5px] text-[#5A6A74]">Own delay (but-for) = finish with only that chain as it was and the others as N planned − finish with all of them as planned. Concurrency here is only the schedule test (same window, each delays the finish on its own, AACE 29R-03 §4.2); responsibility is not assigned: a professional must review the chains against the project records.</div>
         </div>
         {(() => {
           interface ItemC { a: ActRetraso; c: CadenaRetraso }
-          const items: ItemC[] = c.cadenas.flatMap(ch => ch.acts.map(a => ({ a, c: ch })));
+          const items: ItemC[] = c.cadenas.filter(ch => !verCadenas || verCadenas.includes(ch.k)).flatMap(ch => ch.acts.map(a => ({ a, c: ch })));
           const filaAct = ({ a }: ItemC, nivel: number) => (
             <tr key={a.codigo} data-mip-cadena-act={a.codigo} className="hover:bg-[#F7F8FC]">
               <td className={td} style={{ paddingLeft: sangria(nivel) + 10 }}>{codigo(a.codigo)}</td>
@@ -827,7 +866,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                     <thead><tr>{['Window', 'N data date', 'N+1 data date', 'Days', 'Finish N', 'Finish H', 'Finish N+1', 'Progress', 'Revisions', 'Total', 'Cumulative', 'Chains', 'Concurrent', 'Float paths N', 'Revisions (LP)', 'Nuisances', 'Checks'].map(c => <th key={c} className={`${th} ${c === 'Window' || c.includes('date') ? '' : 'text-right'}`}>{c}</th>)}</tr></thead>
                     <tbody>
                       {ventanas.map((w, k) => (
-                        <tr key={k} data-mip-ventana={w.n} onClick={() => setSel(k)} className={`cursor-pointer ${sel === k ? 'bg-[#EEF0FB] font-semibold' : 'hover:bg-[#F7F8FC]'}`}>
+                        <tr key={k} data-mip-ventana={w.n} onClick={() => elegir(k)} className={`cursor-pointer ${sel === k ? 'bg-[#EEF0FB] font-semibold' : 'hover:bg-[#F7F8FC]'}`}>
                           <td className={td}>{w.n}</td>
                           <td className={td}>{fFecha(w.a.fechaDatos)}</td>
                           <td className={td}>{fFecha(w.b.fechaDatos)}</td>
@@ -839,10 +878,16 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                           <td className={`${td} text-right ${colVar(w.dRevision)}`} title={w.dRevisionLab != null ? `${fVar(w.dRevisionLab)} work days` : ''}>{fVar(w.dRevision)}</td>
                           <td className={`${td} text-right font-semibold ${colVar(w.dTotal)}`}>{fVar(w.dTotal)}</td>
                           <td className={`${td} text-right ${colVar(acumulados[k])}`}>{fVar(acumulados[k])}</td>
-                          <td className={`${td} text-right`} title={w.concurrencia ? `Explained by the chains: ${fVar(w.concurrencia.explicado)} d · ${w.concurrencia.cadenas.filter(c => c.propio > 0).length} delay the finish on their own` : 'Not calculated'}>
-                            {w.concurrencia ? <>{w.concurrencia.cadenas.length}{w.concurrencia.cadenas.some(c => c.propio > 0) ? ` (${w.concurrencia.cadenas.filter(c => c.propio > 0).length})` : ''}</> : '—'}
+                          <td className={`${td} text-right`} data-mip-ir-control={w.n}
+                            title={w.concurrencia ? `Explained by the chains: ${fVar(w.concurrencia.explicado)} d · ${w.concurrencia.cadenas.filter(c => c.propio > 0).length} delay the finish on their own${cadenasQueMandan(w.concurrencia).length ? '\nClick: go to the controlling chain' : ''}` : 'Not calculated'}
+                            onClick={e => { if (w.concurrencia) { e.stopPropagation(); irACadenas(k, false); } }}>
+                            {w.concurrencia ? <span className={cadenasQueMandan(w.concurrencia).length ? 'underline decoration-dotted cursor-pointer text-[#312E81]' : ''}>{w.concurrencia.cadenas.length}{w.concurrencia.cadenas.some(c => c.propio > 0) ? ` (${w.concurrencia.cadenas.filter(c => c.propio > 0).length})` : ''}</span> : '—'}
                           </td>
-                          <td className={`${td} text-right ${w.concurrencia?.concurrentes ? 'text-[#B30000] font-semibold' : ''}`}>{w.concurrencia ? (w.concurrencia.concurrentes ? `${w.concurrencia.concurrentes}` : '0') : '—'}</td>
+                          <td className={`${td} text-right ${w.concurrencia?.concurrentes ? 'text-[#B30000] font-semibold' : ''}`} data-mip-ir-concurrentes={w.n}
+                            title={w.concurrencia?.concurrentes ? 'Click: go to the controlling chain and the chains concurrent with it' : ''}
+                            onClick={e => { if (w.concurrencia?.concurrentes) { e.stopPropagation(); irACadenas(k, true); } }}>
+                            {w.concurrencia ? (w.concurrencia.concurrentes ? <span className="underline decoration-dotted cursor-pointer">{w.concurrencia.concurrentes}</span> : '0') : '—'}
+                          </td>
                           <td className={`${td} text-right`} data-mip-fp-ventana={w.n} title={w.fpN ? `${w.fpN.rutas} float paths of N with ${w.fpN.acts} activities, ${w.fpN.origen === 'XER' ? 'stored in the XER of N (P6 or the last F9)' : 'calculated by T₃ (the XER of N has none)'}` : ''}>{w.fpN ? `${w.fpN.rutas} · ${w.fpN.origen}` : '—'}</td>
                           <td className={`${td} text-right`}>{w.revisiones.length} ({w.revisiones.filter(r => r.ruta === 'LP').length})</td>
                           <td className={`${td} text-right`}>{w.molestias.length}</td>
