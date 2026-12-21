@@ -39,12 +39,13 @@ interface Archivo {
 }
 
 const CLAVE = 'p6.ventanas';
-interface Ajustes { seguimiento: string; hitos: string; soloRuta: boolean }
+interface Ajustes { seguimiento: string; hitos: string; soloRuta: boolean; concurrencia: boolean }
+const AJ_DEF: Ajustes = { seguimiento: '', hitos: '', soloRuta: false, concurrencia: true };
 const leerAjustes = (): Ajustes => {
-  try { return { seguimiento: '', hitos: '', soloRuta: false, ...JSON.parse(localStorage.getItem(CLAVE) || '{}') }; } catch { return { seguimiento: '', hitos: '', soloRuta: false }; }
+  try { return { ...AJ_DEF, ...JSON.parse(localStorage.getItem(CLAVE) || '{}') }; } catch { return { ...AJ_DEF }; }
 };
 
-type Pestana = 'avance' | 'revisiones' | 'molestias' | 'hitos' | 'chequeos';
+type Pestana = 'avance' | 'concurrencia' | 'revisiones' | 'molestias' | 'hitos' | 'chequeos';
 
 export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   m: ModeloP6 | null;
@@ -63,6 +64,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   const [sel, setSel] = React.useState<number | null>(null);
   const [pestana, setPestana] = React.useState<Pestana>('avance');
   const [tiposAbiertos, setTiposAbiertos] = React.useState<Set<string>>(new Set());
+  const [cadenasCerradas, setCadenasCerradas] = React.useState<Set<number>>(new Set());
   const cancelar = React.useRef(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => { try { localStorage.setItem(CLAVE, JSON.stringify(aj)); } catch { /* sin almacenamiento */ } }, [aj]);
@@ -111,7 +113,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
       huella: a.huella!,
       cargar: async () => (a.file ? leerXer(decodificarXer(new Uint8Array(await a.file.arrayBuffer()))) : m!.xer),
     }));
-    const op = { seguimiento: aj.seguimiento.trim(), hitos: aj.hitos.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean) };
+    const op = { seguimiento: aj.seguimiento.trim(), hitos: aj.hitos.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean), concurrencia: aj.concurrencia };
     try {
       const v = await analizarCadena(fuentes, op, async (k, n, texto) => {
         setProgreso({ k, n, texto });
@@ -154,18 +156,21 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     ws.getCell('A1').font = { bold: true, color: { argb: NAVY } };
     ws.getCell('A2').value = 'Progress = half-step H − N (N with only the progress of N+1, at the data date of N+1) · Revisions = N+1 − H (non-progress changes) · Progress + Revisions = Total';
     ws.getCell('A2').font = { italic: true, color: { argb: 'FF5A6A74' } };
-    const colsS = ['Window', 'N data date', 'N+1 data date', 'Period (d)', 'Finish N', 'Finish H (half-step)', 'Finish N+1', 'Progress (d)', 'Revisions (d)', 'Total (d)', 'Cumulative (d)', 'Progress (work d)', 'Revisions (work d)', 'Revisions (n)', 'Revisions on LP / near-critical', 'Nuisances (n)', 'Starts', 'Finishes', 'Checks', 'N file', 'N+1 file'];
+    const colsS = ['Window', 'N data date', 'N+1 data date', 'Period (d)', 'Finish N', 'Finish H (half-step)', 'Finish N+1', 'Progress (d)', 'Revisions (d)', 'Total (d)', 'Cumulative (d)', 'Progress (work d)', 'Revisions (work d)', 'Revisions (n)', 'Revisions on LP / near-critical', 'Nuisances (n)', 'Starts', 'Finishes', 'Delay chains (n)', 'Chains delaying alone (n)', 'Explained by chains (d)', 'Concurrent (d)', 'Dominant chain only (d)', 'Checks', 'N file', 'N+1 file'];
     cabecera(ws, 3, colsS);
     ventanas.forEach((w, k) => {
       const r = ws.addRow([w.n, fecha(w.a.fechaDatos), fecha(w.b.fechaDatos), w.diasPeriodo, fecha(w.finN), fecha(w.finH), fecha(w.finN1), w.dAvance, w.dRevision, w.dTotal, acumulados[k], w.dAvanceLab, w.dRevisionLab,
-        w.revisiones.length, w.revisiones.filter(x => x.ruta).length, w.molestias.length, w.avance.inicios, w.avance.fines, w.avisos.join(' | ') || null, w.a.archivo, w.b.archivo]);
+        w.revisiones.length, w.revisiones.filter(x => x.ruta).length, w.molestias.length, w.avance.inicios, w.avance.fines,
+        w.concurrencia?.cadenas.length ?? null, w.concurrencia ? w.concurrencia.cadenas.filter(c => c.propio > 0).length : null, w.concurrencia?.explicado ?? null, w.concurrencia?.concurrentes ?? null, w.concurrencia?.solo ?? null,
+        w.avisos.join(' | ') || null, w.a.archivo, w.b.archivo]);
       [8, 9, 10, 11].forEach(c => rojoVerde(r.getCell(c), r.getCell(c).value as number));
     });
-    const rt = ws.addRow(['Total', fecha(ventanas[0].a.fechaDatos), fecha(ventanas[ventanas.length - 1].b.fechaDatos), null, fecha(tot.finPrimero), null, fecha(tot.finUltimo), tot.avance, tot.revision, tot.total, tot.directo]);
+    const rt = ws.addRow(['Total', fecha(ventanas[0].a.fechaDatos), fecha(ventanas[ventanas.length - 1].b.fechaDatos), null, fecha(tot.finPrimero), null, fecha(tot.finUltimo), tot.avance, tot.revision, tot.total, tot.directo,
+      null, null, null, null, null, null, null, null, null, tot.explicado, tot.concurrentes, tot.solo]);
     rt.font = { bold: true };
     rt.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE3E5F6' } }; });
     [2, 3, 5, 6, 7].forEach(c => { ws.getColumn(c).numFmt = 'dd-mmm-yy'; });
-    [8, 9, 18, 12, 18, 18, 11, 11, 11, 11, 13, 12, 12, 11, 14, 11, 8, 8, 60, 28, 28].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
+    [8, 9, 18, 12, 18, 18, 11, 11, 11, 11, 13, 12, 12, 11, 14, 11, 8, 8, 11, 12, 12, 11, 12, 60, 28, 28].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     // Progress
     const wp = wb.addWorksheet('Progress', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
     cabecera(wp, 1, ['Window', 'N data date', 'Activity ID', 'Activity Name', 'Path in N', 'Longest path in H', 'Status N', 'Status N+1', 'Start N', 'Finish N', 'Start H', 'Finish H', 'Start var. (d)', 'Finish var. (d)', 'TF N (d)', 'TF H (d)']);
@@ -175,6 +180,20 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     }
     [2, 9, 10, 11, 12].forEach(c => { wp.getColumn(c).numFmt = 'dd-mmm-yy'; });
     [8, 11, 18, 50, 13, 10, 12, 12, 11, 11, 11, 11, 10, 10, 8, 8].forEach((w, k) => { wp.getColumn(k + 1).width = w; });
+    // Concurrency (fase 1: cadenas de retraso y prueba but-for; sin responsables)
+    if (ventanas.some(w => w.concurrencia)) {
+      const wc = wb.addWorksheet('Concurrency', { views: [{ state: 'frozen', ySplit: 2, xSplit: 4 }] });
+      wc.getCell('A1').value = 'Delay chains: critical / near-critical activities of N that did not progress as N planned by the data date of N+1, joined by logic · Own delay (but-for) = tracking finish with only this chain as it was and the others cured − tracking finish with all cured · No responsibility assigned';
+      wc.getCell('A1').font = { italic: true, color: { argb: 'FF5A6A74' } };
+      cabecera(wc, 2, ['Window', 'N+1 data date', 'Chain', 'Own delay (d)', 'Concurrent with chains', 'Activity ID', 'Activity Name', 'Path in N', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var. (d)', 'Subcontractor']);
+      for (const w of ventanas) for (const c of w.concurrencia?.cadenas ?? []) for (const a of c.acts) {
+        const r = wc.addRow([w.n, fecha(w.b.fechaDatos), c.k, c.propio, c.concurre.join(', ') || null, a.codigo, a.nombre, a.ruta === 'LP' ? 'Longest path' : 'Near-critical', a.deficit, fecha(a.desde), fecha(a.finN), fecha(a.finH), a.dFin, a.subc || null]);
+        rojoVerde(r.getCell(4), c.propio); rojoVerde(r.getCell(13), a.dFin);
+        if (c.concurre.length) r.getCell(5).font = { bold: true, color: { argb: 'FFB30000' } };
+      }
+      [2, 10, 11, 12].forEach(c => { wc.getColumn(c).numFmt = 'dd-mmm-yy'; });
+      [8, 11, 7, 10, 14, 18, 50, 13, 40, 12, 11, 11, 10, 18].forEach((w, k) => { wc.getColumn(k + 1).width = w; });
+    }
     // Revisions
     const wr = wb.addWorksheet('Revisions', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
     cabecera(wr, 1, ['Window', 'N+1 data date', 'Type', 'Predecessor', 'Activity ID (successor)', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path (H / N+1)']);
@@ -259,11 +278,64 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   const codigo = (c: string) => <button onClick={() => onIr(c)} className="text-[#312E81] font-semibold hover:underline cursor-pointer" title={`${c} · go to the activity in the open schedule`}>{c}</button>;
   const etiquetaRuta = (r: string) => (r === 'LP' ? <span className="px-1 rounded bg-[#FDE2E2] text-[#B30000] font-semibold">LP</span> : r === 'NC' ? <span className="px-1 rounded bg-[#FEF3C7] text-[#92400E]">near</span> : null);
 
+  const concurrencia = (w: Ventana) => {
+    const c = w.concurrencia!;
+    const conRetraso = c.cadenas.filter(x => x.propio > 0);
+    return (
+      <div>
+        <div id="p6-mip-conc-resumen" className="px-3 py-2 leading-relaxed text-[#14212A] border-b border-[#EEF2F3] bg-[#FAFBFD]">
+          <b>{c.sospechosas}</b> critical / near-critical activities of N without the progress N planned by {fFecha(w.b.fechaDatos)} · <b>{c.cadenas.length}</b> delay chain{c.cadenas.length === 1 ? '' : 's'}
+          {c.omitidas ? <span className="text-[#92400E]"> (+{c.omitidas} smaller not simulated)</span> : null}
+          {' '}· {ajUsados?.seguimiento || 'project finish'}: H {fFecha(c.finH)}, with every chain as planned {fFecha(c.finSinRetrasos)} → <b className={colVar(c.explicado)}>explained {fVar(c.explicado)} d</b> of progress {fVar(w.dAvance)} d
+          {' '}· <b className={c.concurrentes > 0 ? 'text-[#B30000]' : ''}>{c.concurrentes > 0 ? `concurrent ${c.concurrentes} d (${conRetraso.length} chains delay the finish on their own)` : conRetraso.length === 1 ? `no concurrency: only chain ${conRetraso[0].k} delays the finish on its own` : 'no chain delays the finish on its own'}</b>
+          {c.dominante != null && c.concurrentes > 0 ? <> · chain {c.dominante} alone {fVar(c.solo)} d more</> : null}
+          <div className="text-[10.5px] text-[#5A6A74]">Own delay (but-for) = finish with only that chain as it was and the others as N planned − finish with all of them as planned. Concurrency here is only the schedule test (same window, each delays the finish on its own, AACE 29R-03 §4.2); responsibility is not assigned: a professional must review the chains against the project records.</div>
+        </div>
+        <table className="w-full border-collapse">
+          <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var.', 'Subcontractor'].map(x => <th key={x} className={th}>{x}</th>)}</tr></thead>
+          <tbody>
+            {c.cadenas.map(ch => {
+              const abierta = !cadenasCerradas.has(ch.k);
+              return (
+                <React.Fragment key={ch.k}>
+                  <tr data-mip-cadena={ch.k} onClick={() => setCadenasCerradas(s => { const n = new Set(s); if (n.has(ch.k)) n.delete(ch.k); else n.add(ch.k); return n; })}
+                    className="cursor-pointer bg-[#EEF0FB] hover:bg-[#E3E5F6]">
+                    <td colSpan={9} className={`${td} font-semibold text-[#312E81]`}>
+                      {abierta ? <ChevronDown className="w-3 h-3 inline -mt-0.5" /> : <ChevronRight className="w-3 h-3 inline -mt-0.5" />} Chain {ch.k} · {ch.acts.length} activit{ch.acts.length === 1 ? 'y' : 'ies'} · since {fFecha(ch.desde)}
+                      <span className={`ml-2 ${colVar(ch.propio)}`}>own delay {fVar(ch.propio)} d</span>
+                      {ch.concurre.length ? <span className="ml-2 px-1 rounded bg-[#FDE2E2] text-[#B30000]">concurrent with chain{ch.concurre.length === 1 ? '' : 's'} {ch.concurre.join(', ')}</span> : null}
+                      {ch.subc.length ? <span className="ml-2 font-normal text-[#5A6A74]">{ch.subc.join(' · ')}</span> : null}
+                    </td>
+                  </tr>
+                  {abierta && ch.acts.map(a => (
+                    <tr key={a.codigo} data-mip-cadena-act={a.codigo} className="hover:bg-[#F7F8FC]">
+                      <td className={td} style={{ paddingLeft: 22 }}>{codigo(a.codigo)}</td>
+                      <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={a.nombre}>{a.nombre}</td>
+                      <td className={td}>{etiquetaRuta(a.ruta)}</td>
+                      <td className={td}>{a.deficit}</td>
+                      <td className={`${td} text-right`}>{fFecha(a.desde)}</td>
+                      <td className={`${td} text-right`}>{fFecha(a.finN)}</td>
+                      <td className={`${td} text-right`}>{fFecha(a.finH)}</td>
+                      <td className={`${td} text-right font-semibold ${colVar(a.dFin)}`}>{fVar(a.dFin)}</td>
+                      <td className={td}>{a.subc}</td>
+                    </tr>
+                  ))}
+                </React.Fragment>
+              );
+            })}
+            {!c.cadenas.length && <tr><td colSpan={9} className={`${td} text-[#5A6A74]`}>No critical or near-critical activity fell behind what N planned for the period.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
   const detalle = () => {
     if (!v) return null;
     const revs = aj.soloRuta ? v.revisiones.filter(r => r.ruta) : v.revisiones;
     const pest: [Pestana, string][] = [
       ['avance', `Progress · critical & near-critical of N (${v.filasAvance.length})`],
+      ...(v.concurrencia ? [['concurrencia', `Delay chains (${v.concurrencia.cadenas.length}${v.concurrencia.cadenas.filter(c => c.propio > 0).length > 1 ? ' · concurrent' : ''})`] as [Pestana, string]] : []),
       ['revisiones', `Revisions (${v.revisiones.length} · ${v.revisiones.filter(r => r.ruta === 'LP').length} on LP)`],
       ['molestias', `Nuisances (${v.molestias.length})`],
       ...(v.hitos.length ? [['hitos', `Milestones (${v.hitos.length})`] as [Pestana, string]] : []),
@@ -308,6 +380,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               </tbody>
             </table>
           )}
+          {pestana === 'concurrencia' && v.concurrencia && concurrencia(v)}
           {pestana === 'revisiones' && (
             <table className="w-full border-collapse">
               <thead><tr>{['Activity ID / Predecessor', 'Successor', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
@@ -461,6 +534,9 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                 <input id="p6-mip-hitos" value={aj.hitos} onChange={e => setAj({ ...aj, hitos: e.target.value })} placeholder="e.g. 16.Fin, AC7"
                   className="flex-1 h-[22px] border border-[#C9CDEB] rounded px-1.5" />
               </label>
+              <label className="flex items-center gap-1.5" title="Phase 1 of concurrency: per window, the chains of critical / near-critical activities that did not progress as planned and a but-for test of each one (one more scheduling per chain; ~0.5 s per window)">
+                <input id="p6-mip-concurrencia" type="checkbox" checked={aj.concurrencia} onChange={e => setAj({ ...aj, concurrencia: e.target.checked })} /> Delay chains &amp; concurrency (but-for)
+              </label>
               {proyectos.size > 1 && <div className="text-[#92400E]">The files have different project names ({[...proyectos].join(' / ')}).</div>}
               <div className="flex items-center gap-2">
                 {progreso ? (
@@ -496,14 +572,21 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
             ) : (
               <>
                 <div className="flex gap-3 px-3 py-2 border-b border-[#D5DEE2] items-stretch">
-                  <div id="p6-mip-total" className="grid grid-cols-3 gap-2 shrink-0 content-start">
+                  <div id="p6-mip-total" className={`grid ${ventanas.some(w => w.concurrencia) ? 'grid-cols-4' : 'grid-cols-3'} gap-2 shrink-0 content-start`}>
                     {([['Progress', tot.avance], ['Revisions', tot.revision], ['Total', tot.total]] as [string, number][]).map(([n, x]) => (
                       <div key={n} className="rounded-lg border border-[#C9CDEB] px-3 py-1.5 min-w-[92px]">
                         <div className="text-[10px] text-[#5A6A74]">{n}</div>
                         <div className={`text-lg font-bold leading-tight ${colVar(x)}`}>{fVar(x)} d</div>
                       </div>
                     ))}
-                    <div className="col-span-3 text-[10.5px] text-[#5A6A74] leading-snug">
+                    {ventanas.some(w => w.concurrencia) && (
+                      <div id="p6-mip-conc-total" className="rounded-lg border border-[#C9CDEB] px-3 py-1.5 min-w-[92px]" title={`Delay chains explain ${fVar(tot.explicado)} d of the progress variance; in ${tot.ventanasConcurrencia} window(s) two or more chains delay the finish on their own`}>
+                        <div className="text-[10px] text-[#5A6A74]">Concurrent</div>
+                        <div className={`text-lg font-bold leading-tight ${tot.concurrentes > 0 ? 'text-[#B30000]' : 'text-[#14212A]'}`}>{tot.concurrentes} d</div>
+                        <div className="text-[10px] text-[#5A6A74]">{tot.ventanasConcurrencia} window{tot.ventanasConcurrencia === 1 ? '' : 's'}</div>
+                      </div>
+                    )}
+                    <div className="col-span-4 text-[10.5px] text-[#5A6A74] leading-snug">
                       {ajUsados?.seguimiento || 'Project finish'}: {fFecha(tot.finPrimero)} ({fFecha(ventanas[0].a.fechaDatos)}) → {fFecha(tot.finUltimo)} ({fFecha(ventanas[ventanas.length - 1].b.fechaDatos)})
                       {tot.directo != null && Math.abs(tot.directo - tot.total) > 0.05 ? <span className="text-[#B30000]"> · sum ≠ direct difference ({fVar(tot.directo)})</span> : <span> · sum = direct difference ✓</span>}
                     </div>
@@ -515,7 +598,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                 </div>
                 <div id="p6-mip-ventanas" className={`overflow-auto ${v ? 'max-h-[32%]' : 'flex-1'}`}>
                   <table className="w-full border-collapse">
-                    <thead><tr>{['Window', 'N data date', 'N+1 data date', 'Days', 'Finish N', 'Finish H', 'Finish N+1', 'Progress', 'Revisions', 'Total', 'Cumulative', 'Revisions (LP)', 'Nuisances', 'Checks'].map(c => <th key={c} className={`${th} ${c === 'Window' || c.includes('date') ? '' : 'text-right'}`}>{c}</th>)}</tr></thead>
+                    <thead><tr>{['Window', 'N data date', 'N+1 data date', 'Days', 'Finish N', 'Finish H', 'Finish N+1', 'Progress', 'Revisions', 'Total', 'Cumulative', 'Chains', 'Concurrent', 'Revisions (LP)', 'Nuisances', 'Checks'].map(c => <th key={c} className={`${th} ${c === 'Window' || c.includes('date') ? '' : 'text-right'}`}>{c}</th>)}</tr></thead>
                     <tbody>
                       {ventanas.map((w, k) => (
                         <tr key={k} data-mip-ventana={w.n} onClick={() => setSel(k)} className={`cursor-pointer ${sel === k ? 'bg-[#EEF0FB] font-semibold' : 'hover:bg-[#F7F8FC]'}`}>
@@ -530,6 +613,10 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                           <td className={`${td} text-right ${colVar(w.dRevision)}`} title={w.dRevisionLab != null ? `${fVar(w.dRevisionLab)} work days` : ''}>{fVar(w.dRevision)}</td>
                           <td className={`${td} text-right font-semibold ${colVar(w.dTotal)}`}>{fVar(w.dTotal)}</td>
                           <td className={`${td} text-right ${colVar(acumulados[k])}`}>{fVar(acumulados[k])}</td>
+                          <td className={`${td} text-right`} title={w.concurrencia ? `Explained by the chains: ${fVar(w.concurrencia.explicado)} d · ${w.concurrencia.cadenas.filter(c => c.propio > 0).length} delay the finish on their own` : 'Not calculated'}>
+                            {w.concurrencia ? <>{w.concurrencia.cadenas.length}{w.concurrencia.cadenas.some(c => c.propio > 0) ? ` (${w.concurrencia.cadenas.filter(c => c.propio > 0).length})` : ''}</> : '—'}
+                          </td>
+                          <td className={`${td} text-right ${w.concurrencia?.concurrentes ? 'text-[#B30000] font-semibold' : ''}`}>{w.concurrencia ? (w.concurrencia.concurrentes ? `${w.concurrencia.concurrentes}` : '0') : '—'}</td>
                           <td className={`${td} text-right`}>{w.revisiones.length} ({w.revisiones.filter(r => r.ruta === 'LP').length})</td>
                           <td className={`${td} text-right`}>{w.molestias.length}</td>
                           <td className={`${td} text-right ${w.avisos.length ? 'text-[#92400E]' : 'text-[#15803D]'}`} title={w.avisos.join('\n')}>{w.avisos.length ? `⚠ ${w.avisos.length}` : '✓'}</td>
@@ -539,7 +626,8 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                         <td className={td}>Total</td><td className={td}>{fFecha(ventanas[0].a.fechaDatos)}</td><td className={td}>{fFecha(ventanas[ventanas.length - 1].b.fechaDatos)}</td><td className={td} />
                         <td className={`${td} text-right`}>{fFecha(tot.finPrimero)}</td><td className={td} /><td className={`${td} text-right`}>{fFecha(tot.finUltimo)}</td>
                         <td className={`${td} text-right ${colVar(tot.avance)}`}>{fVar(tot.avance)}</td><td className={`${td} text-right ${colVar(tot.revision)}`}>{fVar(tot.revision)}</td><td className={`${td} text-right ${colVar(tot.total)}`}>{fVar(tot.total)}</td>
-                        <td colSpan={4} className={td} />
+                        <td className={td} /><td className={`${td} text-right ${tot.concurrentes ? 'text-[#B30000]' : ''}`}>{ventanas.some(w => w.concurrencia) ? tot.concurrentes : ''}</td>
+                        <td colSpan={3} className={td} />
                       </tr>
                     </tbody>
                   </table>

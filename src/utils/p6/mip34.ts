@@ -13,6 +13,7 @@
 import { Calendario, aMinutos, type Minutos } from './calendario';
 import { programar, rutaMasLarga, esLoe, type ActividadCpm, type Rel } from './cpm';
 import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } from './modelo';
+import { clasificacionXer } from './vistaEjecucion';
 import { celda, type TablaXer, type Xer } from './xer';
 
 const DIA = 1440;
@@ -305,10 +306,40 @@ function menorHolgura(p: Programa): number {
   return isFinite(min) ? min : 0;
 }
 
-export function catalogoRevisiones(xN: Xer, xN1: Xer, H: Programa, P1: Programa, pN: Programa, umbral: (p: Programa, i: number) => number): { revisiones: Revision[]; molestias: Molestia[] } {
+/**
+ * Holgura de referencia para «crítica / casi crítica» (4.3.A.2, criterio del menor valor): la de la ruta que
+ * conduce lo que se sigue —la actividad de control o, sin ella, la menor holgura de la ruta más larga—, no la
+ * menor del cronograma: actividades con restricciones vencidas o atadas a hitos intermedios pueden tener mucha
+ * menos (con los XER de T₃, −99 / −139 d frente a −34 d de la ruta más larga) y dejarían fuera la ruta real.
+ */
+export function holguraReferencia(p: Programa, seg: string | null): number {
+  if (seg) {
+    const i = p.porCodigo.get(seg);
+    const a = i === undefined ? undefined : p.acts[i];
+    if (a && a.estado !== 'Terminada' && a.TF != null) return a.TF;
+  }
+  let min = Infinity;
+  for (const i of p.lp) { const a = p.acts[i]; if (a.estado !== 'Terminada' && a.TF != null && !esLoe(a)) min = Math.min(min, a.TF); }
+  return isFinite(min) ? min : menorHolgura(p);
+}
+
+/** Antecesoras (por la lógica) de la actividad de control; null = sin actividad de control (todo cuenta). */
+function antecesoras(p: Programa, seg: string | null): Uint8Array | null {
+  const t = seg ? p.porCodigo.get(seg) : undefined;
+  if (t === undefined) return null;
+  const preds: number[][] = p.acts.map(() => []);
+  for (const r of p.rels) preds[r.succ].push(r.pred);
+  const en = new Uint8Array(p.acts.length);
+  const pila = [t];
+  en[t] = 1;
+  while (pila.length) { const v = pila.pop()!; for (const w of preds[v]) if (!en[w]) { en[w] = 1; pila.push(w); } }
+  return en;
+}
+
+export function catalogoRevisiones(xN: Xer, xN1: Xer, H: Programa, P1: Programa, pN: Programa, umbral: (p: Programa, i: number) => number, seg: string | null = null): { revisiones: Revision[]; molestias: Molestia[] } {
   const tN = xN.tablas.get('TASK')!, t1 = xN1.tablas.get('TASK')!;
   const calN = pN.m.calendarios, cal1 = P1.m.calendarios;
-  const minH = menorHolgura(H), min1 = menorHolgura(P1);
+  const minH = holguraReferencia(H, seg), min1 = holguraReferencia(P1, seg);
   const ruta = (codigo: string, borrada = false): Revision['ruta'] => {
     const a = criticidad(H, H.porCodigo.get(codigo), i => umbral(H, i), minH);
     if (a === 'LP' || borrada) return a;
@@ -475,6 +506,8 @@ export interface Ventana {
   lpN: number;
   lpH: number;
   lpN1: number;
+  /** Cadenas de retraso del período y prueba but-for (null si no se calculó). */
+  concurrencia: Concurrencia | null;
 }
 
 const difDias = (a: Minutos | null, b: Minutos | null) => (a == null || b == null ? null : Math.round(((b - a) / DIA) * 10) / 10);
@@ -484,6 +517,8 @@ export interface OpcionesVentana {
   seguimiento: string;
   /** Hitos intermedios a seguir (Activity ID). */
   hitos: string[];
+  /** Calcular las cadenas de retraso y la concurrencia (but-for); cuesta una programación por cadena. */
+  concurrencia?: boolean;
 }
 
 /** Umbral de casi crítica de 3.4.G: menor holgura + duración del período (tiempo laborable del calendario de cada actividad). */
@@ -499,15 +534,16 @@ export function analizarVentana(n: number, xN: Xer, pN: Programa, hN: HuellaXer,
   const iSeg = seg ? p1.porCodigo.get(seg) ?? pN.porCodigo.get(seg) : undefined;
   const calSeg = iSeg !== undefined ? (p1.porCodigo.get(seg!) !== undefined ? p1.acts[iSeg].cal : pN.acts[iSeg].cal) : p1.m.calendarios.values().next().value as Calendario;
   const lab = (a: Minutos | null, b: Minutos | null) => (a == null || b == null ? null : Math.round(((calSeg.trabajo(b) - calSeg.trabajo(a)) / 60 / (calSeg.horasDia || 8)) * 10) / 10);
-  const { revisiones, molestias } = catalogoRevisiones(xN, xN1, H, p1, pN, umbral);
+  const { revisiones, molestias } = catalogoRevisiones(xN, xN1, H, p1, pN, umbral, seg);
   // Avance: actividades críticas y casi críticas de N (3.4.E.11)
-  const minN = menorHolgura(pN);
+  const minN = holguraReferencia(pN, seg);
+  const antN = antecesoras(pN, seg);
   const filasAvance: FilaAvance[] = [];
   const tN = pN.m.task;
   const estado = (p: Programa, i: number | undefined) => (i === undefined ? '' : celda(p.m.task, p.m.task.filas[i], 'status_code').replace('TK_', ''));
   const diasTF = (a: ActividadCpm | undefined) => (a?.TF == null ? null : Math.round(a.TF / 60 / (a.cal.horasDia || 8)));
   pN.acts.forEach((a, i) => {
-    if (a.estado === 'Terminada' || esLoe(a)) return;
+    if (a.estado === 'Terminada' || esLoe(a) || (antN && !antN[i])) return;
     const c = criticidad(pN, i, k => umbral(pN, k), minN);
     if (!c) return;
     const codigo = celda(tN, tN.filas[i], 'task_code');
@@ -544,6 +580,189 @@ export function analizarVentana(n: number, xN: Xer, pN: Programa, hN: HuellaXer,
     dAvanceLab: lab(finN, finH), dRevisionLab: lab(finH, finN1),
     hitos, avance: hs.avance, filasAvance, revisiones, molestias: [...hs.molestias, ...molestias], avisos,
     motorN: pN.motor, motorN1: p1.motor, lpN: pN.lp.size, lpH: H.lp.size, lpN1: p1.lp.size,
+    concurrencia: op.concurrencia === false ? null : analizarConcurrencia(pN, H, seg, umbral),
+  };
+}
+
+// ── Concurrencia: cadenas de retraso y prueba but-for (fase 1, sin responsables) ─────────────────
+
+/**
+ * Qué le faltó a una actividad respecto de lo que N preveía a la fecha de datos de N+1 y cómo «curarla»
+ * (dejarla como estaba prevista): planificada terminada → terminada en su fin temprano de N; planificada
+ * iniciada → iniciada en su inicio temprano de N con la duración restante prevista.
+ */
+interface Deficit {
+  i: number;
+  texto: string;
+  desde: Minutos;
+  cura: Partial<ActividadCpm>;
+}
+
+export interface ActRetraso {
+  codigo: string;
+  nombre: string;
+  /** Qué le faltó en el período («Not started», «Not finished», «Behind»). */
+  deficit: string;
+  /** Desde cuándo, según N, tendría que haber estado hecha (inicio o fin previsto, o la fecha de datos de N). */
+  desde: Minutos;
+  finN: Minutos | null;
+  finH: Minutos | null;
+  /** Fin en H − fin en N (días calendario). */
+  dFin: number | null;
+  ruta: 'LP' | 'NC';
+  subc: string;
+}
+
+export interface CadenaRetraso {
+  /** Número de la cadena en la ventana (1 = la que más retrasa por sí sola). */
+  k: number;
+  acts: ActRetraso[];
+  /** Primera fecha desde la que falta avance en la cadena. */
+  desde: Minutos;
+  /**
+   * Retraso propio (but-for): cuánto se va el fin de control si SOLO esta cadena se queda como quedó y todas
+   * las demás avanzan como N preveía (días calendario). > 0 = por sí sola retrasa el proyecto.
+   */
+  propio: number;
+  /** Otras cadenas (k) que también retrasan por sí solas en la misma ventana: concurrencia funcional posible. */
+  concurre: number[];
+  subc: string[];
+}
+
+export interface Concurrencia {
+  cadenas: CadenaRetraso[];
+  /** Actividades sospechosas (críticas o casi críticas en N con falta de avance). */
+  sospechosas: number;
+  /** Cadenas que no se simularon por el tope (las de menor retraso). */
+  omitidas: number;
+  finH: Minutos | null;
+  /** Fin si todas las sospechosas hubieran avanzado como N preveía. */
+  finSinRetrasos: Minutos | null;
+  /** finH − finSinRetrasos: retraso del período que explican las cadenas (días calendario). */
+  explicado: number | null;
+  /** Días en los que al menos dos cadenas retrasan por sí solas (el 2º mayor retraso propio). */
+  concurrentes: number;
+  /** Días que solo explica la cadena dominante (1º − 2º retraso propio). */
+  solo: number;
+  /** Cadena dominante (k) si una retrasa más que las demás. */
+  dominante: number | null;
+  /** Programaciones hechas. */
+  corridas: number;
+}
+
+const MAX_CADENAS = 20;
+
+const MESES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fDia = (t: Minutos) => { const d = new Date(t * 60000); return `${String(d.getUTCDate()).padStart(2, '0')}-${MESES[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(2)}`; };
+
+function deficitDe(pN: Programa, H: Programa, i: number, dd1: Minutos): Deficit | null {
+  const a = pN.acts[i], h = H.acts[i];
+  if (a.estado === 'Terminada' || esLoe(a) || a.ES == null || a.EF == null || !h) return null;
+  if (a.ES >= dd1) return null; // N no preveía avance en el período
+  const iniPrev = a.estado !== 'NoIniciada' && a.inicioReal != null ? a.inicioReal : a.ES;
+  if (a.EF <= dd1) {
+    if (h.estado === 'Terminada') return null;
+    return { i, texto: `Not finished (planned finish ${fDia(a.EF)})`, desde: a.EF,
+      cura: { estado: 'Terminada', inicioReal: h.inicioReal ?? iniPrev, finReal: a.EF, durRest: 0 } };
+  }
+  // Prevista en curso a la fecha de datos de N+1: lo que le quedaría
+  const hecho = a.cal.entre(Math.max(a.ES, pN.m.fechaDatos), dd1);
+  const restPrev = Math.max(0, a.durRest - hecho);
+  if (h.estado === 'Terminada') return null;
+  if (h.estado === 'NoIniciada') return { i, texto: `Not started (planned start ${fDia(a.ES)})`, desde: a.ES,
+    cura: { estado: 'EnCurso', inicioReal: iniPrev, finReal: null, durRest: restPrev } };
+  if (h.durRest > restPrev + 60) {
+    const hd = 60 * (a.cal.horasDia || 8);
+    return { i, texto: `Behind: ${Math.round(h.durRest / hd * 10) / 10} d remaining vs ${Math.round(restPrev / hd * 10) / 10} d planned`, desde: Math.max(a.ES, pN.m.fechaDatos),
+      cura: { durRest: restPrev } };
+  }
+  return null;
+}
+
+/**
+ * Fase 1 de la concurrencia (3.4.H; 4.2.D): en el período, las actividades críticas o casi críticas de N
+ * que no avanzaron lo previsto se agrupan en cadenas independientes (una sospechosa que arrastra a otra
+ * por la lógica va en la misma cadena) y se hace la prueba but-for programando H con todas las cadenas
+ * «curadas» menos una. Las cadenas que por sí solas retrasan el fin en la misma ventana son concurrencia
+ * funcional posible; quién es responsable de cada una lo decide el analista (fase 2).
+ */
+export function analizarConcurrencia(pN: Programa, H: Programa, seg: string | null, umbral: (p: Programa, i: number) => number): Concurrencia {
+  const dd1 = H.m.fechaDatos;
+  const minN = holguraReferencia(pN, seg);
+  const antN = antecesoras(pN, seg);
+  const clasif = clasificacionXer(pN.m.xer);
+  const t = pN.m.task;
+  const defs: Deficit[] = [];
+  const rutaDe = new Map<number, 'LP' | 'NC'>();
+  pN.acts.forEach((_, i) => {
+    if (antN && !antN[i]) return;
+    const c = criticidad(pN, i, k => umbral(pN, k), minN);
+    if (!c) return;
+    const d = deficitDe(pN, H, i, dd1);
+    if (d) { defs.push(d); rutaDe.set(i, c); }
+  });
+  // Cadenas: unión de las sospechosas que se alcanzan por la lógica (sucesoras)
+  const succs: number[][] = pN.acts.map(() => []);
+  for (const r of H.rels) succs[r.pred].push(r.succ);
+  const esSosp = new Map(defs.map((d, k) => [d.i, k]));
+  const padre = defs.map((_, k) => k);
+  const raiz = (k: number): number => (padre[k] === k ? k : (padre[k] = raiz(padre[k])));
+  for (let k = 0; k < defs.length; k++) {
+    const visto = new Uint8Array(pN.acts.length);
+    const pila = [defs[k].i];
+    visto[defs[k].i] = 1;
+    while (pila.length) {
+      const v = pila.pop()!;
+      for (const w of succs[v]) {
+        if (visto[w]) continue;
+        visto[w] = 1;
+        const j = esSosp.get(w);
+        if (j !== undefined) padre[raiz(j)] = raiz(k);
+        pila.push(w);
+      }
+    }
+  }
+  const grupos = new Map<number, Deficit[]>();
+  defs.forEach((d, k) => { const r = raiz(k); (grupos.get(r) ?? grupos.set(r, []).get(r)!).push(d); });
+  const finDe = (acts: ActividadCpm[], finT: Minutos) => {
+    if (!seg) return finT;
+    const i = H.porCodigo.get(seg);
+    return i === undefined ? null : finDeAct(acts[i]);
+  };
+  const finH = finSeguimiento(H, seg);
+  const filasGrupo = [...grupos.values()].map(ds => {
+    const acts: ActRetraso[] = ds.map(d => {
+      const a = pN.acts[d.i], h = H.acts[d.i];
+      const codigo = celda(t, t.filas[d.i], 'task_code');
+      return { codigo, nombre: celda(t, t.filas[d.i], 'task_name'), deficit: d.texto, desde: d.desde, finN: finDeAct(a), finH: finDeAct(h), dFin: difDias(finDeAct(a), finDeAct(h)), ruta: rutaDe.get(d.i)!, subc: clasif.get(codigo)?.subcontratista || '' };
+    }).sort((x, y) => (x.finN ?? 0) - (y.finN ?? 0));
+    return { ds, acts, peso: Math.max(...acts.map(a => a.dFin ?? 0)) };
+  }).sort((x, y) => y.peso - x.peso);
+  const usadas = filasGrupo.slice(0, MAX_CADENAS);
+  const omitidas = filasGrupo.length - usadas.length;
+  let corridas = 0;
+  const simular = (curar: Deficit[]) => {
+    const acts = H.acts.map(a => ({ ...a }));
+    for (const d of curar) Object.assign(acts[d.i], d.cura);
+    const res = programar(acts, H.rels, { fechaDatos: dd1, finProyecto: H.m.finProyecto, lagSsDesdeInicioTemprano: lagSsDesdeInicioTemprano(H.m) });
+    corridas++;
+    return finDe(acts, res.finTemprano);
+  };
+  const todas = usadas.flatMap(g => g.ds);
+  const finSin = todas.length ? simular(todas) : finH;
+  const cadenas: CadenaRetraso[] = usadas.map(g => {
+    const resto = usadas.filter(x => x !== g).flatMap(x => x.ds);
+    const fin = usadas.length === 1 ? finH : simular(resto);
+    const subc = [...new Set(g.acts.map(a => a.subc).filter(Boolean))];
+    return { k: 0, acts: g.acts, desde: Math.min(...g.acts.map(a => a.desde)), propio: Math.max(0, difDias(finSin, fin) ?? 0), concurre: [], subc };
+  }).sort((x, y) => y.propio - x.propio || x.desde - y.desde);
+  cadenas.forEach((c, k) => { c.k = k + 1; });
+  const conRetraso = cadenas.filter(c => c.propio > 0);
+  for (const c of conRetraso) c.concurre = conRetraso.filter(o => o !== c).map(o => o.k);
+  const p1 = conRetraso[0]?.propio ?? 0, p2 = conRetraso[1]?.propio ?? 0;
+  return {
+    cadenas, sospechosas: defs.length, omitidas, finH, finSinRetrasos: finSin, explicado: difDias(finSin, finH),
+    concurrentes: Math.round(p2 * 10) / 10, solo: Math.round((p1 - p2) * 10) / 10, dominante: p1 > p2 ? conRetraso[0].k : null, corridas,
   };
 }
 
@@ -580,6 +799,12 @@ export async function analizarCadena(fuentes: FuenteXer[], op: OpcionesVentana, 
 /** Total de la cadena: la suma de los períodos debe ser la diferencia entre la primera y la última actualización (3.4.E.16). */
 export function totalCadena(v: Ventana[]) {
   const suma = (k: 'dAvance' | 'dRevision' | 'dTotal') => Math.round(v.reduce((s, x) => s + (x[k] ?? 0), 0) * 10) / 10;
+  const sumaC = (f: (c: Concurrencia) => number | null) => Math.round(v.reduce((s, x) => s + (x.concurrencia ? f(x.concurrencia) ?? 0 : 0), 0) * 10) / 10;
   const finPrimero = v[0]?.finN ?? null, finUltimo = v[v.length - 1]?.finN1 ?? null;
-  return { avance: suma('dAvance'), revision: suma('dRevision'), total: suma('dTotal'), finPrimero, finUltimo, directo: difDias(finPrimero, finUltimo) };
+  return {
+    avance: suma('dAvance'), revision: suma('dRevision'), total: suma('dTotal'), finPrimero, finUltimo, directo: difDias(finPrimero, finUltimo),
+    /** Concurrencia de la cadena: suma de las ventanas (3.4.E.16). */
+    explicado: sumaC(c => c.explicado), concurrentes: sumaC(c => c.concurrentes), solo: sumaC(c => c.solo),
+    ventanasConcurrencia: v.filter(x => (x.concurrencia?.concurrentes ?? 0) > 0).length,
+  };
 }
