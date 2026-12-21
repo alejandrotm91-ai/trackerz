@@ -338,21 +338,38 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   const chevron = (abierto: boolean) => (abierto ? <ChevronDown className="w-3 h-3 inline -mt-0.5" /> : <ChevronRight className="w-3 h-3 inline -mt-0.5" />);
   const sangria = (nivel: number) => 6 + 12 * nivel;
   /** Bandas de agrupación (recursivas) y, en la última, lo que dibuje `hojas`. */
-  function pintar<T>(nodos: Nodo<T>[], cols: number, extra: (nd: Nodo<T>) => React.ReactNode, hojas: (items: T[], nivel: number) => React.ReactNode, base = 0): React.ReactNode {
+  function pintar<T>(nodos: Nodo<T>[], cols: number, extra: (nd: Nodo<T>) => React.ReactNode, hojas: (items: T[], nivel: number) => React.ReactNode, base = 0,
+    resumen?: (items: T[]) => { span: number; celdas: React.ReactNode }): React.ReactNode {
     return nodos.map(nd => {
-      const ab = abierto(nd.key), c = BANDA[nd.nivel % BANDA.length];
+      const ab = abierto(nd.key), c = BANDA[nd.nivel % BANDA.length], r = resumen?.(nd.items);
       return (
         <React.Fragment key={nd.key}>
           <tr data-mip-grupo={nd.valor} data-mip-grupo-campo={nd.campo} data-mip-grupo-nivel={nd.nivel} onClick={() => alternar(nd.key)} className="cursor-pointer hover:brightness-95" style={{ background: c.bg, color: c.fg }}>
-            <td colSpan={cols} className={`${td} font-semibold`} style={{ paddingLeft: sangria(nd.nivel + base) }}>
+            <td colSpan={r ? r.span : cols} className={`${td} font-semibold`} style={{ paddingLeft: sangria(nd.nivel + base) }}>
               {chevron(ab)} <span className="font-normal opacity-70">{etqCampo(nd.campo)}:</span> <span className={nd.vacio ? 'italic font-normal' : ''}>{nd.valor}</span> · {nd.items.length}{extra(nd)}
             </td>
+            {r?.celdas}
           </tr>
-          {ab && (nd.hijos.length ? pintar(nd.hijos, cols, extra, hojas, base) : hojas(nd.items, nd.nivel + 1 + base))}
+          {ab && (nd.hijos.length ? pintar(nd.hijos, cols, extra, hojas, base, resumen) : hojas(nd.items, nd.nivel + 1 + base))}
         </React.Fragment>
       );
     });
   }
+  /** Resumen de una banda: inicio más temprano, fin más tardío, menor holgura y status agregado (como las bandas de T₃). */
+  const minDe = (xs: (number | null | undefined)[]) => xs.reduce<number | null>((m, x) => (x != null && (m == null || x < m) ? x : m), null);
+  const maxF = (xs: (number | null | undefined)[]) => xs.reduce<number | null>((m, x) => (x != null && (m == null || x > m) ? x : m), null);
+  const difD = (a: number | null, b: number | null) => (a == null || b == null ? null : Math.round(((b - a) / 1440) * 10) / 10);
+  const estadoBanda = (xs: string[]) => {
+    const l = xs.filter(x => x === 'NotStart' || x === 'Active' || x === 'Complete');
+    if (!l.length) return '';
+    return l.every(x => x === 'Complete') ? 'Complete' : l.every(x => x === 'NotStart') ? 'NotStart' : 'Active';
+  };
+  const cuentaEstados = (xs: string[]) => {
+    const n = (s: string) => xs.filter(x => x === s).length;
+    return [['NotStart', n('NotStart')], ['Active', n('Active')], ['Complete', n('Complete')], ['(deleted)', n('(deleted)')]].filter(([, k]) => k).map(([s, k]) => `${k} ${est(s as string)}`).join(' · ');
+  };
+  const celdaTf = (x: number | null) => <td className={`${td} text-right font-semibold ${x != null && x <= 0 ? 'text-[#B30000]' : ''}`}>{x ?? ''}</td>;
+  const celdaVar = (x: number | null, title: string) => <td className={`${td} text-right font-semibold ${colVar(x)}`} title={title}>{fVar(x)}</td>;
   const ordenNum = (a: number | null | undefined, b: number | null | undefined) => (aj.desc ? (b ?? -1e9) - (a ?? -1e9) : (a ?? 1e9) - (b ?? 1e9));
   const maxDe = (xs: (number | null | undefined)[]) => xs.reduce<number>((m, x) => (x != null && x > m ? x : m), -1e9);
 
@@ -412,6 +429,20 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               <td className={td}>{a.subc}</td>
             </tr>
           );
+          // Resumen de banda: primera fecha prevista, fin más tardío en N y en H, su variación, SCAP y SubC (si son uno solo)
+          const resumenC = (as: ActRetraso[], subc?: string) => {
+            const fN = maxF(as.map(a => a.finN)), fH = maxF(as.map(a => a.finH));
+            const uno = (xs: string[]) => { const u = [...new Set(xs.map(x => x || '(none)'))]; return u.length === 1 ? (u[0] === '(none)' ? '' : u[0]) : `${u.length} …`; };
+            const scaps = as.map(a => w.clasif?.[a.codigo]?.scap ?? ''), subcs = as.map(a => a.subc);
+            return <>
+              <td className={`${td} text-right font-semibold`} title="Earliest date planned by N">{fFecha(minDe(as.map(a => a.desde)))}</td>
+              <td className={`${td} text-right font-semibold`} title="Latest finish in N">{fFecha(fN)}</td>
+              <td className={`${td} text-right font-semibold`} title="Latest finish in H">{fFecha(fH)}</td>
+              {celdaVar(difD(fN, fH), 'Latest finish H − latest finish N (calendar days)')}
+              <td className={`${td} font-semibold max-w-[180px] overflow-hidden text-ellipsis`} title={[...new Set(scaps.map(x => x || '(none)'))].join(' · ')}>{uno(scaps)}</td>
+              <td className={`${td} font-semibold max-w-[220px] overflow-hidden text-ellipsis`} title={subc ?? [...new Set(subcs.map(x => x || '(none)'))].join(' · ')}>{subc ?? uno(subcs)}</td>
+            </>;
+          };
           // Hojas: las cadenas (banda) con sus actividades, por retraso propio
           const hojas = (its: ItemC[], nivel: number, pref: string) => {
             const porCadena = new Map<number, ItemC[]>();
@@ -421,12 +452,12 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               return (
                 <React.Fragment key={key}>
                   <tr data-mip-cadena={ch.k} onClick={() => alternar(key)} className="cursor-pointer bg-white hover:bg-[#F7F8FC] border-l-2 border-[#312E81]">
-                    <td colSpan={10} className={`${td} font-semibold text-[#312E81]`} style={{ paddingLeft: sangria(nivel) }}>
+                    <td colSpan={4} className={`${td} font-semibold text-[#312E81]`} style={{ paddingLeft: sangria(nivel) }}>
                       {chevron(ab)} Chain {ch.k} · {ch.acts.length} activit{ch.acts.length === 1 ? 'y' : 'ies'}{l.length < ch.acts.length ? ` (${l.length} here)` : ''} · since {fFecha(ch.desde)}
                       <span className={`ml-2 ${colVar(ch.propio)}`}>own delay {fVar(ch.propio)} d</span>
                       {ch.concurre.length ? <span className="ml-2 px-1 rounded bg-[#FDE2E2] text-[#B30000]">concurrent with chain{ch.concurre.length === 1 ? '' : 's'} {ch.concurre.join(', ')}</span> : null}
-                      {ch.subc.length ? <span className="ml-2 font-normal text-[#5A6A74]">{ch.subc.join(' · ')}</span> : null}
                     </td>
+                    {resumenC(l.map(i => i.a), ch.subc.join(' · '))}
                   </tr>
                   {ab && [...l].sort((x, y) => ordenNum(x.a.dFin, y.a.dFin)).map(it => filaAct(it, nivel))}
                 </React.Fragment>
@@ -444,9 +475,10 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
             return (
               <React.Fragment key={nd.key}>
                 <tr data-mip-grupo={nd.valor} data-mip-grupo-campo={nd.campo} data-mip-grupo-nivel={nd.nivel} onClick={() => alternar(nd.key)} className="cursor-pointer hover:brightness-95" style={{ background: col.bg, color: col.fg }}>
-                  <td colSpan={10} className={`${td} font-semibold`} style={{ paddingLeft: sangria(nd.nivel) }}>
+                  <td colSpan={4} className={`${td} font-semibold`} style={{ paddingLeft: sangria(nd.nivel) }}>
                     {chevron(ab)} <span className="font-normal opacity-70">{etqCampo(nd.campo)}:</span> <span className={nd.vacio ? 'italic font-normal' : ''}>{nd.valor}</span> · {nd.items.length}{extra(nd)}
                   </td>
+                  {resumenC(nd.items.map(i => i.a))}
                 </tr>
                 {ab && (nd.hijos.length ? pintarC(nd.hijos) : hojas(nd.items, nd.nivel + 1, nd.key))}
               </React.Fragment>
@@ -521,10 +553,28 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               const peor = maxDe(nd.items.map(f => f.dFin)), lp = nd.items.filter(f => f.ruta === 'LP').length;
               return <>{peor > -1e9 && <span className={`ml-2 ${colVar(peor)}`}>worst finish var. {fVar(peor)} d</span>}{lp ? <span className="ml-2 text-[#B30000] font-normal">{lp} on longest path</span> : null}</>;
             };
+            const resumenAv = (fs: FilaAvance[]) => {
+              const iN = minDe(fs.map(f => f.inicioN)), iH = minDe(fs.map(f => f.inicioH)), fN = maxF(fs.map(f => f.finN)), fH = maxF(fs.map(f => f.finH));
+              const eN = estadoBanda(fs.map(f => f.estadoN)), e1 = estadoBanda(fs.map(f => f.estadoN1));
+              return {
+                span: 4,
+                celdas: <>
+                  <td className={`${td} font-semibold`} data-mip-grupo-estado title={`N: ${cuentaEstados(fs.map(f => f.estadoN))}\nN+1: ${cuentaEstados(fs.map(f => f.estadoN1))}`}>{est(eN)} → {est(e1)}</td>
+                  <td className={`${td} text-right font-semibold`} title="Earliest start in N">{fFecha(iN)}</td>
+                  <td className={`${td} text-right font-semibold`} title="Earliest start in H">{fFecha(iH)}</td>
+                  {celdaVar(difD(iN, iH), 'Earliest start H − earliest start N (calendar days)')}
+                  <td className={`${td} text-right font-semibold`} title="Latest finish in N">{fFecha(fN)}</td>
+                  <td className={`${td} text-right font-semibold`} title="Latest finish in H">{fFecha(fH)}</td>
+                  {celdaVar(difD(fN, fH), 'Latest finish H − latest finish N (calendar days); the worst activity is in the label')}
+                  {celdaTf(minDe(fs.map(f => f.tfN)))}
+                  {celdaTf(minDe(fs.map(f => f.tfH)))}
+                </>,
+              };
+            };
             return (
               <table className="w-full border-collapse">
                 <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'LP in H', 'Status N → N+1', 'Start N', 'Start H', 'Start var.', 'Finish N', 'Finish H', 'Finish var.', 'TF N', 'TF H'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
-                <tbody>{niveles.length ? pintar(nodos, 13, extra, hojas) : hojas(v.filasAvance, 0)}</tbody>
+                <tbody>{niveles.length ? pintar(nodos, 13, extra, hojas, 0, resumenAv) : hojas(v.filasAvance, 0)}</tbody>
               </table>
             );
           })()}
