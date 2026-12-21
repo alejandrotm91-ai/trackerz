@@ -384,6 +384,50 @@ export function holguraTotalRelacion(acts: ActividadCpm[], r: Rel): number | nul
 }
 
 /**
+ * Holgura hacia el fin de control (minutos de trabajo del calendario de cada actividad; NaN = no conduce a él):
+ * cuánto puede retrasarse cada actividad sin mover el fin de control, SOLO por la lógica —sin sus restricciones
+ * propias ni Must Finish By—, con las fechas tempranas ya calculadas por `programar`. Es el criterio de «crítica /
+ * casi crítica» del análisis de ventanas (decisión del 21-dic-2026): con la Total Float, un hito con una restricción
+ * vencida y sin nada detrás (16.9.7.Fin10, Finish On 30-jun-26, TF −99 d; su sucesora tiene +117 d) pasaba por
+ * crítico aunque no toque el fin. objetivo = actividad de control (su fin temprano es el fin tardío; solo cuentan sus
+ * antecesoras) o null = fin temprano del proyecto (fin tardío de las actividades sin sucesoras vivas).
+ */
+export function holguraHaciaFin(acts: ActividadCpm[], rels: Rel[], finTemprano: Minutos, objetivo: number | null): Float64Array {
+  const n = acts.length;
+  const preds: Rel[][] = acts.map(() => []), succs: Rel[][] = acts.map(() => []);
+  for (const r of rels) { if (r.pred === r.succ) continue; preds[r.succ].push(r); succs[r.pred].push(r); }
+  const { orden } = ordenar(n, preds, succs);
+  const LS = new Float64Array(n).fill(NaN), LF = new Float64Array(n).fill(NaN), out = new Float64Array(n).fill(NaN);
+  for (let k = orden.length - 1; k >= 0; k--) {
+    const i = orden[k];
+    const a = acts[i];
+    if (a.estado === 'Terminada' || a.EF == null) continue;
+    const cal = a.cal;
+    const dur = durDe(a);
+    let lf = objetivo == null ? finTemprano : i === objetivo ? a.EF : Infinity;
+    let ls = Infinity;
+    for (const r of succs[i]) {
+      const s = acts[r.succ];
+      if (s.estado === 'Terminada' || esLoe(s) || isNaN(LF[r.succ])) continue;
+      switch (r.tipo) {
+        case 'FS': lf = Math.min(lf, cal.sumar(LS[r.succ], -r.lag, 'fin')); break;
+        case 'SS': ls = Math.min(ls, cal.sumar(LS[r.succ], -baseSs(a, r.lag).lag, 'inicio')); break;
+        case 'FF': lf = Math.min(lf, cal.sumar(LF[r.succ], -r.lag, 'fin')); break;
+        case 'SF': ls = Math.min(ls, cal.sumar(LF[r.succ], -baseSs(a, r.lag).lag, 'inicio')); break;
+      }
+    }
+    if (ls !== Infinity) lf = Math.min(lf, dur > 0 ? cal.sumar(ls, dur, 'fin') : ls);
+    if (lf === Infinity) continue;
+    const f = esHitoInicio(a) ? lf : cal.aFin(lf);
+    LF[i] = f;
+    LS[i] = dur > 0 ? cal.sumar(f, -dur, 'inicio') : f;
+    if (esLoe(a)) { const d = cal.entre(a.ES!, a.EF); LS[i] = d > 0 ? cal.sumar(f, -d, 'inicio') : f; }
+    out[i] = cal.entre(a.EF, f);
+  }
+  return out;
+}
+
+/**
  * Ruta más larga (Longest Path de P6): la cadena de actividades no terminadas que,
  * por relaciones conductoras, lleva al fin temprano del proyecto.
  */

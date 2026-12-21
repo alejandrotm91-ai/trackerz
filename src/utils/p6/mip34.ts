@@ -11,7 +11,7 @@
  * Signo: positivo = el fin se va más tarde (retraso), negativo = más temprano (ganancia), en días calendario.
  */
 import { Calendario, aMinutos, type Minutos } from './calendario';
-import { programar, rutaMasLarga, esLoe, type ActividadCpm, type Rel } from './cpm';
+import { programar, rutaMasLarga, esLoe, holguraHaciaFin, type ActividadCpm, type Rel } from './cpm';
 import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } from './modelo';
 import { clasificacionXer, type Clasificacion } from './vistaEjecucion';
 import { calcularFloatPaths, rutasGuardadas } from './floatPaths';
@@ -293,59 +293,57 @@ const CSTR_TXT: Record<string, string> = {
 };
 const textoRestr = (t: string, d: string) => (t ? `${CSTR_TXT[t] || t}${d ? ` ${d.slice(0, 10)}` : ''}` : '');
 
-/** Criticidad de una actividad en un programa: longest path o casi crítica (TF ≤ menor TF + umbral). */
-function criticidad(p: Programa, i: number | undefined, umbral: (i: number) => number, minTF: number): 'LP' | 'NC' | '' {
-  if (i === undefined) return '';
-  if (p.lp.has(i)) return 'LP';
-  const a = p.acts[i];
-  if (a.estado === 'Terminada' || a.TF == null) return '';
-  return a.TF <= minTF + umbral(i) ? 'NC' : '';
-}
-
-function menorHolgura(p: Programa): number {
-  let min = Infinity;
-  p.acts.forEach(a => { if (a.estado !== 'Terminada' && a.TF != null && !esLoe(a)) min = Math.min(min, a.TF); });
-  return isFinite(min) ? min : 0;
+/**
+ * Holgura hacia el fin de control de cada actividad (minutos de trabajo; NaN = no conduce a él), solo por la lógica:
+ * `holguraHaciaFin` del CPM anclado en la actividad de control (si sigue viva) o en el fin temprano del proyecto.
+ * Se calcula una vez por programa y actividad de control.
+ */
+const cacheHc = new WeakMap<Programa, Map<string, Float64Array>>();
+export function holguraControl(p: Programa, seg: string | null): Float64Array {
+  const m = cacheHc.get(p) ?? cacheHc.set(p, new Map()).get(p)!;
+  const k = seg ?? '';
+  let v = m.get(k);
+  if (!v) {
+    const t = seg ? p.porCodigo.get(seg) : undefined;
+    const obj = t !== undefined && p.acts[t].estado !== 'Terminada' && p.acts[t].EF != null ? t : null;
+    v = holguraHaciaFin(p.acts, p.rels, p.fin, obj);
+    m.set(k, v);
+  }
+  return v;
 }
 
 /**
- * Holgura de referencia para «crítica / casi crítica» (4.3.A.2, criterio del menor valor): la de la ruta que
- * conduce lo que se sigue —la actividad de control o, sin ella, la menor holgura de la ruta más larga—, no la
- * menor del cronograma: actividades con restricciones vencidas o atadas a hitos intermedios pueden tener mucha
- * menos (con los XER de T₃, −99 / −139 d frente a −34 d de la ruta más larga) y dejarían fuera la ruta real.
+ * Criticidad de una actividad en un programa (decisión del 21-dic-2026, a pedido del usuario: antes era TF ≤ menor TF
+ * de la ruta más larga + período y se colaban hitos con restricciones vencidas que no tocan el fin): por la holgura
+ * hacia el fin de control, solo por la lógica (`holguraControl`). «LP» = la ruta más larga de T₃ (sin actividad de
+ * control) o holgura hacia ella ≤ 0 (con actividad de control); «NC» = casi crítica, holgura hacia el fin ≤ tiempo
+ * laborable del período en su calendario (3.4.G). Las que no conducen al fin de control no cuentan.
  */
-export function holguraReferencia(p: Programa, seg: string | null): number {
-  if (seg) {
-    const i = p.porCodigo.get(seg);
-    const a = i === undefined ? undefined : p.acts[i];
-    if (a && a.estado !== 'Terminada' && a.TF != null) return a.TF;
-  }
-  let min = Infinity;
-  for (const i of p.lp) { const a = p.acts[i]; if (a.estado !== 'Terminada' && a.TF != null && !esLoe(a)) min = Math.min(min, a.TF); }
-  return isFinite(min) ? min : menorHolgura(p);
+function criticidad(p: Programa, i: number | undefined, umbral: (i: number) => number, seg: string | null): 'LP' | 'NC' | '' {
+  if (i === undefined) return '';
+  const a = p.acts[i];
+  if (a.estado === 'Terminada') return '';
+  const hc = holguraControl(p, seg)[i];
+  const conControl = !!seg && p.porCodigo.get(seg) !== undefined && !isNaN(holguraControl(p, seg)[p.porCodigo.get(seg)!]);
+  if (conControl ? hc <= 0 : p.lp.has(i)) return 'LP';
+  if (isNaN(hc) || esLoe(a)) return '';
+  return hc <= umbral(i) ? 'NC' : '';
 }
 
-/** Antecesoras (por la lógica) de la actividad de control; null = sin actividad de control (todo cuenta). */
-function antecesoras(p: Programa, seg: string | null): Uint8Array | null {
-  const t = seg ? p.porCodigo.get(seg) : undefined;
-  if (t === undefined) return null;
-  const preds: number[][] = p.acts.map(() => []);
-  for (const r of p.rels) preds[r.succ].push(r.pred);
-  const en = new Uint8Array(p.acts.length);
-  const pila = [t];
-  en[t] = 1;
-  while (pila.length) { const v = pila.pop()!; for (const w of preds[v]) if (!en[w]) { en[w] = 1; pila.push(w); } }
-  return en;
+/** Holgura hacia el fin de control en días laborables del calendario de la actividad (null si no conduce a él). */
+export function diasHc(p: Programa, i: number | undefined, seg: string | null): number | null {
+  if (i === undefined) return null;
+  const v = holguraControl(p, seg)[i];
+  return isNaN(v) ? null : Math.round(v / 60 / (p.acts[i].cal.horasDia || 8));
 }
 
 export function catalogoRevisiones(xN: Xer, xN1: Xer, H: Programa, P1: Programa, pN: Programa, umbral: (p: Programa, i: number) => number, seg: string | null = null): { revisiones: Revision[]; molestias: Molestia[] } {
   const tN = xN.tablas.get('TASK')!, t1 = xN1.tablas.get('TASK')!;
   const calN = pN.m.calendarios, cal1 = P1.m.calendarios;
-  const minH = holguraReferencia(H, seg), min1 = holguraReferencia(P1, seg);
   const ruta = (codigo: string, borrada = false): Revision['ruta'] => {
-    const a = criticidad(H, H.porCodigo.get(codigo), i => umbral(H, i), minH);
+    const a = criticidad(H, H.porCodigo.get(codigo), i => umbral(H, i), seg);
     if (a === 'LP' || borrada) return a;
-    const b = criticidad(P1, P1.porCodigo.get(codigo), i => umbral(P1, i), min1);
+    const b = criticidad(P1, P1.porCodigo.get(codigo), i => umbral(P1, i), seg);
     return a === 'NC' ? (b === 'LP' ? 'LP' : 'NC') : b;
   };
   const out: Revision[] = [];
@@ -467,6 +465,9 @@ export interface FilaAvance {
   /** Holgura total en N y en H (días laborables de su calendario). */
   tfN: number | null;
   tfH: number | null;
+  /** Holgura hacia el fin de control en N y en H, solo por la lógica (días laborables; null = no conduce a él). */
+  hcN: number | null;
+  hcH: number | null;
   /** Fin en H − fin en N (días calendario; + = retraso). */
   dFin: number | null;
   dInicio: number | null;
@@ -536,7 +537,7 @@ export interface OpcionesVentana {
   concurrencia?: boolean;
 }
 
-/** Umbral de casi crítica de 3.4.G: menor holgura + duración del período (tiempo laborable del calendario de cada actividad). */
+/** Umbral de casi crítica de 3.4.G: tiempo laborable del período en el calendario de cada actividad (sobre la holgura hacia el fin de control). */
 export const umbralPeriodo = (desde: Minutos, hasta: Minutos) => (p: Programa, i: number) => p.acts[i].cal.entre(desde, hasta);
 
 export function analizarVentana(n: number, xN: Xer, pN: Programa, hN: HuellaXer, xN1: Xer, p1: Programa, h1: HuellaXer, op: OpcionesVentana): Ventana {
@@ -551,15 +552,13 @@ export function analizarVentana(n: number, xN: Xer, pN: Programa, hN: HuellaXer,
   const lab = (a: Minutos | null, b: Minutos | null) => (a == null || b == null ? null : Math.round(((calSeg.trabajo(b) - calSeg.trabajo(a)) / 60 / (calSeg.horasDia || 8)) * 10) / 10);
   const { revisiones, molestias } = catalogoRevisiones(xN, xN1, H, p1, pN, umbral, seg);
   // Avance: actividades críticas y casi críticas de N (3.4.E.11)
-  const minN = holguraReferencia(pN, seg);
-  const antN = antecesoras(pN, seg);
   const filasAvance: FilaAvance[] = [];
   const tN = pN.m.task;
   const estado = (p: Programa, i: number | undefined) => (i === undefined ? '' : celda(p.m.task, p.m.task.filas[i], 'status_code').replace('TK_', ''));
   const diasTF = (a: ActividadCpm | undefined) => (a?.TF == null ? null : Math.round(a.TF / 60 / (a.cal.horasDia || 8)));
   pN.acts.forEach((a, i) => {
-    if (a.estado === 'Terminada' || esLoe(a) || (antN && !antN[i])) return;
-    const c = criticidad(pN, i, k => umbral(pN, k), minN);
+    if (a.estado === 'Terminada' || esLoe(a)) return;
+    const c = criticidad(pN, i, k => umbral(pN, k), seg);
     if (!c) return;
     const codigo = celda(tN, tN.filas[i], 'task_code');
     const iH = H.porCodigo.get(codigo);
@@ -569,7 +568,7 @@ export function analizarVentana(n: number, xN: Xer, pN: Programa, hN: HuellaXer,
       codigo, nombre: celda(tN, tN.filas[i], 'task_name'), ruta: c, lpH: iH !== undefined && H.lp.has(iH),
       estadoN: estado(pN, i), estadoN1: i1 === undefined ? '(deleted)' : estado(p1, i1),
       inicioN: inicioDe(a), finN: finDeAct(a), inicioH: aH ? inicioDe(aH) : null, finH: aH ? finDeAct(aH) : null,
-      tfN: diasTF(a), tfH: diasTF(aH),
+      tfN: diasTF(a), tfH: diasTF(aH), hcN: diasHc(pN, i, seg), hcH: diasHc(H, iH, seg),
       dFin: aH ? difDias(finDeAct(a), finDeAct(aH)) : null, dInicio: aH ? difDias(inicioDe(a), inicioDe(aH)) : null,
     });
   });
@@ -731,15 +730,12 @@ function deficitDe(pN: Programa, H: Programa, i: number, dd1: Minutos): Deficit 
  */
 export function analizarConcurrencia(pN: Programa, H: Programa, seg: string | null, umbral: (p: Programa, i: number) => number): Concurrencia {
   const dd1 = H.m.fechaDatos;
-  const minN = holguraReferencia(pN, seg);
-  const antN = antecesoras(pN, seg);
   const clasif = clasificacionXer(pN.m.xer);
   const t = pN.m.task;
   const defs: Deficit[] = [];
   const rutaDe = new Map<number, 'LP' | 'NC'>();
   pN.acts.forEach((_, i) => {
-    if (antN && !antN[i]) return;
-    const c = criticidad(pN, i, k => umbral(pN, k), minN);
+    const c = criticidad(pN, i, k => umbral(pN, k), seg);
     if (!c) return;
     const d = deficitDe(pN, H, i, dd1);
     if (d) { defs.push(d); rutaDe.set(i, c); }

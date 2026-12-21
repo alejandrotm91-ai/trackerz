@@ -257,9 +257,9 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     [8, 9, 18, 12, 18, 18, 11, 11, 11, 11, 13, 12, 12, 11, 14, 11, 8, 8, 11, 12, 12, 11, 12, 60, 28, 28].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     // Progress
     const wp = wb.addWorksheet('Progress', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
-    cabecera(wp, 1, ['Window', 'N data date', 'Activity ID', 'Activity Name', 'Path in N', 'Longest path in H', 'Float Path (N)', 'Float Path order (N)', 'Status N', 'Status N+1', 'Start N', 'Finish N', 'Start H', 'Finish H', 'Start var. (d)', 'Finish var. (d)', 'TF N (d)', 'TF H (d)', ...etqNiv]);
+    cabecera(wp, 1, ['Window', 'N data date', 'Activity ID', 'Activity Name', 'Path in N', 'Longest path in H', 'Float Path (N)', 'Float Path order (N)', 'Status N', 'Status N+1', 'Start N', 'Finish N', 'Start H', 'Finish H', 'Start var. (d)', 'Finish var. (d)', 'TF N (d)', 'TF H (d)', 'Float to finish N (d)', 'Float to finish H (d)', ...etqNiv]);
     for (const w of ventanas) for (const f of w.filasAvance) {
-      const r = wp.addRow([w.n, fecha(w.a.fechaDatos), f.codigo, f.nombre, f.ruta === 'LP' ? 'Longest path' : 'Near-critical', f.lpH ? 'Yes' : null, fpX(w, f.codigo), fpOrdX(w, f.codigo), est(f.estadoN), est(f.estadoN1), fecha(f.inicioN), fecha(f.finN), fecha(f.inicioH), fecha(f.finH), f.dInicio, f.dFin, f.tfN, f.tfH, ...valNiv(w, f.codigo, f.nombre)]);
+      const r = wp.addRow([w.n, fecha(w.a.fechaDatos), f.codigo, f.nombre, f.ruta === 'LP' ? 'Longest path' : 'Near-critical', f.lpH ? 'Yes' : null, fpX(w, f.codigo), fpOrdX(w, f.codigo), est(f.estadoN), est(f.estadoN1), fecha(f.inicioN), fecha(f.finN), fecha(f.inicioH), fecha(f.finH), f.dInicio, f.dFin, f.tfN, f.tfH, f.hcN, f.hcH, ...valNiv(w, f.codigo, f.nombre)]);
       rojoVerde(r.getCell(13), f.dInicio); rojoVerde(r.getCell(14), f.dFin);
     }
     [2, 9, 10, 11, 12].forEach(c => { wp.getColumn(c).numFmt = 'dd-mmm-yy'; });
@@ -600,6 +600,8 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                 <td className={`${td} text-right font-semibold ${colVar(f.dFin)}`}>{fVar(f.dFin)}</td>
                 <td className={`${td} text-right ${f.tfN != null && f.tfN <= 0 ? 'text-[#B30000]' : ''}`}>{f.tfN ?? ''}</td>
                 <td className={`${td} text-right ${f.tfH != null && f.tfH <= 0 ? 'text-[#B30000]' : ''}`}>{f.tfH ?? ''}</td>
+                <td className={`${td} text-right font-semibold ${f.hcN != null && f.hcN <= 0 ? 'text-[#B30000]' : ''}`} data-mip-hc={f.codigo}>{f.hcN ?? ''}</td>
+                <td className={`${td} text-right ${f.hcH != null && f.hcH <= 0 ? 'text-[#B30000]' : ''}`}>{f.hcH ?? ''}</td>
               </tr>
             );
             const hojas = (items: FilaAvance[], nivel: number) => [...items].sort((a, b) => ordenNum(a.dFin, b.dFin) || (a.inicioN ?? 0) - (b.inicioN ?? 0)).map(f => filaAv(f, nivel));
@@ -623,13 +625,15 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                   {celdaVar(difD(fN, fH), 'Latest finish H − latest finish N (calendar days); the worst activity is in the label')}
                   {celdaTf(minDe(fs.map(f => f.tfN)))}
                   {celdaTf(minDe(fs.map(f => f.tfH)))}
+                  {celdaTf(minDe(fs.map(f => f.hcN)))}
+                  {celdaTf(minDe(fs.map(f => f.hcH)))}
                 </>,
               };
             };
             return (
               <table className="w-full border-collapse">
-                <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'LP in H', 'FP N', 'Status N → N+1', 'Start N', 'Start H', 'Start var.', 'Finish N', 'Finish H', 'Finish var.', 'TF N', 'TF H'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
-                <tbody>{niveles.length ? pintar(nodos, 14, extra, hojas, 0, resumenAv) : hojas(v.filasAvance, 0)}</tbody>
+                <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'LP in H', 'FP N', 'Status N → N+1', 'Start N', 'Start H', 'Start var.', 'Finish N', 'Finish H', 'Finish var.', 'TF N', 'TF H', 'Fl. to finish N', 'Fl. to finish H'].map(c => <th key={c} className={th} title={c.startsWith('Fl.') ? 'Float to the finish being tracked (project finish or tracking activity), by logic only: without the activities\' own constraints or Must Finish By (work days). This is what makes an activity critical (≤ 0) or near-critical (≤ the period).' : c.startsWith('TF') ? 'Total Float as in P6 (with constraints and Must Finish By)' : undefined}>{c}</th>)}</tr></thead>
+                <tbody>{niveles.length ? pintar(nodos, 16, extra, hojas, 0, resumenAv) : hojas(v.filasAvance, 0)}</tbody>
               </table>
             );
           })()}
@@ -832,7 +836,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                   <li><b>Revisions</b> = finish of N+1 − finish of H: time gained or lost by non-progress changes (activities and relationships added or deleted, lags, constraints, durations, calendars…).</li>
                   <li>Progress + Revisions = the change between N and N+1, and the sum of all windows = the change between the first and the last update.</li>
                 </ul>
-                <p>Each window lists the critical and near-critical activities of N (longest path, or float ≤ lowest float + the period), every non-progress revision (marked when it is on the longest path or near-critical of H or N+1) and the «nuisances» the analyst must review case by case: actual dates changed after being reported, progress reversed, renamed activities, scheduling options changed.</p>
+                <p>Each window lists the critical and near-critical activities of N (longest path, or float to the tracked finish ≤ the period, by logic only: an activity whose negative float comes from its own constraint does not count), every non-progress revision (marked when it is on the longest path or near-critical of H or N+1) and the «nuisances» the analyst must review case by case: actual dates changed after being reported, progress reversed, renamed activities, scheduling options changed.</p>
               </div>
             ) : (
               <>
