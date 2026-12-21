@@ -11,6 +11,10 @@ import { codificarXer, decodificarXer, escribirXer, leerXer } from '../../utils/
 import { CAMPOS_AGRUPACION, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import { faseDe } from '../../utils/p6/uso';
 import {
+  asigDeCadena, CLASES_REPARTO, claveVentana, escribirAsignaciones, leerAsigLocal, leerAsignaciones, parteDe, PARTES, ponerAsig, repartoVentana, sumarRepartos,
+  type AsigVentana, type Asignaciones, type Parte, type Reparto,
+} from '../../utils/p6/mipReparto';
+import {
   analizarCadena, CASI_CRITICA_DEF, LIMITES_CASI_CRITICA, normalizarCasiCritica, textoCasiCritica, type CasiCritica, type ModoCasiCritica, huellaDe, huellaTexto, sha256, totalCadena, TIPOS_MOLESTIA, TIPOS_REVISION,
   type ActRetraso, type CadenaRetraso, type Concurrencia, type FilaAvance, type FuenteXer, type HuellaXer, type Revision, type Ventana,
 } from '../../utils/p6/mip34';
@@ -110,6 +114,30 @@ const cadenasQueMandan = (c: Concurrencia) => {
 /** Cadenas que retrasan el fin por sí solas (la que manda y las concurrentes). */
 const cadenasQueRetrasan = (c: Concurrencia) => c.cadenas.filter(x => x.propio > 0).map(x => x.k);
 
+/** Cifras del reparto (solo las que no son cero), con el color de cada clase. */
+function RepartoCifras({ r, largo = false }: { r: Reparto | { D: number; ec: number; en: number; concurrente: number; ne: number; pendiente: number; sinExplicar: number }; largo?: boolean }) {
+  if (!r.D) return <span className="text-[#5A6A74]">0</span>;
+  const xs = CLASES_REPARTO.filter(c => r[c.k] > 0);
+  return (
+    <span className="whitespace-nowrap">
+      {xs.map((c, j) => (
+        <span key={c.k} data-mip-clase={c.k} style={{ color: c.color }} className="font-semibold" title={c.etq}>
+          {j ? ' · ' : ''}{largo ? c.etq.replace(/ \(.*\)$/, '') : c.corto} {r[c.k]}{c.k === 'en' && r.concurrente > 0 ? (largo ? ` (concurrent ${r.concurrente})` : ` (${r.concurrente} conc.)`) : ''}
+        </span>
+      ))}
+    </span>
+  );
+}
+/** Barra apilada del reparto de una ventana (ancho proporcional a D). */
+function RepartoBarra({ r, ancho = 280 }: { r: Reparto; ancho?: number }) {
+  if (!r.D) return null;
+  return (
+    <span className="inline-flex h-[10px] rounded overflow-hidden align-middle border border-[#C9CDEB]" style={{ width: ancho }}>
+      {CLASES_REPARTO.filter(c => r[c.k] > 0).map(c => <span key={c.k} style={{ width: `${(r[c.k] / r.D) * 100}%`, background: c.color }} title={`${c.etq}: ${r[c.k]} d`} />)}
+    </span>
+  );
+}
+
 export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   m: ModeloP6 | null;
   visible: boolean;
@@ -131,6 +159,24 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   const [plegados, setPlegados] = React.useState<Set<string>>(new Set());
   /** Delay chains: solo estas cadenas (k) a la vista; null = todas. */
   const [verCadenas, setVerCadenas] = React.useState<number[] | null>(null);
+  /** Fase 2: responsabilidad de cada cadena (por usuario, en el servidor). */
+  const [asig, setAsig] = React.useState<Asignaciones>(leerAsigLocal);
+  const [estadoAsig, setEstadoAsig] = React.useState<'' | 'saving' | 'saved' | 'error'>('');
+  const asigSucio = React.useRef(false);
+  React.useEffect(() => { leerAsignaciones().then(a => { if (!asigSucio.current) setAsig(a); }).catch(() => { /* queda la copia local */ }); }, []);
+  React.useEffect(() => {
+    if (!asigSucio.current) return;
+    setEstadoAsig('saving');
+    const t = setTimeout(() => {
+      asigSucio.current = false;
+      escribirAsignaciones(asig).then(() => setEstadoAsig('saved')).catch(() => { asigSucio.current = true; setEstadoAsig('error'); });
+    }, 700);
+    return () => clearTimeout(t);
+  }, [asig]);
+  const cambiarAsig = (w: Ventana, f: (av: AsigVentana | undefined) => AsigVentana) => {
+    asigSucio.current = true;
+    setAsig(prev => ({ ...prev, [claveVentana(w)]: f(prev[claveVentana(w)]) }));
+  };
   /** Con «*» (− all) todo está plegado y las claves «+k» son las desplegadas a mano. */
   const abierto = (k: string) => (plegados.has('*') ? plegados.has(`+${k}`) : !plegados.has(k));
   const alternar = (k: string) => setPlegados(s => {
@@ -217,6 +263,9 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   const tot = React.useMemo(() => totalCadena(ventanas), [ventanas]);
   /** Umbral de casi crítica con el que se corrió el análisis (fase 3). */
   const casiUsada = ajUsados?.casi ?? CASI_CRITICA_DEF;
+  /** Reparto del retraso por avance de cada ventana con las responsabilidades asignadas (fase 2). */
+  const repartos = React.useMemo(() => ventanas.map(w => repartoVentana(w, asig)), [ventanas, asig]);
+  const totRep = React.useMemo(() => sumarRepartos(repartos), [repartos]);
   const v = sel != null ? ventanas[sel] : null;
   const acumulados = React.useMemo(() => { let s = 0; return ventanas.map(w => (s = Math.round((s + (w.dTotal ?? 0)) * 10) / 10)); }, [ventanas]);
 
@@ -248,7 +297,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     ws.getCell('A1').font = { bold: true, color: { argb: NAVY } };
     ws.getCell('A2').value = `Progress = half-step H − N (N with only the progress of N+1, at the data date of N+1) · Revisions = N+1 − H (non-progress changes) · Progress + Revisions = Total · near-critical: ${textoCasiCritica(casiUsada)}, by logic only`;
     ws.getCell('A2').font = { italic: true, color: { argb: 'FF5A6A74' } };
-    const colsS = ['Window', 'N data date', 'N+1 data date', 'Period (d)', 'Finish N', 'Finish H (half-step)', 'Finish N+1', 'Progress (d)', 'Revisions (d)', 'Total (d)', 'Cumulative (d)', 'Progress (work d)', 'Revisions (work d)', 'Revisions (n)', 'Revisions on LP / near-critical', 'Nuisances (n)', 'Starts', 'Finishes', 'Delay chains (n)', 'Chains delaying alone (n)', 'Explained by chains (d)', 'Concurrent (d)', 'Dominant chain only (d)', 'Float paths of N', 'Near-critical threshold', 'Checks', 'N file', 'N+1 file'];
+    const colsS = ['Window', 'N data date', 'N+1 data date', 'Period (d)', 'Finish N', 'Finish H (half-step)', 'Finish N+1', 'Progress (d)', 'Revisions (d)', 'Total (d)', 'Cumulative (d)', 'Progress (work d)', 'Revisions (work d)', 'Revisions (n)', 'Revisions on LP / near-critical', 'Nuisances (n)', 'Starts', 'Finishes', 'Delay chains (n)', 'Chains delaying alone (n)', 'Explained by chains (d)', 'Concurrent (d)', 'Dominant chain only (d)', 'Float paths of N', 'Near-critical threshold', 'Checks', 'N file', 'N+1 file', 'Apportioned delay (d)', 'EC · Owner (d)', 'EN · concurrent or neutral (d)', 'of which concurrent Owner + Contractor (d)', 'NE · Contractor (d)', 'Pending · chains to assign (d)', 'Unexplained by the chains (d)', 'Window note'];
     cabecera(ws, 3, colsS);
     ventanas.forEach((w, k) => {
       const r = ws.addRow([w.n, fecha(w.a.fechaDatos), fecha(w.b.fechaDatos), w.diasPeriodo, fecha(w.finN), fecha(w.finH), fecha(w.finN1), w.dAvance, w.dRevision, w.dTotal, acumulados[k], w.dAvanceLab, w.dRevisionLab,
@@ -256,15 +305,18 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
         w.concurrencia?.cadenas.length ?? null, w.concurrencia ? w.concurrencia.cadenas.filter(c => c.propio > 0).length : null, w.concurrencia?.explicado ?? null, w.concurrencia?.concurrentes ?? null, w.concurrencia?.solo ?? null,
         w.fpN ? `${w.fpN.rutas} paths · ${w.fpN.acts} activities · ${w.fpN.origen === 'XER' ? 'from the XER' : 'calculated by T3'}` : null,
         textoCasiCritica(casiUsada, w.diasPeriodo),
-        w.avisos.join(' | ') || null, w.a.archivo, w.b.archivo]);
+        w.avisos.join(' | ') || null, w.a.archivo, w.b.archivo,
+        ...(repartos[k] ? [repartos[k]!.D, repartos[k]!.ec, repartos[k]!.en, repartos[k]!.concurrente, repartos[k]!.ne, repartos[k]!.pendiente, repartos[k]!.sinExplicar] : [null, null, null, null, null, null, null]),
+        asig[claveVentana(w)]?.nota?.trim() || null]);
       [8, 9, 10, 11].forEach(c => rojoVerde(r.getCell(c), r.getCell(c).value as number));
     });
     const rt = ws.addRow(['Total', fecha(ventanas[0].a.fechaDatos), fecha(ventanas[ventanas.length - 1].b.fechaDatos), null, fecha(tot.finPrimero), null, fecha(tot.finUltimo), tot.avance, tot.revision, tot.total, tot.directo,
-      null, null, null, null, null, null, null, null, null, tot.explicado, tot.concurrentes, tot.solo]);
+      null, null, null, null, null, null, null, null, null, tot.explicado, tot.concurrentes, tot.solo, null, null, null, null, null,
+      ...(ventanas.some(w => w.concurrencia) ? [totRep.D, totRep.ec, totRep.en, totRep.concurrente, totRep.ne, totRep.pendiente, totRep.sinExplicar] : [])]);
     rt.font = { bold: true };
     rt.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE3E5F6' } }; });
     [2, 3, 5, 6, 7].forEach(c => { ws.getColumn(c).numFmt = 'dd-mmm-yy'; });
-    [8, 9, 18, 12, 18, 18, 11, 11, 11, 11, 13, 12, 12, 11, 14, 11, 8, 8, 11, 12, 12, 11, 12, 60, 44, 28, 28].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
+    [8, 9, 18, 12, 18, 18, 11, 11, 11, 11, 13, 12, 12, 11, 14, 11, 8, 8, 11, 12, 12, 11, 12, 60, 44, 28, 28, 12, 12, 14, 14, 12, 12, 12, 50].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     // Progress
     const wp = wb.addWorksheet('Progress', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
     cabecera(wp, 1, ['Window', 'N data date', 'Activity ID', 'Activity Name', 'Path in N', 'Longest path in H', 'Float Path (N)', 'Float Path order (N)', 'Status N', 'Status N+1', 'Start N', 'Finish N', 'Start H', 'Finish H', 'Start var. (d)', 'Finish var. (d)', 'TF N (d)', 'TF H (d)', 'Float to finish N (d)', 'Float to finish H (d)', ...etqNiv]);
@@ -277,16 +329,18 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     // Concurrency (fase 1: cadenas de retraso y prueba but-for; sin responsables)
     if (ventanas.some(w => w.concurrencia)) {
       const wc = wb.addWorksheet('Concurrency', { views: [{ state: 'frozen', ySplit: 2, xSplit: 4 }] });
-      wc.getCell('A1').value = 'Delay chains: critical / near-critical activities of N that did not progress as N planned by the data date of N+1, joined by logic · Own delay (but-for) = tracking finish with only this chain as it was and the others cured − tracking finish with all cured · No responsibility assigned';
+      wc.getCell('A1').value = 'Delay chains: critical / near-critical activities of N that did not progress as N planned by the data date of N+1, joined by logic · Own delay (but-for) = tracking finish with only this chain as it was and the others cured − tracking finish with all cured · Responsibility assigned by the analyst (Delay chains tab) after reviewing the project records';
       wc.getCell('A1').font = { italic: true, color: { argb: 'FF5A6A74' } };
-      cabecera(wc, 2, ['Window', 'N+1 data date', 'Chain', 'Own delay (d)', 'Concurrent with chains', 'Activity ID', 'Activity Name', 'Path in N', 'Float Path (N)', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var. (d)', 'Subcontractor', ...etqNiv]);
+      cabecera(wc, 2, ['Window', 'N+1 data date', 'Chain', 'Own delay (d)', 'Concurrent with chains', 'Responsibility', 'Reference', 'Notes', 'Activity ID', 'Activity Name', 'Path in N', 'Float Path (N)', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var. (d)', 'Subcontractor', ...etqNiv]);
       for (const w of ventanas) for (const c of w.concurrencia?.cadenas ?? []) for (const a of c.acts) {
-        const r = wc.addRow([w.n, fecha(w.b.fechaDatos), c.k, c.propio, c.concurre.join(', ') || null, a.codigo, a.nombre, a.ruta === 'LP' ? 'Longest path' : 'Near-critical', fpX(w, a.codigo), a.deficit, fecha(a.desde), fecha(a.finN), fecha(a.finH), a.dFin, a.subc || null, ...valNiv(w, a.codigo, a.nombre)]);
-        rojoVerde(r.getCell(4), c.propio); rojoVerde(r.getCell(13), a.dFin);
+        const as = asigDeCadena(asig[claveVentana(w)], c);
+        const r = wc.addRow([w.n, fecha(w.b.fechaDatos), c.k, c.propio, c.concurre.join(', ') || null, as?.parte ? parteDe(as.parte).etq : c.propio > 0 ? 'To assign' : null, as?.ref?.trim() || null, as?.nota?.trim() || null, a.codigo, a.nombre, a.ruta === 'LP' ? 'Longest path' : 'Near-critical', fpX(w, a.codigo), a.deficit, fecha(a.desde), fecha(a.finN), fecha(a.finH), a.dFin, a.subc || null, ...valNiv(w, a.codigo, a.nombre)]);
+        rojoVerde(r.getCell(4), c.propio); rojoVerde(r.getCell(17), a.dFin);
         if (c.concurre.length) r.getCell(5).font = { bold: true, color: { argb: 'FFB30000' } };
+        if (as?.parte) r.getCell(6).font = { bold: true, color: { argb: 'FF' + parteDe(as.parte).color.slice(1) } };
       }
-      [2, 10, 11, 12].forEach(c => { wc.getColumn(c).numFmt = 'dd-mmm-yy'; });
-      [8, 11, 7, 10, 14, 18, 50, 13, 10, 40, 12, 11, 11, 10, 18, ...etqNiv.map(() => 20)].forEach((w, k) => { wc.getColumn(k + 1).width = w; });
+      [2, 14, 15, 16].forEach(c => { wc.getColumn(c).numFmt = 'dd-mmm-yy'; });
+      [8, 11, 7, 10, 14, 16, 24, 30, 18, 50, 13, 10, 40, 12, 11, 11, 10, 18, ...etqNiv.map(() => 20)].forEach((w, k) => { wc.getColumn(k + 1).width = w; });
     }
     // Revisions
     const wr = wb.addWorksheet('Revisions', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
@@ -473,7 +527,32 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               </div>
             );
           })()}
-          <div className="text-[10.5px] text-[#5A6A74]">Own delay (but-for) = finish with only that chain as it was and the others as N planned − finish with all of them as planned. Concurrency here is only the schedule test (same window, each delays the finish on its own, AACE 29R-03 §4.2); responsibility is not assigned: a professional must review the chains against the project records.</div>
+          {(() => {
+            const r = repartoVentana(w, asig)!;
+            const av = asig[claveVentana(w)];
+            return (
+              <div id="p6-mip-reparto" className="mt-1.5 pt-1.5 border-t border-[#E3E5F6]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <b className="text-[#312E81]">Apportionment of the progress delay</b>
+                  {r.D > 0 ? (
+                    <>
+                      <span>{fVar(w.dAvance)} d:</span>
+                      <RepartoBarra r={r} />
+                      <RepartoCifras r={r} largo />
+                      {r.sinAsignar > 0 && <span className="text-[#92400E]">· {r.sinAsignar} chain{r.sinAsignar === 1 ? '' : 's'} with own delay to assign</span>}
+                    </>
+                  ) : <span className="text-[#5A6A74]">no progress delay in this window ({fVar(w.dAvance)} d): nothing to apportion</span>}
+                  <span id="p6-mip-asig-estado" className="ml-auto text-[10.5px] text-[#5A6A74]">{estadoAsig === 'saving' ? 'Saving…' : estadoAsig === 'saved' ? 'Saved' : estadoAsig === 'error' ? <span className="text-[#B30000]">Not saved (retry on next change)</span> : ''}</span>
+                </div>
+                <label className="flex items-center gap-1.5 mt-1">
+                  <span className="text-[#5A6A74] whitespace-nowrap">Window note</span>
+                  <input id="p6-mip-nota-ventana" value={av?.nota ?? ''} onChange={e => cambiarAsig(w, a => ({ cadenas: a?.cadenas ?? [], nota: e.target.value }))}
+                    placeholder="Analyst's note for this window (records reviewed, conclusions…)" className="flex-1 h-[22px] border border-[#C9CDEB] rounded px-1.5" />
+                </label>
+              </div>
+            );
+          })()}
+          <div className="text-[10.5px] text-[#5A6A74]">Own delay (but-for) = finish with only that chain as it was and the others as N planned − finish with all of them as planned. Assign each chain to a party after reviewing the project records (letters, RFIs, minutes); the progress delay of the window is apportioned with it, taking each party up to its largest own delay: days only the Owner reaches = excusable compensable (EC), Owner and Contractor = concurrent, excusable non-compensable (EN), a neutral event (third party, force majeure) = EN, only the Contractor = non-excusable (NE); days reached by an unassigned chain stay pending (AACE 29R-03 §4.1–4.2). Assignments are saved for your user.</div>
         </div>
         {(() => {
           interface ItemC { a: ActRetraso; c: CadenaRetraso }
@@ -507,6 +586,30 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               <td className={`${td} font-semibold max-w-[220px] overflow-hidden text-ellipsis`} title={subc ?? [...new Set(subcs.map(x => x || '(none)'))].join(' · ')}>{subc ?? uno(subcs)}</td>
             </>;
           };
+          // Fase 2: responsabilidad, referencia y notas de la cadena (debajo de su banda)
+          const editorAsig = (ch: CadenaRetraso, nivel: number) => {
+            const a = asigDeCadena(asig[claveVentana(w)], ch);
+            const poner = (cambio: { parte?: Parte; ref?: string; nota?: string }) => cambiarAsig(w, av => ponerAsig(av, ch, cambio));
+            const pa = parteDe(a?.parte ?? '');
+            return (
+              <tr data-mip-asig={ch.k} className="bg-white border-l-2 border-[#312E81]">
+                <td colSpan={11} className={`${td} py-1`} style={{ paddingLeft: sangria(nivel) + 16 }}>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[#5A6A74]">Responsibility</span>
+                    <select data-mip-resp={ch.k} value={a?.parte ?? ''} onChange={e => poner({ parte: e.target.value as Parte })}
+                      className="h-[22px] border rounded px-1 font-semibold" style={{ color: pa.color, background: pa.fondo, borderColor: pa.k ? pa.color : ch.propio > 0 ? '#F59E0B' : '#C9CDEB' }}>
+                      {PARTES.map(p => <option key={p.k} value={p.k} style={{ color: p.color, background: '#fff' }}>{p.etq}</option>)}
+                    </select>
+                    <input data-mip-ref={ch.k} value={a?.ref ?? ''} onChange={e => poner({ ref: e.target.value })} placeholder="Reference (letters, RFIs, minutes…)"
+                      className="w-[260px] h-[22px] border border-[#C9CDEB] rounded px-1.5" />
+                    <input data-mip-nota={ch.k} value={a?.nota ?? ''} onChange={e => poner({ nota: e.target.value })} placeholder="Notes"
+                      className="flex-1 min-w-[160px] h-[22px] border border-[#C9CDEB] rounded px-1.5" />
+                    {a?.fecha && <span className="text-[10px] text-[#5A6A74] whitespace-nowrap" title={a.fecha}>{fFecha(Math.round(Date.parse(a.fecha) / 60000))}</span>}
+                  </div>
+                </td>
+              </tr>
+            );
+          };
           // Hojas: las cadenas (banda) con sus actividades, por retraso propio
           const hojas = (its: ItemC[], nivel: number, pref: string) => {
             const porCadena = new Map<number, ItemC[]>();
@@ -520,9 +623,11 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                       {chevron(ab)} Chain {ch.k} · {ch.acts.length} activit{ch.acts.length === 1 ? 'y' : 'ies'}{l.length < ch.acts.length ? ` (${l.length} here)` : ''} · since {fFecha(ch.desde)}
                       <span className={`ml-2 ${colVar(ch.propio)}`}>own delay {fVar(ch.propio)} d</span>
                       {ch.concurre.length ? <span className="ml-2 px-1 rounded bg-[#FDE2E2] text-[#B30000]">concurrent with chain{ch.concurre.length === 1 ? '' : 's'} {ch.concurre.join(', ')}</span> : null}
+                      {(() => { const pa = parteDe(asigDeCadena(asig[claveVentana(w)], ch)?.parte ?? ''); return <span data-mip-parte={pa.k || 'none'} className="ml-2 px-1 rounded font-semibold" style={{ color: pa.color, background: pa.fondo }}>{pa.k ? pa.corto : ch.propio > 0 ? 'to assign' : 'unassigned'}</span>; })()}
                     </td>
                     {resumenC(l.map(i => i.a), ch.subc.join(' · '))}
                   </tr>
+                  {editorAsig(ch, nivel)}
                   {ab && [...l].sort((x, y) => ordenNum(x.a.dFin, y.a.dFin)).map(it => filaAct(it, nivel))}
                 </React.Fragment>
               );
@@ -868,7 +973,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
             ) : (
               <>
                 <div className="flex gap-3 px-3 py-2 border-b border-[#D5DEE2] items-stretch">
-                  <div id="p6-mip-total" className={`grid ${ventanas.some(w => w.concurrencia) ? 'grid-cols-4' : 'grid-cols-3'} gap-2 shrink-0 content-start`}>
+                  <div id="p6-mip-total" className={`grid ${ventanas.some(w => w.concurrencia) ? 'grid-cols-5' : 'grid-cols-3'} gap-2 shrink-0 content-start`}>
                     {([['Progress', tot.avance], ['Revisions', tot.revision], ['Total', tot.total]] as [string, number][]).map(([n, x]) => (
                       <div key={n} className="rounded-lg border border-[#C9CDEB] px-3 py-1.5 min-w-[92px]">
                         <div className="text-[10px] text-[#5A6A74]">{n}</div>
@@ -882,7 +987,17 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                         <div className="text-[10px] text-[#5A6A74]">{tot.ventanasConcurrencia} window{tot.ventanasConcurrencia === 1 ? '' : 's'}</div>
                       </div>
                     )}
-                    <div className="col-span-4 text-[10.5px] text-[#5A6A74] leading-snug">
+                    {ventanas.some(w => w.concurrencia) && (
+                      <div id="p6-mip-reparto-total" className="rounded-lg border border-[#C9CDEB] px-3 py-1.5 min-w-[150px]" title="Progress delay of the windows with delay, apportioned with the responsibility assigned to each chain (Delay chains tab)">
+                        <div className="text-[10px] text-[#5A6A74]">Apportioned · {totRep.D} d</div>
+                        <div className="leading-tight text-[11px]">
+                          {CLASES_REPARTO.filter(c => c.k !== 'sinExplicar' || totRep.sinExplicar > 0).map(c => (
+                            <div key={c.k} className="flex justify-between gap-2" style={{ color: c.color }}><span>{c.corto}</span><b>{totRep[c.k]} d</b></div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <div className={`${ventanas.some(w => w.concurrencia) ? 'col-span-5' : 'col-span-3'} text-[10.5px] text-[#5A6A74] leading-snug`}>
                       {ajUsados?.seguimiento || 'Project finish'}: {fFecha(tot.finPrimero)} ({fFecha(ventanas[0].a.fechaDatos)}) → {fFecha(tot.finUltimo)} ({fFecha(ventanas[ventanas.length - 1].b.fechaDatos)})
                       {tot.directo != null && Math.abs(tot.directo - tot.total) > 0.05 ? <span className="text-[#B30000]"> · sum ≠ direct difference ({fVar(tot.directo)})</span> : <span> · sum = direct difference ✓</span>}
                     </div>
@@ -894,7 +1009,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                 </div>
                 <div id="p6-mip-ventanas" className={`overflow-auto ${v ? 'max-h-[32%]' : 'flex-1'}`}>
                   <table className="w-full border-collapse">
-                    <thead><tr>{['Window', 'N data date', 'N+1 data date', 'Days', 'Finish N', 'Finish H', 'Finish N+1', 'Progress', 'Revisions', 'Total', 'Cumulative', 'Chains', 'Concurrent', 'Float paths N', 'Revisions (LP)', 'Nuisances', 'Checks'].map(c => <th key={c} className={`${th} ${c === 'Window' || c.includes('date') ? '' : 'text-right'}`}>{c}</th>)}</tr></thead>
+                    <thead><tr>{['Window', 'N data date', 'N+1 data date', 'Days', 'Finish N', 'Finish H', 'Finish N+1', 'Progress', 'Revisions', 'Total', 'Cumulative', 'Chains', 'Concurrent', 'Responsibility', 'Float paths N', 'Revisions (LP)', 'Nuisances', 'Checks'].map(c => <th key={c} className={`${th} ${c === 'Window' || c.includes('date') ? '' : 'text-right'}`}>{c}</th>)}</tr></thead>
                     <tbody>
                       {ventanas.map((w, k) => (
                         <tr key={k} data-mip-ventana={w.n} onClick={() => elegir(k)} className={`cursor-pointer ${sel === k ? 'bg-[#EEF0FB] font-semibold' : 'hover:bg-[#F7F8FC]'}`}>
@@ -919,6 +1034,11 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                             onClick={e => { if (w.concurrencia?.concurrentes) { e.stopPropagation(); irACadenas(k, true); } }}>
                             {w.concurrencia ? (w.concurrencia.concurrentes ? <span className="underline decoration-dotted cursor-pointer">{w.concurrencia.concurrentes}</span> : '0') : '—'}
                           </td>
+                          <td className={`${td} text-right`} data-mip-reparto-ventana={w.n}
+                            title={repartos[k] ? (repartos[k]!.D ? `Apportionment of the progress delay (${fVar(w.dAvance)} d)${repartos[k]!.sinAsignar ? ` · ${repartos[k]!.sinAsignar} chain(s) to assign` : ''}\nClick: assign the chains` : 'No progress delay') : 'Not calculated'}
+                            onClick={e => { if (w.concurrencia) { e.stopPropagation(); setSel(k); setPestana('concurrencia'); setVerCadenas(null); } }}>
+                            {repartos[k] ? <span className="cursor-pointer"><RepartoCifras r={repartos[k]!} /></span> : '—'}
+                          </td>
                           <td className={`${td} text-right`} data-mip-fp-ventana={w.n} title={w.fpN ? `${w.fpN.rutas} float paths of N with ${w.fpN.acts} activities, ${w.fpN.origen === 'XER' ? 'stored in the XER of N (P6 or the last F9)' : 'calculated by T₃ (the XER of N has none)'}` : ''}>{w.fpN ? `${w.fpN.rutas} · ${w.fpN.origen}` : '—'}</td>
                           <td className={`${td} text-right`}>{w.revisiones.length} ({w.revisiones.filter(r => r.ruta === 'LP').length})</td>
                           <td className={`${td} text-right`}>{w.molestias.length}</td>
@@ -929,7 +1049,8 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                         <td className={td}>Total</td><td className={td}>{fFecha(ventanas[0].a.fechaDatos)}</td><td className={td}>{fFecha(ventanas[ventanas.length - 1].b.fechaDatos)}</td><td className={td} />
                         <td className={`${td} text-right`}>{fFecha(tot.finPrimero)}</td><td className={td} /><td className={`${td} text-right`}>{fFecha(tot.finUltimo)}</td>
                         <td className={`${td} text-right ${colVar(tot.avance)}`}>{fVar(tot.avance)}</td><td className={`${td} text-right ${colVar(tot.revision)}`}>{fVar(tot.revision)}</td><td className={`${td} text-right ${colVar(tot.total)}`}>{fVar(tot.total)}</td>
-                        <td className={td} /><td className={`${td} text-right ${tot.concurrentes ? 'text-[#B30000]' : ''}`}>{ventanas.some(w => w.concurrencia) ? tot.concurrentes : ''}</td>
+                        <td className={td} /><td className={td} /><td className={`${td} text-right ${tot.concurrentes ? 'text-[#B30000]' : ''}`}>{ventanas.some(w => w.concurrencia) ? tot.concurrentes : ''}</td>
+                        <td className={`${td} text-right`} data-mip-reparto-total>{ventanas.some(w => w.concurrencia) ? <RepartoCifras r={totRep} /> : ''}</td>
                         <td colSpan={4} className={td} />
                       </tr>
                     </tbody>
