@@ -8,9 +8,11 @@ import React from 'react';
 import { ChevronDown, ChevronRight, Download, FileUp, Play, Square, SplitSquareHorizontal, Trash2, X } from 'lucide-react';
 import type { ModeloP6 } from '../../utils/p6/modelo';
 import { codificarXer, decodificarXer, escribirXer, leerXer } from '../../utils/p6/xer';
+import { CAMPOS_AGRUPACION, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
+import { faseDe } from '../../utils/p6/uso';
 import {
   analizarCadena, huellaDe, huellaTexto, sha256, totalCadena, TIPOS_MOLESTIA, TIPOS_REVISION,
-  type FuenteXer, type HuellaXer, type Ventana,
+  type ActRetraso, type CadenaRetraso, type FilaAvance, type FuenteXer, type HuellaXer, type Revision, type Ventana,
 } from '../../utils/p6/mip34';
 
 const MES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -39,10 +41,48 @@ interface Archivo {
 }
 
 const CLAVE = 'p6.ventanas';
-interface Ajustes { seguimiento: string; hitos: string; soloRuta: boolean; concurrencia: boolean }
-const AJ_DEF: Ajustes = { seguimiento: '', hitos: '', soloRuta: false, concurrencia: true };
+// ── Agrupación jerárquica de las pestañas de detalle (decisión del 21-dic-2026: por SCAP, de mayor a menor) ──
+type CampoMip = Exclude<CampoAgrupacion, 'macro'> | 'fase';
+const CAMPOS_MIP: { k: CampoMip; etq: string }[] = [
+  ...CAMPOS_AGRUPACION.filter(c => c.k !== 'macro').map(c => ({ k: c.k as CampoMip, etq: c.etq })),
+  { k: 'fase', etq: 'Phase' },
+];
+const etqCampo = (k: CampoMip) => CAMPOS_MIP.find(c => c.k === k)?.etq ?? k;
+const FASE_TXT: Record<string, string> = { procura: 'Procurement', flete: 'Freight', montaje: 'Installation', construccion: 'Construction' };
+const MAX_NIVELES = 4;
+/** Colores de las bandas por nivel (escala azul marino de T₃). */
+const BANDA = [
+  { bg: '#C9CDEB', fg: '#1E1B4B' },
+  { bg: '#E3E5F6', fg: '#1E1B4B' },
+  { bg: '#EEF0FB', fg: '#312E81' },
+  { bg: '#F5F6FC', fg: '#312E81' },
+];
+interface Nodo<T> { key: string; campo: CampoMip; valor: string; vacio: boolean; nivel: number; items: T[]; hijos: Nodo<T>[]; peso: number }
+/**
+ * Árbol por los niveles elegidos: cada nodo agrupa los elementos con el mismo valor del campo; los hermanos se
+ * ordenan por `peso` (mayor → menor con `desc`) y los «sin dato» van al final.
+ */
+function arbol<T>(items: T[], niveles: CampoMip[], val: (t: T, k: CampoMip) => string, peso: (ts: T[]) => number, desc: boolean, prefijo: string, nivel = 0): Nodo<T>[] {
+  if (nivel >= niveles.length) return [];
+  const k = niveles[nivel];
+  const grupos = new Map<string, T[]>();
+  for (const t of items) { const v = val(t, k); (grupos.get(v) ?? grupos.set(v, []).get(v)!).push(t); }
+  const nodos = [...grupos].map(([v, ts]) => {
+    const key = `${prefijo}|${k}:${v}`;
+    return { key, campo: k, valor: v || `(no ${etqCampo(k)})`, vacio: !v, nivel, items: ts, hijos: arbol(ts, niveles, val, peso, desc, key, nivel + 1), peso: peso(ts) };
+  });
+  return nodos.sort((a, b) => Number(a.vacio) - Number(b.vacio) || (desc ? b.peso - a.peso : a.peso - b.peso) || a.valor.localeCompare(b.valor));
+}
+
+interface Ajustes { seguimiento: string; hitos: string; soloRuta: boolean; concurrencia: boolean; niveles: CampoMip[]; desc: boolean }
+const AJ_DEF: Ajustes = { seguimiento: '', hitos: '', soloRuta: false, concurrencia: true, niveles: ['scap'], desc: true };
 const leerAjustes = (): Ajustes => {
-  try { return { ...AJ_DEF, ...JSON.parse(localStorage.getItem(CLAVE) || '{}') }; } catch { return { ...AJ_DEF }; }
+  try {
+    const a = { ...AJ_DEF, ...JSON.parse(localStorage.getItem(CLAVE) || '{}') } as Ajustes;
+    if (!Array.isArray(a.niveles) || !a.niveles.every(k => CAMPOS_MIP.some(c => c.k === k))) a.niveles = [...AJ_DEF.niveles];
+    a.niveles = a.niveles.slice(0, MAX_NIVELES);
+    return a;
+  } catch { return { ...AJ_DEF, niveles: [...AJ_DEF.niveles] }; }
 };
 
 type Pestana = 'avance' | 'concurrencia' | 'revisiones' | 'molestias' | 'hitos' | 'chequeos';
@@ -64,7 +104,15 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   const [sel, setSel] = React.useState<number | null>(null);
   const [pestana, setPestana] = React.useState<Pestana>('avance');
   const [tiposAbiertos, setTiposAbiertos] = React.useState<Set<string>>(new Set());
-  const [cadenasCerradas, setCadenasCerradas] = React.useState<Set<number>>(new Set());
+  /** Bandas de agrupación plegadas (clave del nodo). */
+  const [plegados, setPlegados] = React.useState<Set<string>>(new Set());
+  /** Con «*» (− all) todo está plegado y las claves «+k» son las desplegadas a mano. */
+  const abierto = (k: string) => (plegados.has('*') ? plegados.has(`+${k}`) : !plegados.has(k));
+  const alternar = (k: string) => setPlegados(s => {
+    const n = new Set(s), c = s.has('*') ? `+${k}` : k;
+    if (n.has(c)) n.delete(c); else n.add(c);
+    return n;
+  });
   const cancelar = React.useRef(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => { try { localStorage.setItem(CLAVE, JSON.stringify(aj)); } catch { /* sin almacenamiento */ } }, [aj]);
@@ -150,6 +198,10 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     };
     const rojoVerde = (c: import('exceljs').Cell, x: number | null | undefined) => { if (x) c.font = { color: { argb: x > 0 ? 'FFB30000' : 'FF15803D' } }; };
     const seg = ajUsados?.seguimiento || 'Project finish (latest early finish)';
+    // Una columna por nivel de agrupación (p. ej. SCAP) para filtrar en Excel
+    const nivelesX = aj.niveles;
+    const etqNiv = nivelesX.map(etqCampo);
+    const valNiv = (w: Ventana, codigo: string, nombre: string) => nivelesX.map(k => (k === 'fase' ? FASE_TXT[faseDe(nombre)] ?? '' : w.clasif?.[codigo]?.[k] ?? '') || null);
     // Summary
     const ws = wb.addWorksheet('Summary', { views: [{ state: 'frozen', ySplit: 3, xSplit: 3 }] });
     ws.getCell('A1').value = `Window Analysis · AACE RP 29R-03 MIP 3.4 (Contemporaneous Split) · ${[...new Set(usados.map(h => h.nombreProyecto))].join(' / ')} · tracking: ${seg} · ${usados.length} updates · calendar days, + = delay`;
@@ -173,37 +225,37 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     [8, 9, 18, 12, 18, 18, 11, 11, 11, 11, 13, 12, 12, 11, 14, 11, 8, 8, 11, 12, 12, 11, 12, 60, 28, 28].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     // Progress
     const wp = wb.addWorksheet('Progress', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
-    cabecera(wp, 1, ['Window', 'N data date', 'Activity ID', 'Activity Name', 'Path in N', 'Longest path in H', 'Status N', 'Status N+1', 'Start N', 'Finish N', 'Start H', 'Finish H', 'Start var. (d)', 'Finish var. (d)', 'TF N (d)', 'TF H (d)']);
+    cabecera(wp, 1, ['Window', 'N data date', 'Activity ID', 'Activity Name', 'Path in N', 'Longest path in H', 'Status N', 'Status N+1', 'Start N', 'Finish N', 'Start H', 'Finish H', 'Start var. (d)', 'Finish var. (d)', 'TF N (d)', 'TF H (d)', ...etqNiv]);
     for (const w of ventanas) for (const f of w.filasAvance) {
-      const r = wp.addRow([w.n, fecha(w.a.fechaDatos), f.codigo, f.nombre, f.ruta === 'LP' ? 'Longest path' : 'Near-critical', f.lpH ? 'Yes' : null, est(f.estadoN), est(f.estadoN1), fecha(f.inicioN), fecha(f.finN), fecha(f.inicioH), fecha(f.finH), f.dInicio, f.dFin, f.tfN, f.tfH]);
+      const r = wp.addRow([w.n, fecha(w.a.fechaDatos), f.codigo, f.nombre, f.ruta === 'LP' ? 'Longest path' : 'Near-critical', f.lpH ? 'Yes' : null, est(f.estadoN), est(f.estadoN1), fecha(f.inicioN), fecha(f.finN), fecha(f.inicioH), fecha(f.finH), f.dInicio, f.dFin, f.tfN, f.tfH, ...valNiv(w, f.codigo, f.nombre)]);
       rojoVerde(r.getCell(13), f.dInicio); rojoVerde(r.getCell(14), f.dFin);
     }
     [2, 9, 10, 11, 12].forEach(c => { wp.getColumn(c).numFmt = 'dd-mmm-yy'; });
-    [8, 11, 18, 50, 13, 10, 12, 12, 11, 11, 11, 11, 10, 10, 8, 8].forEach((w, k) => { wp.getColumn(k + 1).width = w; });
+    [8, 11, 18, 50, 13, 10, 12, 12, 11, 11, 11, 11, 10, 10, 8, 8, ...etqNiv.map(() => 20)].forEach((w, k) => { wp.getColumn(k + 1).width = w; });
     // Concurrency (fase 1: cadenas de retraso y prueba but-for; sin responsables)
     if (ventanas.some(w => w.concurrencia)) {
       const wc = wb.addWorksheet('Concurrency', { views: [{ state: 'frozen', ySplit: 2, xSplit: 4 }] });
       wc.getCell('A1').value = 'Delay chains: critical / near-critical activities of N that did not progress as N planned by the data date of N+1, joined by logic · Own delay (but-for) = tracking finish with only this chain as it was and the others cured − tracking finish with all cured · No responsibility assigned';
       wc.getCell('A1').font = { italic: true, color: { argb: 'FF5A6A74' } };
-      cabecera(wc, 2, ['Window', 'N+1 data date', 'Chain', 'Own delay (d)', 'Concurrent with chains', 'Activity ID', 'Activity Name', 'Path in N', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var. (d)', 'Subcontractor']);
+      cabecera(wc, 2, ['Window', 'N+1 data date', 'Chain', 'Own delay (d)', 'Concurrent with chains', 'Activity ID', 'Activity Name', 'Path in N', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var. (d)', 'Subcontractor', ...etqNiv]);
       for (const w of ventanas) for (const c of w.concurrencia?.cadenas ?? []) for (const a of c.acts) {
-        const r = wc.addRow([w.n, fecha(w.b.fechaDatos), c.k, c.propio, c.concurre.join(', ') || null, a.codigo, a.nombre, a.ruta === 'LP' ? 'Longest path' : 'Near-critical', a.deficit, fecha(a.desde), fecha(a.finN), fecha(a.finH), a.dFin, a.subc || null]);
+        const r = wc.addRow([w.n, fecha(w.b.fechaDatos), c.k, c.propio, c.concurre.join(', ') || null, a.codigo, a.nombre, a.ruta === 'LP' ? 'Longest path' : 'Near-critical', a.deficit, fecha(a.desde), fecha(a.finN), fecha(a.finH), a.dFin, a.subc || null, ...valNiv(w, a.codigo, a.nombre)]);
         rojoVerde(r.getCell(4), c.propio); rojoVerde(r.getCell(13), a.dFin);
         if (c.concurre.length) r.getCell(5).font = { bold: true, color: { argb: 'FFB30000' } };
       }
       [2, 10, 11, 12].forEach(c => { wc.getColumn(c).numFmt = 'dd-mmm-yy'; });
-      [8, 11, 7, 10, 14, 18, 50, 13, 40, 12, 11, 11, 10, 18].forEach((w, k) => { wc.getColumn(k + 1).width = w; });
+      [8, 11, 7, 10, 14, 18, 50, 13, 40, 12, 11, 11, 10, 18, ...etqNiv.map(() => 20)].forEach((w, k) => { wc.getColumn(k + 1).width = w; });
     }
     // Revisions
     const wr = wb.addWorksheet('Revisions', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
-    cabecera(wr, 1, ['Window', 'N+1 data date', 'Type', 'Predecessor', 'Activity ID (successor)', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path (H / N+1)']);
+    cabecera(wr, 1, ['Window', 'N+1 data date', 'Type', 'Predecessor', 'Activity ID (successor)', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path (H / N+1)', ...etqNiv]);
     const nombreTipo = new Map(TIPOS_REVISION.map(t => [t.id, t.nombre]));
     for (const w of ventanas) for (const x of w.revisiones) {
-      const r = wr.addRow([w.n, fecha(w.b.fechaDatos), nombreTipo.get(x.tipo), x.pred || null, x.codigo, x.nombre, x.antes || null, x.despues || null, x.ruta === 'LP' ? 'Longest path' : x.ruta === 'NC' ? 'Near-critical' : null]);
+      const r = wr.addRow([w.n, fecha(w.b.fechaDatos), nombreTipo.get(x.tipo), x.pred || null, x.codigo, x.nombre, x.antes || null, x.despues || null, x.ruta === 'LP' ? 'Longest path' : x.ruta === 'NC' ? 'Near-critical' : null, ...valNiv(w, x.codigo, x.nombre).map((y, j) => y ?? (x.pred && nivelesX[j] !== 'fase' ? w.clasif?.[x.pred]?.[nivelesX[j] as Exclude<CampoMip, 'fase'>] ?? null : null))]);
       if (x.ruta === 'LP') r.getCell(9).font = { bold: true, color: { argb: 'FFB30000' } };
     }
     wr.getColumn(2).numFmt = 'dd-mmm-yy';
-    [8, 11, 34, 18, 18, 50, 24, 24, 14].forEach((w, k) => { wr.getColumn(k + 1).width = w; });
+    [8, 11, 34, 18, 18, 50, 24, 24, 14, ...etqNiv.map(() => 20)].forEach((w, k) => { wr.getColumn(k + 1).width = w; });
     // Nuisances
     const wn = wb.addWorksheet('Nuisances', { views: [{ state: 'frozen', ySplit: 1 }] });
     cabecera(wn, 1, ['Window', 'N+1 data date', 'Type', 'Activity ID / option', 'Activity Name', 'Before (N)', 'After (N+1)']);
@@ -278,6 +330,58 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   const codigo = (c: string) => <button onClick={() => onIr(c)} className="text-[#312E81] font-semibold hover:underline cursor-pointer" title={`${c} · go to the activity in the open schedule`}>{c}</button>;
   const etiquetaRuta = (r: string) => (r === 'LP' ? <span className="px-1 rounded bg-[#FDE2E2] text-[#B30000] font-semibold">LP</span> : r === 'NC' ? <span className="px-1 rounded bg-[#FEF3C7] text-[#92400E]">near</span> : null);
 
+  const valorDe = (w: Ventana, codigo: string, nombre: string, k: CampoMip) =>
+    (k === 'fase' ? FASE_TXT[faseDe(nombre)] ?? '' : w.clasif?.[codigo]?.[k] ?? '');
+  /** En relaciones, el de la sucesora o, si no tiene (p. ej. un hito), el de la predecesora. */
+  const valorRev = (w: Ventana, r: Revision, k: CampoMip) => valorDe(w, r.codigo, r.nombre, k) || (r.pred && k !== 'fase' ? valorDe(w, r.pred, '', k) : '');
+  const niveles = aj.niveles;
+  const chevron = (abierto: boolean) => (abierto ? <ChevronDown className="w-3 h-3 inline -mt-0.5" /> : <ChevronRight className="w-3 h-3 inline -mt-0.5" />);
+  const sangria = (nivel: number) => 6 + 12 * nivel;
+  /** Bandas de agrupación (recursivas) y, en la última, lo que dibuje `hojas`. */
+  function pintar<T>(nodos: Nodo<T>[], cols: number, extra: (nd: Nodo<T>) => React.ReactNode, hojas: (items: T[], nivel: number) => React.ReactNode, base = 0): React.ReactNode {
+    return nodos.map(nd => {
+      const ab = abierto(nd.key), c = BANDA[nd.nivel % BANDA.length];
+      return (
+        <React.Fragment key={nd.key}>
+          <tr data-mip-grupo={nd.valor} data-mip-grupo-campo={nd.campo} data-mip-grupo-nivel={nd.nivel} onClick={() => alternar(nd.key)} className="cursor-pointer hover:brightness-95" style={{ background: c.bg, color: c.fg }}>
+            <td colSpan={cols} className={`${td} font-semibold`} style={{ paddingLeft: sangria(nd.nivel + base) }}>
+              {chevron(ab)} <span className="font-normal opacity-70">{etqCampo(nd.campo)}:</span> <span className={nd.vacio ? 'italic font-normal' : ''}>{nd.valor}</span> · {nd.items.length}{extra(nd)}
+            </td>
+          </tr>
+          {ab && (nd.hijos.length ? pintar(nd.hijos, cols, extra, hojas, base) : hojas(nd.items, nd.nivel + 1 + base))}
+        </React.Fragment>
+      );
+    });
+  }
+  const ordenNum = (a: number | null | undefined, b: number | null | undefined) => (aj.desc ? (b ?? -1e9) - (a ?? -1e9) : (a ?? 1e9) - (b ?? 1e9));
+  const maxDe = (xs: (number | null | undefined)[]) => xs.reduce<number>((m, x) => (x != null && x > m ? x : m), -1e9);
+
+  const controlesGrupo = () => (
+    <div id="p6-mip-niveles" className="flex items-center gap-1 mb-1 text-[#5A6A74]" title="Group the rows of Progress, Delay chains and Revisions (inside each type) by these fields, in this order">
+      <span className="whitespace-nowrap">Group by</span>
+      {niveles.map((k, n) => (
+        <span key={n} className="flex items-center">
+          {n > 0 && <span className="mx-0.5">›</span>}
+          <select id={`p6-mip-nivel-${n}`} value={k} onChange={e => { const v = [...niveles]; v[n] = e.target.value as CampoMip; setAj({ ...aj, niveles: v }); setPlegados(new Set()); }}
+            className="h-[20px] border border-[#C9CDEB] rounded px-0.5 text-[#14212A] bg-white">
+            {CAMPOS_MIP.map(c => <option key={c.k} value={c.k} disabled={c.k !== k && niveles.includes(c.k)}>{c.etq}</option>)}
+          </select>
+          <button data-mip-nivel-quitar={n} onClick={() => { setAj({ ...aj, niveles: niveles.filter((_, j) => j !== n) }); setPlegados(new Set()); }} className="px-0.5 hover:text-[#B30000] cursor-pointer" title="Remove this level">✕</button>
+        </span>
+      ))}
+      {niveles.length < MAX_NIVELES && (
+        <button id="p6-mip-nivel-mas" onClick={() => { const libre = CAMPOS_MIP.find(c => !niveles.includes(c.k)); if (libre) { setAj({ ...aj, niveles: [...niveles, libre.k] }); setPlegados(new Set()); } }}
+          className="px-1.5 h-[20px] rounded border border-[#C9CDEB] text-[#312E81] hover:bg-[#EEF0FB] cursor-pointer whitespace-nowrap">+ level</button>
+      )}
+      <button id="p6-mip-orden" onClick={() => setAj({ ...aj, desc: !aj.desc })} className="ml-1 px-1.5 h-[20px] rounded border border-[#C9CDEB] text-[#312E81] hover:bg-[#EEF0FB] cursor-pointer whitespace-nowrap"
+        title="Order of the groups and rows: by delay (Progress: finish variance; Delay chains: own delay; Revisions: changes on the longest path, then number of changes)">
+        {aj.desc ? 'Largest first ▼' : 'Smallest first ▲'}
+      </button>
+      <button id="p6-mip-plegar" onClick={() => setPlegados(new Set(['*']))} className="whitespace-nowrap px-1.5 h-[20px] rounded border border-[#C9CDEB] hover:bg-[#EEF0FB] cursor-pointer" title="Collapse all groups">− all</button>
+      <button id="p6-mip-abrir" onClick={() => setPlegados(new Set())} className="whitespace-nowrap px-1.5 h-[20px] rounded border border-[#C9CDEB] hover:bg-[#EEF0FB] cursor-pointer" title="Expand all groups">+ all</button>
+    </div>
+  );
+
   const concurrencia = (w: Ventana) => {
     const c = w.concurrencia!;
     const conRetraso = c.cadenas.filter(x => x.propio > 0);
@@ -291,41 +395,73 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
           {c.dominante != null && c.concurrentes > 0 ? <> · chain {c.dominante} alone {fVar(c.solo)} d more</> : null}
           <div className="text-[10.5px] text-[#5A6A74]">Own delay (but-for) = finish with only that chain as it was and the others as N planned − finish with all of them as planned. Concurrency here is only the schedule test (same window, each delays the finish on its own, AACE 29R-03 §4.2); responsibility is not assigned: a professional must review the chains against the project records.</div>
         </div>
-        <table className="w-full border-collapse">
-          <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var.', 'Subcontractor'].map(x => <th key={x} className={th}>{x}</th>)}</tr></thead>
-          <tbody>
-            {c.cadenas.map(ch => {
-              const abierta = !cadenasCerradas.has(ch.k);
+        {(() => {
+          interface ItemC { a: ActRetraso; c: CadenaRetraso }
+          const items: ItemC[] = c.cadenas.flatMap(ch => ch.acts.map(a => ({ a, c: ch })));
+          const filaAct = ({ a }: ItemC, nivel: number) => (
+            <tr key={a.codigo} data-mip-cadena-act={a.codigo} className="hover:bg-[#F7F8FC]">
+              <td className={td} style={{ paddingLeft: sangria(nivel) + 10 }}>{codigo(a.codigo)}</td>
+              <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={a.nombre}>{a.nombre}</td>
+              <td className={td}>{etiquetaRuta(a.ruta)}</td>
+              <td className={td}>{a.deficit}</td>
+              <td className={`${td} text-right`}>{fFecha(a.desde)}</td>
+              <td className={`${td} text-right`}>{fFecha(a.finN)}</td>
+              <td className={`${td} text-right`}>{fFecha(a.finH)}</td>
+              <td className={`${td} text-right font-semibold ${colVar(a.dFin)}`}>{fVar(a.dFin)}</td>
+              <td className={td}>{w.clasif?.[a.codigo]?.scap ?? ''}</td>
+              <td className={td}>{a.subc}</td>
+            </tr>
+          );
+          // Hojas: las cadenas (banda) con sus actividades, por retraso propio
+          const hojas = (its: ItemC[], nivel: number, pref: string) => {
+            const porCadena = new Map<number, ItemC[]>();
+            for (const it of its) (porCadena.get(it.c.k) ?? porCadena.set(it.c.k, []).get(it.c.k)!).push(it);
+            return [...porCadena.values()].sort((x, y) => ordenNum(x[0].c.propio, y[0].c.propio) || ordenNum(maxDe(x.map(i => i.a.dFin)), maxDe(y.map(i => i.a.dFin)))).map(l => {
+              const ch = l[0].c, key = `${pref}|c${ch.k}`, ab = abierto(key);
               return (
-                <React.Fragment key={ch.k}>
-                  <tr data-mip-cadena={ch.k} onClick={() => setCadenasCerradas(s => { const n = new Set(s); if (n.has(ch.k)) n.delete(ch.k); else n.add(ch.k); return n; })}
-                    className="cursor-pointer bg-[#EEF0FB] hover:bg-[#E3E5F6]">
-                    <td colSpan={9} className={`${td} font-semibold text-[#312E81]`}>
-                      {abierta ? <ChevronDown className="w-3 h-3 inline -mt-0.5" /> : <ChevronRight className="w-3 h-3 inline -mt-0.5" />} Chain {ch.k} · {ch.acts.length} activit{ch.acts.length === 1 ? 'y' : 'ies'} · since {fFecha(ch.desde)}
+                <React.Fragment key={key}>
+                  <tr data-mip-cadena={ch.k} onClick={() => alternar(key)} className="cursor-pointer bg-white hover:bg-[#F7F8FC] border-l-2 border-[#312E81]">
+                    <td colSpan={10} className={`${td} font-semibold text-[#312E81]`} style={{ paddingLeft: sangria(nivel) }}>
+                      {chevron(ab)} Chain {ch.k} · {ch.acts.length} activit{ch.acts.length === 1 ? 'y' : 'ies'}{l.length < ch.acts.length ? ` (${l.length} here)` : ''} · since {fFecha(ch.desde)}
                       <span className={`ml-2 ${colVar(ch.propio)}`}>own delay {fVar(ch.propio)} d</span>
                       {ch.concurre.length ? <span className="ml-2 px-1 rounded bg-[#FDE2E2] text-[#B30000]">concurrent with chain{ch.concurre.length === 1 ? '' : 's'} {ch.concurre.join(', ')}</span> : null}
                       {ch.subc.length ? <span className="ml-2 font-normal text-[#5A6A74]">{ch.subc.join(' · ')}</span> : null}
                     </td>
                   </tr>
-                  {abierta && ch.acts.map(a => (
-                    <tr key={a.codigo} data-mip-cadena-act={a.codigo} className="hover:bg-[#F7F8FC]">
-                      <td className={td} style={{ paddingLeft: 22 }}>{codigo(a.codigo)}</td>
-                      <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={a.nombre}>{a.nombre}</td>
-                      <td className={td}>{etiquetaRuta(a.ruta)}</td>
-                      <td className={td}>{a.deficit}</td>
-                      <td className={`${td} text-right`}>{fFecha(a.desde)}</td>
-                      <td className={`${td} text-right`}>{fFecha(a.finN)}</td>
-                      <td className={`${td} text-right`}>{fFecha(a.finH)}</td>
-                      <td className={`${td} text-right font-semibold ${colVar(a.dFin)}`}>{fVar(a.dFin)}</td>
-                      <td className={td}>{a.subc}</td>
-                    </tr>
-                  ))}
+                  {ab && [...l].sort((x, y) => ordenNum(x.a.dFin, y.a.dFin)).map(it => filaAct(it, nivel))}
                 </React.Fragment>
               );
-            })}
-            {!c.cadenas.length && <tr><td colSpan={9} className={`${td} text-[#5A6A74]`}>No critical or near-critical activity fell behind what N planned for the period.</td></tr>}
-          </tbody>
-        </table>
+            });
+          };
+          const nodos = arbol(items, niveles, (it, k) => valorDe(w, it.a.codigo, it.a.nombre, k), its => maxDe(its.map(i => i.c.propio)) * 1e4 + maxDe(its.map(i => i.a.dFin)), aj.desc, `cc${w.n}`);
+          const extra = (nd: Nodo<ItemC>) => {
+            const prop = maxDe(nd.items.map(i => i.c.propio)), nCad = new Set(nd.items.map(i => i.c.k)).size;
+            return <><span className="ml-1 font-normal">activit{nd.items.length === 1 ? 'y' : 'ies'} in {nCad} chain{nCad === 1 ? '' : 's'}</span><span className={`ml-2 ${colVar(prop)}`}>own delay up to {fVar(prop)} d</span></>;
+          };
+          // Las hojas de cada nodo llevan la clave del nodo para plegar cada cadena por separado
+          const pintarC = (ns: Nodo<ItemC>[]): React.ReactNode => ns.map(nd => {
+            const ab = abierto(nd.key), col = BANDA[nd.nivel % BANDA.length];
+            return (
+              <React.Fragment key={nd.key}>
+                <tr data-mip-grupo={nd.valor} data-mip-grupo-campo={nd.campo} data-mip-grupo-nivel={nd.nivel} onClick={() => alternar(nd.key)} className="cursor-pointer hover:brightness-95" style={{ background: col.bg, color: col.fg }}>
+                  <td colSpan={10} className={`${td} font-semibold`} style={{ paddingLeft: sangria(nd.nivel) }}>
+                    {chevron(ab)} <span className="font-normal opacity-70">{etqCampo(nd.campo)}:</span> <span className={nd.vacio ? 'italic font-normal' : ''}>{nd.valor}</span> · {nd.items.length}{extra(nd)}
+                  </td>
+                </tr>
+                {ab && (nd.hijos.length ? pintarC(nd.hijos) : hojas(nd.items, nd.nivel + 1, nd.key))}
+              </React.Fragment>
+            );
+          });
+          return (
+            <table className="w-full border-collapse">
+              <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'Shortfall', 'Planned by (N)', 'Finish N', 'Finish H', 'Finish var.', 'SCAP', 'Subcontractor'].map(x => <th key={x} className={th}>{x}</th>)}</tr></thead>
+              <tbody>
+                {niveles.length ? pintarC(nodos) : hojas(items, 0, `cc${w.n}`)}
+                {!c.cadenas.length && <tr><td colSpan={10} className={`${td} text-[#5A6A74]`}>No critical or near-critical activity fell behind what N planned for the period.</td></tr>}
+              </tbody>
+            </table>
+          );
+        })()}
       </div>
     );
   };
@@ -344,79 +480,102 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     return (
       <div id="p6-mip-detalle" className="flex flex-col min-h-0 flex-1 border-t border-[#D5DEE2]">
         <div className="flex items-center gap-1 px-3 pt-2 border-b border-[#D5DEE2] bg-[#FAFBFD]">
-          <b className="text-[#312E81] mr-2">Window {v.n} · {fFecha(v.a.fechaDatos)} → {fFecha(v.b.fechaDatos)}</b>
+          <b className="text-[#312E81] mr-2 whitespace-nowrap">Window {v.n} · {fFecha(v.a.fechaDatos)} → {fFecha(v.b.fechaDatos)}</b>
           {pest.map(([id, txt]) => (
             <button key={id} data-mip-pestana={id} onClick={() => setPestana(id)}
-              className={`px-2.5 py-1 rounded-t border border-b-0 cursor-pointer ${pestana === id ? 'bg-white border-[#D5DEE2] text-[#312E81] font-semibold' : 'border-transparent text-[#5A6A74] hover:text-[#312E81]'}`}>{txt}</button>
+              className={`px-2.5 py-1 rounded-t border border-b-0 cursor-pointer whitespace-nowrap ${pestana === id ? 'bg-white border-[#D5DEE2] text-[#312E81] font-semibold' : 'border-transparent text-[#5A6A74] hover:text-[#312E81]'}`}>{txt}</button>
           ))}
-          {pestana === 'revisiones' && (
-            <label className="ml-auto mb-1 flex items-center gap-1 text-[#5A6A74]" title="Only the changes on activities of the longest path or near-critical in H or N+1">
-              <input id="p6-mip-solo-ruta" type="checkbox" checked={aj.soloRuta} onChange={e => setAj({ ...aj, soloRuta: e.target.checked })} /> Only longest path / near-critical
-            </label>
-          )}
         </div>
+        {(pestana === 'avance' || pestana === 'concurrencia' || pestana === 'revisiones') && (
+          <div className="flex items-center gap-4 px-3 pt-1 border-b border-[#EEF2F3] bg-white">
+            {controlesGrupo()}
+            {pestana === 'revisiones' && (
+              <label className="mb-1 flex items-center gap-1 text-[#5A6A74]" title="Only the changes on activities of the longest path or near-critical in H or N+1">
+                <input id="p6-mip-solo-ruta" type="checkbox" checked={aj.soloRuta} onChange={e => setAj({ ...aj, soloRuta: e.target.checked })} /> Only longest path / near-critical
+              </label>
+            )}
+          </div>
+        )}
         <div className="flex-1 overflow-auto">
-          {pestana === 'avance' && (
-            <table className="w-full border-collapse">
-              <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'LP in H', 'Status N → N+1', 'Start N', 'Start H', 'Start var.', 'Finish N', 'Finish H', 'Finish var.', 'TF N', 'TF H'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
-              <tbody>
-                {v.filasAvance.map(f => (
-                  <tr key={f.codigo} data-mip-avance={f.codigo} className="hover:bg-[#F7F8FC]">
-                    <td className={td}>{codigo(f.codigo)}</td>
-                    <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={f.nombre}>{f.nombre}</td>
-                    <td className={td}>{etiquetaRuta(f.ruta)}</td>
-                    <td className={td}>{f.lpH ? etiquetaRuta('LP') : ''}</td>
-                    <td className={td}>{est(f.estadoN)} → {est(f.estadoN1)}</td>
-                    <td className={`${td} text-right`}>{fFecha(f.inicioN)}</td>
-                    <td className={`${td} text-right`}>{fFecha(f.inicioH)}</td>
-                    <td className={`${td} text-right ${colVar(f.dInicio)}`}>{fVar(f.dInicio)}</td>
-                    <td className={`${td} text-right`}>{fFecha(f.finN)}</td>
-                    <td className={`${td} text-right`}>{fFecha(f.finH)}</td>
-                    <td className={`${td} text-right font-semibold ${colVar(f.dFin)}`}>{fVar(f.dFin)}</td>
-                    <td className={`${td} text-right ${f.tfN != null && f.tfN <= 0 ? 'text-[#B30000]' : ''}`}>{f.tfN ?? ''}</td>
-                    <td className={`${td} text-right ${f.tfH != null && f.tfH <= 0 ? 'text-[#B30000]' : ''}`}>{f.tfH ?? ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          {pestana === 'avance' && (() => {
+            const filaAv = (f: FilaAvance, nivel: number) => (
+              <tr key={f.codigo} data-mip-avance={f.codigo} className="hover:bg-[#F7F8FC]">
+                <td className={td} style={{ paddingLeft: sangria(nivel) + (nivel ? 10 : 0) }}>{codigo(f.codigo)}</td>
+                <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={f.nombre}>{f.nombre}</td>
+                <td className={td}>{etiquetaRuta(f.ruta)}</td>
+                <td className={td}>{f.lpH ? etiquetaRuta('LP') : ''}</td>
+                <td className={td}>{est(f.estadoN)} → {est(f.estadoN1)}</td>
+                <td className={`${td} text-right`}>{fFecha(f.inicioN)}</td>
+                <td className={`${td} text-right`}>{fFecha(f.inicioH)}</td>
+                <td className={`${td} text-right ${colVar(f.dInicio)}`}>{fVar(f.dInicio)}</td>
+                <td className={`${td} text-right`}>{fFecha(f.finN)}</td>
+                <td className={`${td} text-right`}>{fFecha(f.finH)}</td>
+                <td className={`${td} text-right font-semibold ${colVar(f.dFin)}`}>{fVar(f.dFin)}</td>
+                <td className={`${td} text-right ${f.tfN != null && f.tfN <= 0 ? 'text-[#B30000]' : ''}`}>{f.tfN ?? ''}</td>
+                <td className={`${td} text-right ${f.tfH != null && f.tfH <= 0 ? 'text-[#B30000]' : ''}`}>{f.tfH ?? ''}</td>
+              </tr>
+            );
+            const hojas = (items: FilaAvance[], nivel: number) => [...items].sort((a, b) => ordenNum(a.dFin, b.dFin) || (a.inicioN ?? 0) - (b.inicioN ?? 0)).map(f => filaAv(f, nivel));
+            const nodos = arbol(v.filasAvance, niveles, (f, k) => valorDe(v, f.codigo, f.nombre, k), fs => maxDe(fs.map(f => f.dFin)), aj.desc, `av${v.n}`);
+            const extra = (nd: Nodo<FilaAvance>) => {
+              const peor = maxDe(nd.items.map(f => f.dFin)), lp = nd.items.filter(f => f.ruta === 'LP').length;
+              return <>{peor > -1e9 && <span className={`ml-2 ${colVar(peor)}`}>worst finish var. {fVar(peor)} d</span>}{lp ? <span className="ml-2 text-[#B30000] font-normal">{lp} on longest path</span> : null}</>;
+            };
+            return (
+              <table className="w-full border-collapse">
+                <thead><tr>{['Activity ID', 'Activity Name', 'Path N', 'LP in H', 'Status N → N+1', 'Start N', 'Start H', 'Start var.', 'Finish N', 'Finish H', 'Finish var.', 'TF N', 'TF H'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
+                <tbody>{niveles.length ? pintar(nodos, 13, extra, hojas) : hojas(v.filasAvance, 0)}</tbody>
+              </table>
+            );
+          })()}
           {pestana === 'concurrencia' && v.concurrencia && concurrencia(v)}
-          {pestana === 'revisiones' && (
-            <table className="w-full border-collapse">
-              <thead><tr>{['Activity ID / Predecessor', 'Successor', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
-              <tbody>
-                {TIPOS_REVISION.map(t => {
-                  const l = revs.filter(r => r.tipo === t.id);
-                  if (!l.length) return null;
-                  const abierto = tiposAbiertos.has(t.id);
-                  const enLp = l.filter(r => r.ruta === 'LP').length, nc = l.filter(r => r.ruta === 'NC').length;
-                  return (
-                    <React.Fragment key={t.id}>
-                      <tr data-mip-tipo={t.id} onClick={() => setTiposAbiertos(s => { const n = new Set(s); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n; })}
-                        className="cursor-pointer bg-[#EEF0FB] hover:bg-[#E3E5F6]">
-                        <td colSpan={6} className={`${td} font-semibold text-[#312E81]`}>
-                          {abierto ? <ChevronDown className="w-3 h-3 inline -mt-0.5" /> : <ChevronRight className="w-3 h-3 inline -mt-0.5" />} {t.nombre} · {l.length}
-                          {enLp ? <span className="ml-2 text-[#B30000]">{enLp} on longest path</span> : null}
-                          {nc ? <span className="ml-2 text-[#92400E]">{nc} near-critical</span> : null}
-                        </td>
-                      </tr>
-                      {abierto && l.map((r, k) => (
-                        <tr key={k} data-mip-revision={r.codigo} className="hover:bg-[#F7F8FC]">
-                          <td className={td} style={{ paddingLeft: 22 }}>{r.tipo === 'calendario_dias' || r.tipo === 'must_finish_by' ? r.codigo : codigo(r.pred || r.codigo)}</td>
-                          <td className={td}>{r.pred ? <>→ {codigo(r.codigo)}</> : ''}</td>
-                          <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={r.nombre}>{r.nombre}</td>
-                          <td className={td}>{r.antes}</td>
-                          <td className={td}>{r.despues}</td>
-                          <td className={td}>{etiquetaRuta(r.ruta)}</td>
+          {pestana === 'revisiones' && (() => {
+            const pesoRev = (rs: Revision[]) => rs.filter(r => r.ruta === 'LP').length * 1e6 + rs.filter(r => r.ruta === 'NC').length * 1e3 + rs.length;
+            const filaRev = (r: Revision, k: number, nivel: number) => (
+              <tr key={`${r.tipo}|${r.pred ?? ''}|${r.codigo}|${k}`} data-mip-revision={r.codigo} className="hover:bg-[#F7F8FC]">
+                <td className={td} style={{ paddingLeft: sangria(nivel) + 10 }}>{r.tipo === 'calendario_dias' || r.tipo === 'must_finish_by' ? r.codigo : codigo(r.pred || r.codigo)}</td>
+                <td className={td}>{r.pred ? <>→ {codigo(r.codigo)}</> : ''}</td>
+                <td className={`${td} max-w-[420px] overflow-hidden text-ellipsis`} title={r.nombre}>{r.nombre}</td>
+                <td className={td}>{r.antes}</td>
+                <td className={td}>{r.despues}</td>
+                <td className={td}>{etiquetaRuta(r.ruta)}</td>
+              </tr>
+            );
+            const rango = (r: Revision) => (r.ruta === 'LP' ? 2 : r.ruta === 'NC' ? 1 : 0);
+            const hojas = (rs: Revision[], nivel: number) => [...rs].sort((a, b) => (aj.desc ? rango(b) - rango(a) : rango(a) - rango(b))).map((r, k) => filaRev(r, k, nivel));
+            const extra = (nd: Nodo<Revision>) => {
+              const lp = nd.items.filter(r => r.ruta === 'LP').length, nc = nd.items.filter(r => r.ruta === 'NC').length;
+              return <>{lp ? <span className="ml-2 text-[#B30000]">{lp} on longest path</span> : null}{nc ? <span className="ml-2 text-[#92400E] font-normal">{nc} near-critical</span> : null}</>;
+            };
+            const tipos = TIPOS_REVISION.map(t => ({ t, l: revs.filter(r => r.tipo === t.id) })).filter(x => x.l.length)
+              .sort((a, b) => (aj.desc ? pesoRev(b.l) - pesoRev(a.l) : pesoRev(a.l) - pesoRev(b.l)));
+            return (
+              <table className="w-full border-collapse">
+                <thead><tr>{['Activity ID / Predecessor', 'Successor', 'Activity Name', 'Before (N)', 'After (N+1)', 'Path'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>
+                <tbody>
+                  {tipos.map(({ t, l }) => {
+                    const ab = tiposAbiertos.has(t.id);
+                    const enLp = l.filter(r => r.ruta === 'LP').length, nc = l.filter(r => r.ruta === 'NC').length;
+                    const nodos = arbol(l, niveles, (r, k) => valorRev(v, r, k), pesoRev, aj.desc, `rv${v.n}|${t.id}`);
+                    return (
+                      <React.Fragment key={t.id}>
+                        <tr data-mip-tipo={t.id} onClick={() => setTiposAbiertos(s => { const n = new Set(s); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n; })}
+                          className="cursor-pointer bg-[#312E81] text-white hover:bg-[#1E1B4B]">
+                          <td colSpan={6} className={`${td} font-semibold`}>
+                            {chevron(ab)} {t.nombre} · {l.length}
+                            {enLp ? <span className="ml-2 text-[#FCA5A5]">{enLp} on longest path</span> : null}
+                            {nc ? <span className="ml-2 text-[#FDE68A]">{nc} near-critical</span> : null}
+                          </td>
                         </tr>
-                      ))}
-                    </React.Fragment>
-                  );
-                })}
-                {!revs.length && <tr><td colSpan={6} className={`${td} text-[#5A6A74]`}>No revisions{aj.soloRuta ? ' on the longest path or near-critical' : ''}.</td></tr>}
-              </tbody>
-            </table>
-          )}
+                        {ab && (niveles.length ? pintar(nodos, 6, extra, hojas, 1) : hojas(l, 1))}
+                      </React.Fragment>
+                    );
+                  })}
+                  {!revs.length && <tr><td colSpan={6} className={`${td} text-[#5A6A74]`}>No revisions{aj.soloRuta ? ' on the longest path or near-critical' : ''}.</td></tr>}
+                </tbody>
+              </table>
+            );
+          })()}
           {pestana === 'molestias' && (
             <table className="w-full border-collapse">
               <thead><tr>{['Type', 'Activity ID / option', 'Activity Name', 'Before (N)', 'After (N+1)'].map(c => <th key={c} className={th}>{c}</th>)}</tr></thead>

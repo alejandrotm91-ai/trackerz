@@ -13,7 +13,7 @@
 import { Calendario, aMinutos, type Minutos } from './calendario';
 import { programar, rutaMasLarga, esLoe, type ActividadCpm, type Rel } from './cpm';
 import { crearModelo, entradasCpm, lagSsDesdeInicioTemprano, type ModeloP6 } from './modelo';
-import { clasificacionXer } from './vistaEjecucion';
+import { clasificacionXer, type Clasificacion } from './vistaEjecucion';
 import { celda, type TablaXer, type Xer } from './xer';
 
 const DIA = 1440;
@@ -480,6 +480,11 @@ export interface HitoVentana {
 
 export interface Ventana {
   n: number;
+  /**
+   * Clasificación (campos de usuario del XER: SCAP, CAP, SubC, …) de las actividades que salen en la ventana
+   * (Progress, Revisions, Delay chains), por Activity ID; la de N+1 o, si se borró, la de N. Para agruparlas.
+   */
+  clasif: Record<string, Clasificacion>;
   a: HuellaXer;
   b: HuellaXer;
   /** Días calendario entre las dos fechas de datos. */
@@ -575,12 +580,19 @@ export function analizarVentana(n: number, xN: Xer, pN: Programa, hN: HuellaXer,
     if (h.opciones.sched_retained_logic && h.opciones.sched_retained_logic !== 'Y') avisos.push(`${nombre} uses ${h.opciones.sched_progress_override === 'Y' ? 'Progress Override' : 'Actual Dates'}: the T₃ engine always uses Retained Logic.`);
   }
   if (seg && (finN == null || finN1 == null)) avisos.push(`Tracking activity ${seg} is not in ${finN == null ? 'N' : 'N+1'}.`);
+  const concurrencia = op.concurrencia === false ? null : analizarConcurrencia(pN, H, seg, umbral);
+  const cN = clasificacionXer(xN), c1 = clasificacionXer(xN1);
+  const clasif: Record<string, Clasificacion> = {};
+  const poner = (cod: string | undefined) => { if (cod && !clasif[cod]) { const c = c1.get(cod) ?? cN.get(cod); if (c) clasif[cod] = c; } };
+  filasAvance.forEach(f => poner(f.codigo));
+  revisiones.forEach(r => { poner(r.codigo); poner(r.pred); });
+  concurrencia?.cadenas.forEach(c => c.acts.forEach(a => poner(a.codigo)));
   return {
-    n, a: hN, b: h1, diasPeriodo, finN, finH, finN1, dAvance, dRevision, dTotal,
+    n, clasif, a: hN, b: h1, diasPeriodo, finN, finH, finN1, dAvance, dRevision, dTotal,
     dAvanceLab: lab(finN, finH), dRevisionLab: lab(finH, finN1),
     hitos, avance: hs.avance, filasAvance, revisiones, molestias: [...hs.molestias, ...molestias], avisos,
     motorN: pN.motor, motorN1: p1.motor, lpN: pN.lp.size, lpH: H.lp.size, lpN1: p1.lp.size,
-    concurrencia: op.concurrencia === false ? null : analizarConcurrencia(pN, H, seg, umbral),
+    concurrencia,
   };
 }
 
