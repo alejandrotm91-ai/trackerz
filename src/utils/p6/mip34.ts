@@ -316,8 +316,8 @@ export function holguraControl(p: Programa, seg: string | null): Float64Array {
  * Criticidad de una actividad en un programa (decisión del 21-dic-2026, a pedido del usuario: antes era TF ≤ menor TF
  * de la ruta más larga + período y se colaban hitos con restricciones vencidas que no tocan el fin): por la holgura
  * hacia el fin de control, solo por la lógica (`holguraControl`). «LP» = la ruta más larga de T₃ (sin actividad de
- * control) o holgura hacia ella ≤ 0 (con actividad de control); «NC» = casi crítica, holgura hacia el fin ≤ tiempo
- * laborable del período en su calendario (3.4.G). Las que no conducen al fin de control no cuentan.
+ * control) o holgura hacia ella ≤ 0 (con actividad de control); «NC» = casi crítica, holgura hacia el fin ≤ el umbral
+ * (`crearUmbral`: por defecto el tiempo laborable del período en su calendario, 3.4.G). Las que no conducen al fin de control no cuentan.
  */
 function criticidad(p: Programa, i: number | undefined, umbral: (i: number) => number, seg: string | null): 'LP' | 'NC' | '' {
   if (i === undefined) return '';
@@ -535,17 +535,61 @@ export interface OpcionesVentana {
   hitos: string[];
   /** Calcular las cadenas de retraso y la concurrencia (but-for); cuesta una programación por cadena. */
   concurrencia?: boolean;
+  /** Umbral de casi crítica (por defecto, el período: 3.4.G). */
+  casiCritica?: CasiCritica;
+}
+
+/**
+ * Umbral de casi crítica (fase 3, decisión del 21-dic-2026): sobre la holgura hacia el fin de control, en el
+ * calendario de cada actividad. «periodo» = valor × tiempo laborable del período N → N+1 (3.4.G; 1 por defecto);
+ * «dias» = valor días laborables fijos (0 = solo la ruta más larga); «pct» = valor % de la duración restante hasta
+ * el fin de control (desde la fecha de datos del programa que se mira hasta el fin de control en él).
+ */
+export type ModoCasiCritica = 'periodo' | 'dias' | 'pct';
+export interface CasiCritica { modo: ModoCasiCritica; valor: number }
+export const CASI_CRITICA_DEF: CasiCritica = { modo: 'periodo', valor: 1 };
+export const LIMITES_CASI_CRITICA: Record<ModoCasiCritica, [number, number]> = { periodo: [0, 20], dias: [0, 999], pct: [0, 100] };
+export function normalizarCasiCritica(c: Partial<CasiCritica> | null | undefined): CasiCritica {
+  const modo: ModoCasiCritica = c?.modo === 'dias' || c?.modo === 'pct' ? c.modo : 'periodo';
+  const [lo, hi] = LIMITES_CASI_CRITICA[modo];
+  const v = Number(c?.valor);
+  return { modo, valor: isFinite(v) ? Math.min(hi, Math.max(lo, v)) : modo === 'periodo' ? 1 : modo === 'dias' ? 10 : 5 };
+}
+/** Texto del umbral («≤ the period (21 d)», «≤ 10 work days», «≤ 5 % of the remaining duration»). */
+export function textoCasiCritica(c: CasiCritica, diasPeriodo?: number | null): string {
+  const n = (x: number) => String(Math.round(x * 100) / 100);
+  if (c.modo === 'dias') return c.valor ? `float to finish ≤ ${n(c.valor)} work day${c.valor === 1 ? '' : 's'}` : 'longest path only (0 days)';
+  if (c.modo === 'pct') return c.valor ? `float to finish ≤ ${n(c.valor)} % of the remaining duration to the finish` : 'longest path only (0 %)';
+  if (!c.valor) return 'longest path only (0 × period)';
+  const per = diasPeriodo != null ? ` (${n(diasPeriodo * c.valor)} calendar d)` : '';
+  return `float to finish ≤ ${c.valor === 1 ? 'the period' : `${n(c.valor)} × the period`}${per}`;
 }
 
 /** Umbral de casi crítica de 3.4.G: tiempo laborable del período en el calendario de cada actividad (sobre la holgura hacia el fin de control). */
 export const umbralPeriodo = (desde: Minutos, hasta: Minutos) => (p: Programa, i: number) => p.acts[i].cal.entre(desde, hasta);
 
+/** Umbral configurable (minutos de trabajo en el calendario de la actividad). */
+export function crearUmbral(c: CasiCritica | undefined, desde: Minutos, hasta: Minutos, seg: string | null): (p: Programa, i: number) => number {
+  const u = normalizarCasiCritica(c ?? CASI_CRITICA_DEF);
+  if (u.modo === 'periodo') return (p, i) => p.acts[i].cal.entre(desde, hasta) * u.valor;
+  if (u.modo === 'dias') return (p, i) => u.valor * (p.acts[i].cal.horasDia || 8) * 60;
+  const fin = new Map<Programa, Minutos | null>();
+  return (p, i) => {
+    if (!fin.has(p)) {
+      const t = seg ? p.porCodigo.get(seg) : undefined;
+      fin.set(p, t !== undefined && p.acts[t].estado !== 'Terminada' && p.acts[t].EF != null ? p.acts[t].EF! : p.fin);
+    }
+    const f = fin.get(p);
+    return f == null || f <= p.m.fechaDatos ? 0 : (p.acts[i].cal.entre(p.m.fechaDatos, f) * u.valor) / 100;
+  };
+}
+
 export function analizarVentana(n: number, xN: Xer, pN: Programa, hN: HuellaXer, xN1: Xer, p1: Programa, h1: HuellaXer, op: OpcionesVentana): Ventana {
   const hs = crearHalfStep(xN, xN1);
   const H = calcularPrograma(hs.xer);
   const ddN = pN.m.fechaDatos, dd1 = p1.m.fechaDatos;
-  const umbral = umbralPeriodo(ddN, dd1);
   const seg = op.seguimiento.trim() || null;
+  const umbral = crearUmbral(op.casiCritica, ddN, dd1, seg);
   const finN = finSeguimiento(pN, seg), finH = finSeguimiento(H, seg), finN1 = finSeguimiento(p1, seg);
   const iSeg = seg ? p1.porCodigo.get(seg) ?? pN.porCodigo.get(seg) : undefined;
   const calSeg = iSeg !== undefined ? (p1.porCodigo.get(seg!) !== undefined ? p1.acts[iSeg].cal : pN.acts[iSeg].cal) : p1.m.calendarios.values().next().value as Calendario;

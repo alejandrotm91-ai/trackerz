@@ -11,7 +11,7 @@ import { codificarXer, decodificarXer, escribirXer, leerXer } from '../../utils/
 import { CAMPOS_AGRUPACION, type CampoAgrupacion } from '../../utils/p6/vistaEjecucion';
 import { faseDe } from '../../utils/p6/uso';
 import {
-  analizarCadena, huellaDe, huellaTexto, sha256, totalCadena, TIPOS_MOLESTIA, TIPOS_REVISION,
+  analizarCadena, CASI_CRITICA_DEF, LIMITES_CASI_CRITICA, normalizarCasiCritica, textoCasiCritica, type CasiCritica, type ModoCasiCritica, huellaDe, huellaTexto, sha256, totalCadena, TIPOS_MOLESTIA, TIPOS_REVISION,
   type ActRetraso, type CadenaRetraso, type Concurrencia, type FilaAvance, type FuenteXer, type HuellaXer, type Revision, type Ventana,
 } from '../../utils/p6/mip34';
 
@@ -82,13 +82,20 @@ function arbol<T>(items: T[], niveles: CampoMip[], val: (t: T, k: CampoMip) => s
   return nodos.sort((a, b) => Number(a.vacio) - Number(b.vacio) || (desc ? b.peso - a.peso : a.peso - b.peso) || a.valor.localeCompare(b.valor, undefined, { numeric: true }));
 }
 
-interface Ajustes { seguimiento: string; hitos: string; soloRuta: boolean; concurrencia: boolean; niveles: CampoMip[]; desc: boolean }
-const AJ_DEF: Ajustes = { seguimiento: '', hitos: '', soloRuta: false, concurrencia: true, niveles: ['scap'], desc: true };
+interface Ajustes { seguimiento: string; hitos: string; soloRuta: boolean; concurrencia: boolean; niveles: CampoMip[]; desc: boolean; casi: CasiCritica }
+const AJ_DEF: Ajustes = { seguimiento: '', hitos: '', soloRuta: false, concurrencia: true, niveles: ['scap'], desc: true, casi: CASI_CRITICA_DEF };
+/** Modos del umbral de casi crítica (fase 3): etiqueta, unidad del valor y paso. */
+const MODOS_CASI: { k: ModoCasiCritica; unidad: string; paso: number; def: number; ayuda: string }[] = [
+  { k: 'periodo', unidad: '× period', paso: 0.5, def: 1, ayuda: 'Multiple of the update period (work time between the data dates of N and N+1 in each activity\'s calendar). 1 = AACE 29R-03 §3.4.G, the default.' },
+  { k: 'dias', unidad: 'work d', paso: 1, def: 10, ayuda: 'A fixed number of work days in each activity\'s calendar (0 = longest path only).' },
+  { k: 'pct', unidad: '% of remaining', paso: 1, def: 5, ayuda: 'A percentage of the remaining duration from the data date to the tracked finish, in each activity\'s calendar.' },
+];
 const leerAjustes = (): Ajustes => {
   try {
     const a = { ...AJ_DEF, ...JSON.parse(localStorage.getItem(CLAVE) || '{}') } as Ajustes;
     if (!Array.isArray(a.niveles) || !a.niveles.every(k => CAMPOS_MIP.some(c => c.k === k))) a.niveles = [...AJ_DEF.niveles];
     a.niveles = a.niveles.slice(0, MAX_NIVELES);
+    a.casi = normalizarCasiCritica(a.casi);
     return a;
   } catch { return { ...AJ_DEF, niveles: [...AJ_DEF.niveles] }; }
 };
@@ -190,7 +197,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
       huella: a.huella!,
       cargar: async () => (a.file ? leerXer(decodificarXer(new Uint8Array(await a.file.arrayBuffer()))) : m!.xer),
     }));
-    const op = { seguimiento: aj.seguimiento.trim(), hitos: aj.hitos.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean), concurrencia: aj.concurrencia };
+    const op = { seguimiento: aj.seguimiento.trim(), hitos: aj.hitos.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean), concurrencia: aj.concurrencia, casiCritica: normalizarCasiCritica(aj.casi) };
     try {
       const v = await analizarCadena(fuentes, op, async (k, n, texto) => {
         setProgreso({ k, n, texto });
@@ -208,6 +215,8 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
   };
 
   const tot = React.useMemo(() => totalCadena(ventanas), [ventanas]);
+  /** Umbral de casi crítica con el que se corrió el análisis (fase 3). */
+  const casiUsada = ajUsados?.casi ?? CASI_CRITICA_DEF;
   const v = sel != null ? ventanas[sel] : null;
   const acumulados = React.useMemo(() => { let s = 0; return ventanas.map(w => (s = Math.round((s + (w.dTotal ?? 0)) * 10) / 10)); }, [ventanas]);
 
@@ -237,15 +246,16 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     const ws = wb.addWorksheet('Summary', { views: [{ state: 'frozen', ySplit: 3, xSplit: 3 }] });
     ws.getCell('A1').value = `Window Analysis · AACE RP 29R-03 MIP 3.4 (Contemporaneous Split) · ${[...new Set(usados.map(h => h.nombreProyecto))].join(' / ')} · tracking: ${seg} · ${usados.length} updates · calendar days, + = delay`;
     ws.getCell('A1').font = { bold: true, color: { argb: NAVY } };
-    ws.getCell('A2').value = 'Progress = half-step H − N (N with only the progress of N+1, at the data date of N+1) · Revisions = N+1 − H (non-progress changes) · Progress + Revisions = Total';
+    ws.getCell('A2').value = `Progress = half-step H − N (N with only the progress of N+1, at the data date of N+1) · Revisions = N+1 − H (non-progress changes) · Progress + Revisions = Total · near-critical: ${textoCasiCritica(casiUsada)}, by logic only`;
     ws.getCell('A2').font = { italic: true, color: { argb: 'FF5A6A74' } };
-    const colsS = ['Window', 'N data date', 'N+1 data date', 'Period (d)', 'Finish N', 'Finish H (half-step)', 'Finish N+1', 'Progress (d)', 'Revisions (d)', 'Total (d)', 'Cumulative (d)', 'Progress (work d)', 'Revisions (work d)', 'Revisions (n)', 'Revisions on LP / near-critical', 'Nuisances (n)', 'Starts', 'Finishes', 'Delay chains (n)', 'Chains delaying alone (n)', 'Explained by chains (d)', 'Concurrent (d)', 'Dominant chain only (d)', 'Float paths of N', 'Checks', 'N file', 'N+1 file'];
+    const colsS = ['Window', 'N data date', 'N+1 data date', 'Period (d)', 'Finish N', 'Finish H (half-step)', 'Finish N+1', 'Progress (d)', 'Revisions (d)', 'Total (d)', 'Cumulative (d)', 'Progress (work d)', 'Revisions (work d)', 'Revisions (n)', 'Revisions on LP / near-critical', 'Nuisances (n)', 'Starts', 'Finishes', 'Delay chains (n)', 'Chains delaying alone (n)', 'Explained by chains (d)', 'Concurrent (d)', 'Dominant chain only (d)', 'Float paths of N', 'Near-critical threshold', 'Checks', 'N file', 'N+1 file'];
     cabecera(ws, 3, colsS);
     ventanas.forEach((w, k) => {
       const r = ws.addRow([w.n, fecha(w.a.fechaDatos), fecha(w.b.fechaDatos), w.diasPeriodo, fecha(w.finN), fecha(w.finH), fecha(w.finN1), w.dAvance, w.dRevision, w.dTotal, acumulados[k], w.dAvanceLab, w.dRevisionLab,
         w.revisiones.length, w.revisiones.filter(x => x.ruta).length, w.molestias.length, w.avance.inicios, w.avance.fines,
         w.concurrencia?.cadenas.length ?? null, w.concurrencia ? w.concurrencia.cadenas.filter(c => c.propio > 0).length : null, w.concurrencia?.explicado ?? null, w.concurrencia?.concurrentes ?? null, w.concurrencia?.solo ?? null,
         w.fpN ? `${w.fpN.rutas} paths · ${w.fpN.acts} activities · ${w.fpN.origen === 'XER' ? 'from the XER' : 'calculated by T3'}` : null,
+        textoCasiCritica(casiUsada, w.diasPeriodo),
         w.avisos.join(' | ') || null, w.a.archivo, w.b.archivo]);
       [8, 9, 10, 11].forEach(c => rojoVerde(r.getCell(c), r.getCell(c).value as number));
     });
@@ -254,7 +264,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
     rt.font = { bold: true };
     rt.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE3E5F6' } }; });
     [2, 3, 5, 6, 7].forEach(c => { ws.getColumn(c).numFmt = 'dd-mmm-yy'; });
-    [8, 9, 18, 12, 18, 18, 11, 11, 11, 11, 13, 12, 12, 11, 14, 11, 8, 8, 11, 12, 12, 11, 12, 60, 28, 28].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
+    [8, 9, 18, 12, 18, 18, 11, 11, 11, 11, 13, 12, 12, 11, 14, 11, 8, 8, 11, 12, 12, 11, 12, 60, 44, 28, 28].forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     // Progress
     const wp = wb.addWorksheet('Progress', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
     cabecera(wp, 1, ['Window', 'N data date', 'Activity ID', 'Activity Name', 'Path in N', 'Longest path in H', 'Float Path (N)', 'Float Path order (N)', 'Status N', 'Status N+1', 'Start N', 'Finish N', 'Start H', 'Finish H', 'Start var. (d)', 'Finish var. (d)', 'TF N (d)', 'TF H (d)', 'Float to finish N (d)', 'Float to finish H (d)', ...etqNiv]);
@@ -580,6 +590,10 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                 <input id="p6-mip-solo-ruta" type="checkbox" checked={aj.soloRuta} onChange={e => setAj({ ...aj, soloRuta: e.target.checked })} /> Only longest path / near-critical
               </label>
             )}
+            <span id="p6-mip-casi-usado" className={`ml-auto mb-1 whitespace-nowrap ${casiUsada.modo === 'periodo' && casiUsada.valor === 1 ? 'text-[#5A6A74]' : 'text-[#92400E] font-semibold'}`}
+              title="Near-critical threshold used in this analysis (on the float to the tracked finish, by logic only). Change it in «Near-critical ≤» and run again.">
+              Near-critical: {textoCasiCritica(casiUsada, v.diasPeriodo)}
+            </span>
           </div>
         )}
         <div className="flex-1 overflow-auto">
@@ -806,6 +820,19 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
               <label className="flex items-center gap-1.5" title="Phase 1 of concurrency: per window, the chains of critical / near-critical activities that did not progress as planned and a but-for test of each one (one more scheduling per chain; ~0.5 s per window)">
                 <input id="p6-mip-concurrencia" type="checkbox" checked={aj.concurrencia} onChange={e => setAj({ ...aj, concurrencia: e.target.checked })} /> Delay chains &amp; concurrency (but-for)
               </label>
+              <div className="flex items-center gap-1.5" title={`Near-critical threshold on the float to the tracked finish (by logic only). ${MODOS_CASI.find(x => x.k === aj.casi.modo)!.ayuda} Applies to Progress, Delay chains and the LP / near marks of Revisions.`}>
+                <span className="w-[92px] text-[#5A6A74]">Near-critical ≤</span>
+                <input id="p6-mip-casi-valor" type="number" min={LIMITES_CASI_CRITICA[aj.casi.modo][0]} max={LIMITES_CASI_CRITICA[aj.casi.modo][1]} step={MODOS_CASI.find(x => x.k === aj.casi.modo)!.paso}
+                  value={aj.casi.valor} onChange={e => setAj({ ...aj, casi: normalizarCasiCritica({ modo: aj.casi.modo, valor: e.target.value === '' ? 0 : Number(e.target.value) }) })}
+                  className={`w-[58px] h-[22px] border rounded px-1.5 text-right ${aj.casi.modo === 'periodo' && aj.casi.valor === 1 ? 'border-[#C9CDEB]' : 'border-[#F59E0B] bg-[#FEF3C7]'}`} />
+                <select id="p6-mip-casi-modo" value={aj.casi.modo} onChange={e => { const k = e.target.value as ModoCasiCritica; setAj({ ...aj, casi: { modo: k, valor: MODOS_CASI.find(x => x.k === k)!.def } }); }}
+                  className="flex-1 h-[22px] border border-[#C9CDEB] rounded px-1 bg-white">
+                  {MODOS_CASI.map(x => <option key={x.k} value={x.k}>{x.unidad}</option>)}
+                </select>
+                {!(aj.casi.modo === 'periodo' && aj.casi.valor === 1) && (
+                  <button id="p6-mip-casi-def" onClick={() => setAj({ ...aj, casi: CASI_CRITICA_DEF })} className="text-[#5A6A74] hover:text-[#312E81] cursor-pointer" title="Back to the default: the period (AACE 29R-03 §3.4.G)">↺</button>
+                )}
+              </div>
               {proyectos.size > 1 && <div className="text-[#92400E]">The files have different project names ({[...proyectos].join(' / ')}).</div>}
               <div className="flex items-center gap-2">
                 {progreso ? (
@@ -836,7 +863,7 @@ export function DialogoVentanas({ m, visible, onIr, onCerrar }: {
                   <li><b>Revisions</b> = finish of N+1 − finish of H: time gained or lost by non-progress changes (activities and relationships added or deleted, lags, constraints, durations, calendars…).</li>
                   <li>Progress + Revisions = the change between N and N+1, and the sum of all windows = the change between the first and the last update.</li>
                 </ul>
-                <p>Each window lists the critical and near-critical activities of N (longest path, or float to the tracked finish ≤ the period, by logic only: an activity whose negative float comes from its own constraint does not count), every non-progress revision (marked when it is on the longest path or near-critical of H or N+1) and the «nuisances» the analyst must review case by case: actual dates changed after being reported, progress reversed, renamed activities, scheduling options changed.</p>
+                <p>Each window lists the critical and near-critical activities of N (longest path, or float to the tracked finish ≤ the near-critical threshold —by default the period, §3.4.G; set it in «Near-critical ≤»—, by logic only: an activity whose negative float comes from its own constraint does not count), every non-progress revision (marked when it is on the longest path or near-critical of H or N+1) and the «nuisances» the analyst must review case by case: actual dates changed after being reported, progress reversed, renamed activities, scheduling options changed.</p>
               </div>
             ) : (
               <>
