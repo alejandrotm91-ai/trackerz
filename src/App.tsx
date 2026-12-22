@@ -198,7 +198,7 @@ export default function App() {
 
     try {
       const { datos, contexto } = construirDatosReporte(pc.actividades, pc.fechaCorteState);
-      datos.ejecutivo = construirEjecutivo(pc.stats, pc.planillaTotales);
+      datos.ejecutivo = await construirEjecutivo(pc.stats, pc.planillaTotales);
       // El reporte anterior sirve para medir la evolución
       const previo = aiReportData?.reporte;
       const anterior = previo
@@ -582,35 +582,22 @@ export default function App() {
       return { hasChildrenMap, leafChildrenMap, nonLeafChildrenMap, parentMap };
     }
 
-    const nonLeaves = activities.filter(a => !a.esItemHoja);
-    const nonLeafCleanMap = new Map<string, string>();
-    nonLeaves.forEach(nl => {
-      nonLeafCleanMap.set(nl.id, cleanWbsStr(nl.wbs));
+    // Cada nivel por su WBS (si hay dos con la misma, el primero); el padre es el nivel con la WBS más larga que la contiene
+    const nivelPorWbs = new Map<string, any>();
+    activities.forEach(a => {
+      if (a.esItemHoja) return;
+      const w = cleanWbsStr(a.wbs);
+      if (w && !nivelPorWbs.has(w)) nivelPorWbs.set(w, a);
     });
 
     activities.forEach(a => {
       const childWbsClean = cleanWbsStr(a.wbs);
       if (!childWbsClean) return;
 
-      let bestParent: any = null;
-      let maxParentLen = -1;
-
-      for (let i = 0; i < nonLeaves.length; i++) {
-        const p = nonLeaves[i];
-        if (p.id === a.id) continue;
-        const parentWbsClean = nonLeafCleanMap.get(p.id) || '';
-        if (!parentWbsClean) continue;
-
-        const isMatch = a.esItemHoja
-          ? (childWbsClean === parentWbsClean || childWbsClean.startsWith(parentWbsClean + '.'))
-          : (childWbsClean.startsWith(parentWbsClean + '.'));
-
-        if (isMatch) {
-          if (parentWbsClean.length > maxParentLen) {
-            maxParentLen = parentWbsClean.length;
-            bestParent = p;
-          }
-        }
+      // Una partida puede colgar de un nivel con su misma WBS; un nivel, solo de los de encima
+      let bestParent: any = a.esItemHoja ? nivelPorWbs.get(childWbsClean) : undefined;
+      for (let i = childWbsClean.lastIndexOf('.'); !bestParent && i > 0; i = childWbsClean.lastIndexOf('.', i - 1)) {
+        bestParent = nivelPorWbs.get(childWbsClean.slice(0, i));
       }
 
       if (bestParent) {

@@ -3,7 +3,8 @@
  *
  * - Al cargar el Master en la app se extraen sus equipos y se guardan en este navegador.
  * - Al publicar el Master en la nube (admin) también se publican, para que todos vean lo mismo.
- * - Proceso usa la versión más reciente entre la nube, la de este navegador y la incluida en la app.
+ * - Proceso y el reporte de IA usan la versión más reciente entre la nube y la de este navegador (la app no
+ *   lleva datos incluidos: sus archivos se descargan sin iniciar sesión).
  */
 import { apiFetch } from './api';
 import { LS_KEY } from './estadoEquiposDomain';
@@ -51,6 +52,14 @@ export async function publicarEnNube(snap: RawSnapshot) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(snap),
   });
+}
+
+/** Estado sin equipos, mientras no se ha leído ninguno. */
+export const SIN_EQUIPOS: RawSnapshot = { meta: { master: '', masterWeek: '', built: '' }, m: [] };
+
+/** El estado vigente: lo más reciente entre este navegador y la nube. */
+export async function equiposVigentes(): Promise<RawSnapshot> {
+  return masReciente(leerLocal(), await leerDeNube()) || SIN_EQUIPOS;
 }
 
 export async function leerDeNube(): Promise<RawSnapshot | null> {

@@ -11,7 +11,7 @@ import * as XLSX from 'xlsx';
 import { Actividad, PlanillaItem, HijoP6 } from '../types';
 import { normalizeText, ctPf, isIgnoredFinishDate } from '../utils/helpers';
 import { loadLatestPlanFromCloud, savePlanToCloud } from '../utils/cloudSync';
-import { savePlanToLocalStorage, loadPlanFromLocalStorage } from '../utils/localStorageBackup';
+import { guardarCopiaPlan, leerCopiaPlan } from '../utils/localStorageBackup';
 import { parseWbsAndDescription, hasDirectoOrDSegment } from '../utils/masterCdoHierarchy';
 import { leerEnmiendasSabana } from '../utils/enmiendasSabana';
 import { columnasSabana } from '../utils/columnasSabana';
@@ -197,6 +197,19 @@ export function rebuildAggregatedDates(actividadesProcesadas: Actividad[]): Acti
 
   // 2. Aggregate dates by WBS (bottom-up)
   try {
+    // Hijos directos de cada WBS, agrupados en una sola pasada (en el orden de la hoja): sus partidas (misma WBS)
+    // y lo que cuelga justo debajo (WBS + «.x»). Recorrer todas las filas por cada nivel bloqueaba la entrada ~5 s.
+    const hijosDe = new Map<string, Actividad[]>();
+    const colgar = (padre: string, a: Actividad) => {
+      const l = hijosDe.get(padre);
+      if (l) l.push(a); else hijosDe.set(padre, [a]);
+    };
+    actividadesProcesadas.forEach(a => {
+      const sufijo = (a.wbs || '').replace(/^p\d*\.?/, '');
+      if (a.esItemHoja) colgar(sufijo, a);
+      const punto = sufijo.lastIndexOf('.');
+      if (punto >= 0) colgar(sufijo.slice(0, punto), a);
+    });
     const minNivel = Math.min(...actividadesProcesadas.map(a => a.nivel));
     const maxNivel = Math.max(...actividadesProcesadas.map(a => a.nivel));
     for (let nivelActual = maxNivel; nivelActual >= minNivel; nivelActual--) {
@@ -204,15 +217,7 @@ export function rebuildAggregatedDates(actividadesProcesadas: Actividad[]): Acti
       partidasEnNivel.forEach(actividad => {
         const sufijoPadre = (actividad.wbs || '').replace(/^p\d*\.?/, ''); 
         if (!sufijoPadre) return;
-        const hijosDirectos = actividadesProcesadas.filter(item => {
-          const sufijoHijo = (item.wbs || '').replace(/^p\d*\.?/, '');
-          if (item.esItemHoja && sufijoHijo === sufijoPadre) return true;
-          if (!sufijoHijo.startsWith(sufijoPadre)) return false;
-          if (sufijoHijo === sufijoPadre) return false;
-          if (sufijoHijo.length > sufijoPadre.length && sufijoHijo[sufijoPadre.length] !== '.') return false;
-          const restoDelSufijo = sufijoHijo.substring(sufijoPadre.length + 1);
-          return !restoDelSufijo.includes('.');
-        });
+        const hijosDirectos = hijosDe.get(sufijoPadre) || [];
         
         if (hijosDirectos.length > 0) {
           const fechasBlStart = hijosDirectos.map(i => i.blStart).filter(f => f) as Date[];
@@ -531,10 +536,10 @@ export function useMasterPlan(isLoggedIn = false) {
           setSourceActive('cloud');
           
           setLoadingProgress(98);
-          setLoadingPhase('Guardando copia de seguridad de alto rendimiento local...');
+          setLoadingPhase('Preparando la vista...');
           
-          // Guardar una copia en el localStorage para fallbacks sin conexión o límite de cuota
-          savePlanToLocalStorage({
+          // Copia en este navegador por si la nube no responde; solo si es un plan nuevo y con la pantalla ya dibujada
+          const copia = {
             actividades: data.actividades,
             planillaHojas: data.planillaHojas,
             planillaPartidas: data.planillaPartidas,
@@ -550,9 +555,8 @@ export function useMasterPlan(isLoggedIn = false) {
             dataPlanificado: reconstructedPlan,
             dataPlanificadoPG004: reconstructedPlanPG004,
             hojaPG004: data.hojaPG004 || null
-          });
-
-          await new Promise(resolve => setTimeout(resolve, 250));
+          };
+          setTimeout(() => guardarCopiaPlan(copia, `${data.planMeta.updatedAt}|${data.planMeta.fileName}`), 5000);
 
           setLoadingProgress(100);
           setLoadingPhase('¡Plan de control pre-cargado desde la nube!');
@@ -572,8 +576,8 @@ export function useMasterPlan(isLoggedIn = false) {
           setCloudQuotaExceeded(true);
         }
         
-        // Cargar desde localStorage
-        const backup = loadPlanFromLocalStorage();
+        // La copia de este navegador
+        const backup = await leerCopiaPlan();
         if (backup) {
           setLoadingProgress(20);
           setLoadingPhase('Recuperando copia de seguridad local (offline)...');
@@ -3737,7 +3741,7 @@ export function useMasterPlan(isLoggedIn = false) {
 
               setLocalPlanData(backupData);
               setSourceActive('local');
-              savePlanToLocalStorage(backupData);
+              guardarCopiaPlan(backupData);
             } catch (eCDO) {
               console.warn('CDO vs Sabana error:', eCDO);
             }

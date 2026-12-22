@@ -1,7 +1,8 @@
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { SignJWT, jwtVerify } from "jose";
 import type { Env } from "./env";
+import { comprobarConLimite, limpiarLimites, textoEspera } from "./limites";
 
 // Inicio de sesión propio: usuario + contraseña comprobados en el Worker.
 // Las contraseñas viven como secretos de Cloudflare (nunca en el código):
@@ -75,13 +76,13 @@ authRoutes.post("/login", async (c) => {
     return c.json({ error: "El servidor no tiene configuradas las contraseñas." }, 500);
   }
 
-  let role: Role | null = null;
-  if (name.toLowerCase() === "admin") {
-    if (await safeEqual(pass, c.env.ADMIN_PASSWORD)) role = "admin";
-  } else if (name.toLowerCase() === VIEWER_USER && await safeEqual(pass, c.env.APP_PASSWORD)) {
-    role = "viewer";
-  }
-  if (!role) return c.json({ error: "Usuario o contraseña incorrectos." }, 401);
+  const cuenta = name.toLowerCase();
+  const role: Role | null = cuenta === "admin" ? "admin" : cuenta === VIEWER_USER ? "viewer" : null;
+  const { ok, espera } = await comprobarConLimite(c, role ? cuenta : "otro", async () =>
+    !!role && safeEqual(pass, role === "admin" ? c.env.ADMIN_PASSWORD : c.env.APP_PASSWORD));
+  if (espera) return c.json({ error: textoEspera(espera) }, 429, { "Retry-After": String(espera) });
+  if (!ok || !role) return c.json({ error: "Usuario o contraseña incorrectos." }, 401);
+  c.executionCtx.waitUntil(limpiarLimites(c.env.DB).catch((e) => console.error("limpiarLimites:", e)));
 
   const token = await new SignJWT({ role })
     .setProtectedHeader({ alg: "HS256" })
@@ -110,10 +111,15 @@ authRoutes.post("/logout", (c) => {
   return c.json({ ok: true });
 });
 
+/** Contraseña del admin pedida otra vez (publicar, reportes de IA), con el mismo tope de intentos que el inicio de sesión. */
+export const confirmarAdmin = (c: Context<AppEnv>, password: unknown) =>
+  comprobarConLimite(c, "admin", () => safeEqual(String(password ?? ""), c.env.ADMIN_PASSWORD));
+
 // Segunda confirmación que pide la app antes de publicar en la nube.
 authRoutes.post("/verify-admin", requireAdmin, async (c) => {
   const { password } = await c.req.json().catch(() => ({} as any));
-  const ok = await safeEqual(String(password ?? ""), c.env.ADMIN_PASSWORD);
+  const { ok, espera } = await confirmarAdmin(c, password);
+  if (espera) return c.json({ error: textoEspera(espera) }, 429, { "Retry-After": String(espera) });
   // 403 (no 401): la sesión sigue válida, solo la contraseña es incorrecta
   if (!ok) return c.json({ error: "Contraseña incorrecta" }, 403);
   return c.json({ ok: true });

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { requireAuth, requireAdmin, type AppEnv } from "./auth";
+import { claveReservada } from "./limites";
 
 // Almacén en D1 para el cronograma ("master"), la matriz de personal ("personal") y el XER de
 // Primavera P6 ("p6", comprimido).
@@ -85,9 +86,10 @@ cloudRoutes.post("/:kind/:planId/commit", requireAdmin, async (c) => {
 // Documentos sueltos (reportes de IA).
 export const docRoutes = new Hono<AppEnv>();
 
+// Las preferencias (de cada usuario), las notas de campo y los contadores viven en la misma tabla, pero no se sirven por aquí.
 docRoutes.get("/:key", requireAuth, async (c) => {
   const key = c.req.param("key");
-  if (!ID_RE.test(key)) return c.json({ error: "Clave inválida." }, 400);
+  if (!ID_RE.test(key) || claveReservada(key)) return c.json({ error: "Clave inválida." }, 400);
   const row = await c.env.DB.prepare("SELECT value FROM kv_docs WHERE key = ?").bind(key).first<{ value: string }>();
   if (!row) return c.json({ error: "No encontrado." }, 404);
   return c.body(row.value, 200, { "Content-Type": "application/json" });
@@ -95,7 +97,7 @@ docRoutes.get("/:key", requireAuth, async (c) => {
 
 docRoutes.put("/:key", requireAdmin, async (c) => {
   const key = c.req.param("key");
-  if (!ID_RE.test(key)) return c.json({ error: "Clave inválida." }, 400);
+  if (!ID_RE.test(key) || claveReservada(key)) return c.json({ error: "Clave inválida." }, 400);
   const value = await c.req.text();
   if (!value || value.length > MAX_CHUNK_CHARS) return c.json({ error: "Documento vacío o demasiado grande." }, 413);
   await c.env.DB.prepare(

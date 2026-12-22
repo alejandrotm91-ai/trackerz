@@ -3,7 +3,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { generateText, MODEL_REPORTE } from "./llm";
 import type { Env } from "./env";
-import { safeEqual } from "./auth";
+
+/** Preguntas escritas por el usuario: como mucho 4.000 caracteres. */
+const corto = (v: unknown) => String(v ?? "").trim().slice(0, 4000);
 
 export interface LegacyReq { body: any }
 export interface LegacyRes {
@@ -13,7 +15,8 @@ export interface LegacyRes {
 
 export async function analyze(req: LegacyReq, res: LegacyRes, env: Env) {
     try {
-      const { stats, sampleActivities, customPrompt } = req.body;
+      const { stats, sampleActivities } = req.body;
+      const customPrompt = corto(req.body.customPrompt);
 
       // Build context summary for the model
       const statsText = stats
@@ -86,7 +89,8 @@ ${activitiesSummaryText}
 
 export async function equipmentAnalyze(req: LegacyReq, res: LegacyRes, env: Env) {
     try {
-      const { plainTextReport, history, userQuestion } = req.body;
+      const { plainTextReport, history } = req.body;
+      const userQuestion = corto(req.body.userQuestion);
 
       const systemInstruction = `Eres un Ingeniero Senior de Control de Proyectos y Especialista en Gestión de Equipos e Instrumentación a Demanda en proyectos industriales complejos.
 Tu objetivo es responder consultas técnicas de un analista o gerente basándote en la base de datos estructurada de equipos suministrada.
@@ -183,12 +187,7 @@ Reglas:
 /** Reporte estándar del botón "Inteligencia": la app manda las cifras y Claude devuelve el análisis. */
 export async function cronoReport(req: LegacyReq, res: LegacyRes, env: Env) {
   try {
-    const { datos, contexto, anterior, password } = req.body || {};
-    // Generar el reporte cuesta: se confirma con la contraseña del administrador
-    if (!env.ADMIN_PASSWORD || !(await safeEqual(String(password ?? ""), env.ADMIN_PASSWORD))) {
-      res.status(403).json({ error: "BAD_PASSWORD", message: "Contraseña incorrecta." });
-      return;
-    }
+    const { datos, contexto, anterior } = req.body || {};
     if (!datos?.kpis) {
       res.status(400).json({ error: "BAD_REQUEST", message: "Faltan los datos del reporte. Recarga la página e intenta de nuevo." });
       return;
@@ -285,11 +284,7 @@ Reglas:
 /** Reporte de avance de obra por período: la app manda las cifras del período y Claude escribe el informe. */
 export async function periodoReport(req: LegacyReq, res: LegacyRes, env: Env) {
   try {
-    const { datos, password } = req.body || {};
-    if (!env.ADMIN_PASSWORD || !(await safeEqual(String(password ?? ""), env.ADMIN_PASSWORD))) {
-      res.status(403).json({ error: "BAD_PASSWORD", message: "Contraseña incorrecta." });
-      return;
-    }
+    const { datos } = req.body || {};
     if (!datos?.periodo || !datos?.total || !Array.isArray(datos?.componentes)) {
       res.status(400).json({ error: "BAD_REQUEST", message: "Faltan las cifras del período. Recarga la página e intenta de nuevo." });
       return;

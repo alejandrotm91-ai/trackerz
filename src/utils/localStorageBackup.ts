@@ -4,7 +4,7 @@
  */
 
 import { Actividad, PlanillaItem } from '../types';
-import { safeSaveCache, safeGetCache } from './idbStorage';
+import { getIdbItem, setIdbItems } from './idbStorage';
 
 const STORAGE_KEY = 'control_tracker_plan_backup';
 
@@ -26,35 +26,20 @@ export interface LocalPlanBackup {
   hojaPG004?: any;
 }
 
-export function savePlanToLocalStorage(data: LocalPlanBackup): boolean {
-  // Fire and forget to IndexedDB for large payloads
-  safeSaveCache(STORAGE_KEY, data).catch(e => console.warn('safeSaveCache plan backup error:', e));
+const CLAVE_VERSION = `${STORAGE_KEY}_version`;
 
+/**
+ * Copia del plan en este navegador (IndexedDB) por si la nube no responde al entrar. `version` identifica el plan de
+ * la nube: si la copia guardada ya es de esa versión no se vuelve a escribir (son ~30 MB). Sin versión (un Excel recién
+ * cargado) se escribe siempre.
+ */
+export async function guardarCopiaPlan(data: LocalPlanBackup, version = ''): Promise<void> {
   try {
-    const serialized = JSON.stringify(data);
-    localStorage.setItem(STORAGE_KEY, serialized);
-    return true;
-  } catch (err) {
-    console.warn('localStorage quota reached for plan backup. Saved safely to IndexedDB.');
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch (_) {}
-    return true;
+    if (version && (await getIdbItem<string>(CLAVE_VERSION)) === version) return;
+    await setIdbItems({ [STORAGE_KEY]: data, [CLAVE_VERSION]: version });
+  } catch (e) {
+    console.warn('No se pudo guardar la copia local del plan:', e);
   }
 }
 
-export function loadPlanFromLocalStorage(): LocalPlanBackup | null {
-  try {
-    const serialized = localStorage.getItem(STORAGE_KEY);
-    if (serialized) {
-      return JSON.parse(serialized);
-    }
-  } catch (err) {
-    console.warn('No se pudo leer la copia de seguridad de localStorage:', err);
-  }
-  return null;
-}
-
-export async function loadPlanFromLocalCacheAsync(): Promise<LocalPlanBackup | null> {
-  return await safeGetCache<LocalPlanBackup>(STORAGE_KEY);
-}
+export const leerCopiaPlan = () => getIdbItem<LocalPlanBackup>(STORAGE_KEY);

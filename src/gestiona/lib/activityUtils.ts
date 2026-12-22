@@ -163,9 +163,7 @@ export function isAlejandroTejeda(member?: Member | null): boolean {
     name === "alejandro torres" ||
     name.includes("alejandro tejeda") ||
     name.includes("alejandro torres") ||
-    name.includes("alejandro") ||
-    email === "atejada@acciona.com" ||
-    email === "alejandrotm91@gmail.com"
+    name.includes("alejandro")
   );
 }
 

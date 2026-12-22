@@ -31,11 +31,9 @@ import {
 } from "./types";
 import { 
   INITIAL_PROJECT, 
-  INITIAL_MEMBERS, 
-  INITIAL_ACTIVITIES,
   NO_USER_MEMBER 
 } from "./lib/initialData";
-import { generateNextActivityId, canUserEdit, filterMembersByWorkspace, isTomasOrCarlosMember, isSpecialistMember } from "./lib/activityUtils";
+import { generateNextActivityId, canUserEdit, filterMembersByWorkspace, isTomasOrCarlosMember, isSpecialistMember, isAlejandroTejeda } from "./lib/activityUtils";
 import { 
   dispatchCustomNotification, 
   requestPushNotificationPermission, 
@@ -128,20 +126,8 @@ export default function GestionaApp({ esAdmin }: { esAdmin: boolean }) {
   const [currentView, setCurrentView] = useState<'kanban' | 'table' | 'meeting' | 'time' | 'reports' | 'calendar'>('kanban');
   const [project, setProject] = useState<Project>(INITIAL_PROJECT);
   const [members, setMembers] = useState<Member[]>([]);
-  const [currentMember, setCurrentMember] = useState<Member>(() => {
-    try {
-      const savedId = localStorage.getItem("obraplan_active_user_id");
-      if (savedId && savedId !== "no-user") {
-        const found = INITIAL_MEMBERS.find((m) => m.id === savedId);
-        if (found) return found;
-      } else if (savedId === "no-user") {
-        return NO_USER_MEMBER;
-      }
-    } catch (e) {
-      console.warn("Could not read saved user:", e);
-    }
-    return NO_USER_MEMBER;
-  });
+  // El miembro guardado en este navegador se pone al leer los datos (aplicarDatos)
+  const [currentMember, setCurrentMember] = useState<Member>(NO_USER_MEMBER);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [timeLogs, setTimeLogs] = useState<TimeLog[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -238,7 +224,7 @@ export default function GestionaApp({ esAdmin }: { esAdmin: boolean }) {
       const matched = mems.find((m) => m.id === savedId);
       if (matched) setCurrentMember(matched);
     } else if (!savedId && mems.length > 0) {
-      setCurrentMember(mems.find((m) => m.email === "alejandrotm91@gmail.com") || mems[0]);
+      setCurrentMember(mems.find((m) => isAlejandroTejeda(m)) || mems[0]);
     }
 
     // Notificaciones y tiempos

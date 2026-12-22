@@ -11,7 +11,6 @@ import {
   standardizeFrente,
   standardizeActividad
 } from '../utils/personalParser';
-import { getInitialPersonalData } from '../data/samplePersonalData';
 import { loadLatestPersonalPlanFromCloud } from '../utils/cloudSync';
 import { usePersonalVivo } from '../utils/personalVivo';
 
@@ -38,17 +37,15 @@ export function usePersonalData() {
           setCurrentFileName(cloudData.planMeta?.fileName || 'Matriz_Personal_Nube.xlsx');
           setIsCloudLoaded(true);
         } else {
-          const initial = getInitialPersonalData();
-          setRegistros(initial);
-          setCurrentFileName('Datos_Demostracion.xlsx');
+          setRegistros([]);
+          setCurrentFileName('');
           setIsCloudLoaded(false);
         }
       } catch (err) {
-        console.warn('Could not load remote personal plan, fallback to demo:', err);
+        console.warn('Could not load remote personal plan, no hay datos de personal:', err);
         if (isMounted) {
-          const initial = getInitialPersonalData();
-          setRegistros(initial);
-          setCurrentFileName('Datos_Demostracion.xlsx');
+          setRegistros([]);
+          setCurrentFileName('');
           setIsCloudLoaded(false);
         }
       } finally {

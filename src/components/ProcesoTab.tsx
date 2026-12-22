@@ -1,5 +1,4 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import snapData from '../data/estadoEquiposSnap.json';
 import {
   STG,
   STN,
@@ -40,7 +39,7 @@ import {
   compLab,
   isValvulaScap
 } from '../utils/estadoEquiposDomain';
-import { masReciente, leerLocal, leerDeNube, EVENTO_EQUIPOS } from '../utils/equiposVivo';
+import { masReciente, leerLocal, leerDeNube, SIN_EQUIPOS, EVENTO_EQUIPOS } from '../utils/equiposVivo';
 import { Equipo, RawSnapshot, StageKey } from '../types/estadoEquipos';
 
 /** Monto compacto: millones con 2 decimales y miles sin decimales (formato es-ES, como el resto de la pestaña). */
@@ -59,12 +58,15 @@ export const ProcesoTab: React.FC = () => {
   // Estado de equipos: el más reciente entre este navegador y el incluido en la app; al abrir,
   // se compara también con el publicado en la nube, y se actualiza al cargar un Master nuevo.
   const [raw, setRaw] = useState<RawSnapshot>(
-    () => masReciente(leerLocal(), snapData as unknown as RawSnapshot) || (snapData as unknown as RawSnapshot)
+    () => masReciente(leerLocal()) || SIN_EQUIPOS
   );
+  const [leyendo, setLeyendo] = useState(true);
   useEffect(() => {
     let vivo = true;
     leerDeNube().then(nube => {
-      if (vivo && nube) setRaw(prev => masReciente(prev, nube) || prev);
+      if (!vivo) return;
+      if (nube) setRaw(prev => masReciente(prev, nube) || prev);
+      setLeyendo(false);
     });
     const alCargar = (e: Event) => {
       const snap = (e as CustomEvent<RawSnapshot>).detail;
@@ -572,10 +574,12 @@ export const ProcesoTab: React.FC = () => {
     try {
       localStorage.removeItem(LS_KEY);
     } catch (e) {}
-    const incluido = snapData as unknown as RawSnapshot;
-    setRaw(incluido);
     leerDeNube().then(nube => {
-      const orig = masReciente(nube, incluido) || incluido;
+      const orig = masReciente(nube);
+      if (!orig) {
+        setUploadMsg({ text: 'No hay una versión publicada en la nube.', type: 'err' });
+        return;
+      }
       setRaw(orig);
       setUploadMsg({
         text: `Se restauró la versión publicada (${orig.meta.master}, ${orig.meta.masterWeek}).`,
@@ -682,6 +686,12 @@ export const ProcesoTab: React.FC = () => {
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {raw.m.length === 0 && (
+          <div id="proceso-sin-datos" className="bg-white border border-[#D5DEE2] rounded-xl p-6 text-center text-sm text-[#5A6A74]">
+            {leyendo ? 'Leyendo el estado de los equipos…' : 'No hay datos de equipos. Se publican con el Master (pestaña Cronograma).'}
           </div>
         )}
 

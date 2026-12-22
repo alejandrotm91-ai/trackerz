@@ -440,7 +440,7 @@ export function construirDatosReporte(actividades: Actividad[], fechaCorteState?
  * Bloque ejecutivo del reporte con las mismas cifras de las tarjetas de la app:
  * obra (pestaña Resumen), certificación (pestaña Certificación) y equipos (pestaña Proceso).
  */
-export function construirEjecutivo(stats: any, planillaTotales: any): ResumenEjecutivoDatos | undefined {
+export async function construirEjecutivo(stats: any, planillaTotales: any): Promise<ResumenEjecutivoDatos | undefined> {
   if (!stats) return undefined;
   const n = (v: any) => Number(v) || 0;
   const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -465,6 +465,6 @@ export function construirEjecutivo(stats: any, planillaTotales: any): ResumenEje
     componentes: (stats.componentes || [])
       .filter((c: any) => n(c.venta) > 0)
       .map((c: any) => ({ nombre: String(c.nombre), contrato: r2(n(c.venta)), ejecutado: r2(n(c.ventaEjecutada)), avance: r2(n(c.avance)) })),
-    equipos: calcularAvanceEquipos(),
+    equipos: await calcularAvanceEquipos(),
   };
 }

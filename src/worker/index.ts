@@ -1,6 +1,8 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "./env";
-import { authRoutes, requireAuth, requireAdmin, type AppEnv } from "./auth";
+import { authRoutes, confirmarAdmin, requireAuth, requireAdmin, type AppEnv } from "./auth";
+import { limiteIA, textoEspera } from "./limites";
+import { cabecerasSeguridad } from "./cabeceras";
 import { cloudRoutes, docRoutes, prefRoutes, notaRoutes } from "./cloud";
 import { gestionaRoutes } from "./gestiona";
 import { getDb } from "../db/index.ts";
@@ -8,6 +10,8 @@ import { saveMasterPlanToDb, getMasterPlanFromDb, getMasterPlanMeta } from "../d
 import { analyze, equipmentAnalyze, cronoReport, periodoReport, type LegacyRes } from "./ai";
 
 const app = new Hono<AppEnv>();
+
+app.use("/api/*", cabecerasSeguridad);
 
 app.get("/api/health", (c) => c.json({ status: "ok" }));
 
@@ -25,9 +29,23 @@ app.route("/api/notas-campo", notaRoutes);
 app.route("/api/gestiona", gestionaRoutes);
 
 // Adapta los handlers de IA (estilo Express) a Hono.
-function aiRoute(handler: (req: { body: any }, res: LegacyRes, env: Env) => Promise<void>) {
-  return async (c: any) => {
-    const body = await c.req.json().catch(() => ({}));
+// La IA cuesta dinero por consulta: tope de tamaño (caracteres), tope diario por rol y, en los reportes, la contraseña del admin.
+function aiRoute(handler: (req: { body: any }, res: LegacyRes, env: Env) => Promise<void>, { max, conClave = false }: { max: number; conClave?: boolean }) {
+  return async (c: Context<AppEnv>) => {
+    const no = (status: 403 | 413 | 429, error: string, message: string) => c.json({ error, message }, status);
+    const grande = () => no(413, "TOO_LARGE", "La consulta es demasiado grande. Filtra los datos e inténtalo de nuevo.");
+    if (Number(c.req.header("Content-Length") || 0) > max * 4) return grande();
+    const texto = await c.req.text();
+    if (texto.length > max) return grande();
+    let body: any = null;
+    try { body = JSON.parse(texto); } catch { /* cuerpo vacío o no es JSON */ }
+    if (!body || typeof body !== "object") body = {};
+    if (conClave) {
+      const { ok, espera } = await confirmarAdmin(c, body.password);
+      if (espera) return no(429, "RATE_LIMIT", textoEspera(espera));
+      if (!ok) return no(403, "BAD_PASSWORD", "Contraseña incorrecta.");
+    }
+    if (await limiteIA(c)) return no(429, "RATE_LIMIT", "Se alcanzó el número de consultas de inteligencia artificial de hoy. Inténtalo mañana.");
     let status = 200;
     let payload: unknown = {};
     const res: LegacyRes = {
@@ -35,15 +53,14 @@ function aiRoute(handler: (req: { body: any }, res: LegacyRes, env: Env) => Prom
       json(data) { payload = data; },
     };
     await handler({ body }, res, c.env);
-    return c.json(payload, status);
+    return c.json(payload as any, status as any);
   };
 }
 
-// La IA cuesta dinero por consulta: solo usuarios con sesión.
-app.post("/api/ai/analyze", requireAuth, aiRoute(analyze));
-app.post("/api/ai/equipment-analyze", requireAuth, aiRoute(equipmentAnalyze));
-app.post("/api/ai/crono-report", requireAdmin, aiRoute(cronoReport));
-app.post("/api/ai/periodo-report", requireAdmin, aiRoute(periodoReport));
+app.post("/api/ai/analyze", requireAuth, aiRoute(analyze, { max: 60_000 }));
+app.post("/api/ai/equipment-analyze", requireAuth, aiRoute(equipmentAnalyze, { max: 600_000 }));
+app.post("/api/ai/crono-report", requireAdmin, aiRoute(cronoReport, { max: 2_000_000, conClave: true }));
+app.post("/api/ai/periodo-report", requireAdmin, aiRoute(periodoReport, { max: 2_000_000, conClave: true }));
 
 // Master CDO Sync API
 app.post("/api/master-cdo/save", requireAdmin, async (c) => {

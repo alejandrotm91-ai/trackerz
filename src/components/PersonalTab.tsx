@@ -50,7 +50,6 @@ import {
   standardizeActividad,
   cleanEmpresaName
 } from '../utils/personalParser';
-import { getInitialPersonalData, RAW_SAMPLE_PERSONAL_MERINOS } from '../data/samplePersonalData';
 import {
   savePersonalPlanToCloud,
   loadLatestPersonalPlanFromCloud
@@ -60,7 +59,7 @@ import { CollapsibleHierarchyDropdown } from './CollapsibleHierarchyDropdown';
 import { MultiSelectMonthDropdown } from './MultiSelectMonthDropdown';
 
 export function PersonalTab() {
-  // State: Loaded personal data from the cloud or sample demonstration data
+  // State: Loaded personal data from the cloud or an Excel file
   const [registros, setRegistros] = useState<PersonalRegistro[]>([]);
   const [currentFileName, setCurrentFileName] = useState<string>('');
   const [isSyncingWithCloud, setIsSyncingWithCloud] = useState<boolean>(false);
@@ -69,7 +68,6 @@ export function PersonalTab() {
   const [isLoadingCloud, setIsLoadingCloud] = useState<boolean>(true);
 
   // On mount: Load latest personal data from the cloud.
-  // If no cloud data exists, show demo sample data without failing.
   useEffect(() => {
     let isMounted = true;
     async function loadCloudData() {
@@ -88,18 +86,15 @@ export function PersonalTab() {
           setCurrentFileName(cloudData.planMeta?.fileName || 'Matriz_Personal_Nube.xlsx');
           setIsCloudLoaded(true);
         } else {
-          // No cloud data -> Default to demonstration sample data
-          const initial = getInitialPersonalData();
-          setRegistros(initial);
-          setCurrentFileName('Datos_Demostracion.xlsx');
+          setRegistros([]);
+          setCurrentFileName('');
           setIsCloudLoaded(false);
         }
       } catch (err) {
-        console.warn('Could not load remote personal plan, loading sample demo data:', err);
+        console.warn('No se pudo leer la matriz de personal de la nube:', err);
         if (isMounted) {
-          const initial = getInitialPersonalData();
-          setRegistros(initial);
-          setCurrentFileName('Datos_Demostracion.xlsx');
+          setRegistros([]);
+          setCurrentFileName('');
           setIsCloudLoaded(false);
         }
       } finally {
@@ -117,7 +112,7 @@ export function PersonalTab() {
 
   // Compartir con el Resumen lo que hay cargado (nube o Excel nuevo) cada vez que cambia
   useEffect(() => {
-    if (isLoadingCloud) return;
+    if (isLoadingCloud || (!registros.length && !currentFileName)) return;
     publicarPersonalVivo({ registros, fileName: currentFileName, enNube: isCloudLoaded });
   }, [registros, currentFileName, isCloudLoaded, isLoadingCloud]);
 
@@ -1111,21 +1106,6 @@ export function PersonalTab() {
     }
   };
 
-  // Reset to default sample dataset
-  const handleResetSampleData = () => {
-    const initial = getInitialPersonalData();
-    setRegistros(initial);
-    setCurrentFileName('Datos_Demostracion.xlsx');
-    setUploadFeedback({
-      type: 'success',
-      message: 'Se han cargado los datos iniciales de muestra (96 registros del 17 y 18 de agosto).'
-    });
-    setTimeout(() => {
-      setIsUploadModalOpen(false);
-      setUploadFeedback(null);
-    }, 1500);
-  };
-
   // Reset filters
   const handleResetFilters = () => {
     setUbicacionFilter('all');
@@ -1400,7 +1380,7 @@ export function PersonalTab() {
               <span>{registros.length > 0 ? 'Cargar otro Excel' : 'Cargar Excel'}</span>
             </button>
 
-            {!isCloudLoaded && registros.length > 0 && currentFileName !== 'Datos_Demostracion.xlsx' && (
+            {!isCloudLoaded && registros.length > 0 && (
               <button
                 onClick={handleSyncToCloud}
                 disabled={isSyncingWithCloud}
@@ -1559,13 +1539,6 @@ export function PersonalTab() {
             >
               <Upload className="w-4 h-4" />
               <span>Seleccionar Archivo Excel</span>
-            </button>
-            <button
-              onClick={handleResetSampleData}
-              className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all flex items-center gap-2 cursor-pointer active:scale-95"
-            >
-              <RefreshCw className="w-4 h-4 text-slate-500" />
-              <span>Cargar datos de demostración</span>
             </button>
           </div>
         </div>
@@ -3312,17 +3285,7 @@ export function PersonalTab() {
                 </div>
               </div>
 
-              {/* Reset to sample button */}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={handleResetSampleData}
-                  className="text-xs font-bold text-[#312E81] hover:text-[#221F5A] transition-colors flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Restaurar datos de muestra (Guayaquil)</span>
-                </button>
-
+              <div className="flex items-center justify-end pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => {

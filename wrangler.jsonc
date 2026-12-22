@@ -6,6 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   // Mantiene también la dirección trackerz.alejandrotm91.workers.dev
   "workers_dev": true,
+  // Sin direcciones de versiones anteriores (<versión>-trackerz…workers.dev)
+  "preview_urls": false,
   "routes": [
     { "pattern": "trakciona.app", "custom_domain": true },
     { "pattern": "www.trakciona.app", "custom_domain": true }

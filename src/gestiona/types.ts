@@ -87,13 +87,6 @@ export interface Subtask {
   dueDate?: string; // YYYY-MM-DD
 }
 
-export const DEVELOPER_EMAIL = "alejandrotm91@gmail.com";
-
-export function isDeveloperUser(member?: Member | null): boolean {
-  if (!member || !member.email) return false;
-  return member.email.toLowerCase().trim() === DEVELOPER_EMAIL.toLowerCase().trim();
-}
-
 export interface TechnicalChecklist {
   procedimientoChecked: boolean;
   procedimientoDetalle?: string;
