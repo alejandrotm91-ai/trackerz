@@ -532,6 +532,99 @@ export function getHierarchyRowStyles(nivel: number, esHoja: boolean): Hierarchy
   }
 }
 
+/** Valores propios de una partida (los niveles suman estos). */
+function metricasHoja(item: MasterCdoItem) {
+  const cantidadPresupuesto = Number(item.cantidadPresupuesto) || 0;
+  const venta = ventaDeFila(item);
+  const cantidadesSemanales = { ...(item.cantidadesSemanales || {}) };
+  const avanceEconSemanales = { ...(item.ventasSemanales || {}) };
+  const suma = (r: Record<string, number>) => Object.values(r).reduce((s, v) => s + (Number(v) || 0), 0);
+  const cantAcum = suma(cantidadesSemanales);
+  const avanceEcon = suma(avanceEconSemanales);
+  const pct = cantidadPresupuesto > 0 ? (cantAcum / cantidadPresupuesto) * 100 : (venta > 0 ? (avanceEcon / venta) * 100 : 0);
+  return {
+    cantidadPresupuesto,
+    precio: Number(item.precio) || 0,
+    step: stepDeFila(item.step),
+    venta,
+    cantAcum,
+    avanceEcon,
+    saldoEcon: Math.max(0, venta - avanceEcon),
+    pctAvance: Number(pct.toFixed(2)),
+    cantidadesSemanales,
+    avanceEconSemanales,
+  };
+}
+
+/** Suma a `total` las semanas con dato de `r`; `total` ya tiene todas las semanas, y las que no conoce no cuentan. */
+function sumarSemanas(total: Record<string, number>, r: Record<string, number> | undefined) {
+  for (const w in r) {
+    const v = Number(r[w]);
+    if (v && w in total) total[w] += v;
+  }
+}
+
+const semanasEnCero = (semanas: MasterCdoWeek[]): Record<string, number> => Object.fromEntries(semanas.map(s => [s.id, 0]));
+
+/** Subtotal de un nivel a partir de sus hijos directos, que ya deben estar calculados. `ceros` = todas las semanas en 0. */
+function subtotalDeHijos(node: MasterHierarchyNode, nodeMap: Map<string, MasterHierarchyNode>, ceros: Record<string, number>) {
+  const conHijos = node.directChildrenKeys.length > 0;
+  const t = {
+    cantidadPresupuesto: 0, venta: 0, cantAcum: 0, avanceEcon: 0, saldoEcon: 0, pctAvance: 0, totalLeavesCount: 0,
+    cantidadesSemanales: conHijos ? { ...ceros } : {},
+    avanceEconSemanales: conHijos ? { ...ceros } : {},
+  };
+  for (const k of node.directChildrenKeys) {
+    const h = nodeMap.get(k)!;
+    t.cantidadPresupuesto += h.cantidadPresupuesto;
+    t.venta += h.venta;
+    t.cantAcum += h.cantAcum;
+    t.avanceEcon += h.avanceEcon;
+    t.totalLeavesCount += h.totalLeavesCount;
+    sumarSemanas(t.cantidadesSemanales, h.cantidadesSemanales);
+    sumarSemanas(t.avanceEconSemanales, h.avanceEconSemanales);
+  }
+  t.saldoEcon = Math.max(0, t.venta - t.avanceEcon);
+  t.pctAvance = t.venta > 0 ? Number(((t.avanceEcon / t.venta) * 100).toFixed(2)) : 0;
+  return t;
+}
+
+export interface ArbolMaster {
+  nodeMap: Map<string, MasterHierarchyNode>;
+  rootKeys: string[];
+}
+
+const CAMPOS_VALOR = new Set(['cantidadPresupuesto', 'precio', 'step', 'venta', 'cantidadesSemanales', 'ventasSemanales']);
+
+/**
+ * El árbol tras editar valores (cantidades, precio, step) de unas pocas partidas: solo se rehacen esas partidas y los
+ * niveles de los que cuelgan, con las mismas sumas que `buildMasterHierarchyTree`. Si cambió otra cosa (textos que
+ * agrupan o nombran, filas nuevas o borradas) devuelve null: hay que construirlo entero.
+ */
+export function actualizarArbol(arbol: ArbolMaster, antes: MasterCdoItem[], ahora: MasterCdoItem[], semanas: MasterCdoWeek[]): ArbolMaster | null {
+  if (antes === ahora) return arbol;
+  if (antes.length !== ahora.length) return null;
+  const hojas: MasterHierarchyNode[] = [];
+  for (let i = 0; i < ahora.length; i++) {
+    const a = antes[i] as any, b = ahora[i] as any;
+    if (a === b) continue;
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (a[k] !== b[k] && !CAMPOS_VALOR.has(k)) return null;
+    const n = arbol.nodeMap.get(`leaf_${b.id}`);
+    if (!n?.esHoja || hojas.length >= 50) return null;
+    hojas.push({ ...n, itemRef: b, ...metricasHoja(b) });
+  }
+  const ceros = semanasEnCero(semanas);
+  const nodeMap = new Map(arbol.nodeMap);
+  for (const h of hojas) nodeMap.set(h.key, h);
+  for (const h of hojas) {
+    for (let k = h.parentKey; k && nodeMap.has(k); k = nodeMap.get(k)!.parentKey) {
+      const n = nodeMap.get(k)!;
+      nodeMap.set(k, { ...n, ...subtotalDeHijos(n, nodeMap, ceros) });
+    }
+  }
+  return { nodeMap, rootKeys: arbol.rootKeys };
+}
+
 /**
  * Builds a hierarchical tree from MasterCdoItem list and project actividades.
  */
@@ -543,11 +636,9 @@ export function buildMasterHierarchyTree(
 ): {
   nodeMap: Map<string, MasterHierarchyNode>;
   rootKeys: string[];
-  allKeys: string[];
 } {
   const nodeMap = new Map<string, MasterHierarchyNode>();
   const rootKeys: string[] = [];
-  const allKeys: string[] = [];
 
   // Build lookup maps from actividades for descriptions and metadata
   const actividadByWbs = new Map<string, Actividad>();
@@ -570,23 +661,9 @@ export function buildMasterHierarchyTree(
     sortedItems.forEach(item => {
       const parsedItem = parseWbsAndDescription(item.wbs);
       const cleanWbs = parsedItem.wbs || item.wbs || '';
-      const cantPres = Number(item.cantidadPresupuesto) || 0;
-      const precio = Number(item.precio) || 0;
-      const step = stepDeFila(item.step);
-      const venta = ventaDeFila(item);
-
       const refAct = actividadById.get((item.activityId || '').toLowerCase()) ||
                      actividadById.get((item.id || '').toLowerCase()) ||
                      actividadByWbs.get(cleanWbs.toLowerCase());
-
-      let cantAcum = Object.values(item.cantidadesSemanales || {}).reduce((s: number, val: any) => s + (Number(val) || 0), 0) as number;
-      let avanceEconSum = Object.values(item.ventasSemanales || {}).reduce((s: number, val: any) => s + (Number(val) || 0), 0) as number;
-      const cantSem = { ...(item.cantidadesSemanales || {}) } as Record<string, number>;
-      const econSem = { ...(item.ventasSemanales || {}) } as Record<string, number>;
-
-      const avanceEcon = avanceEconSum;
-      const saldoEcon = Math.max(0, venta - avanceEcon);
-      const pctAvance = cantPres > 0 ? (cantAcum / cantPres) * 100 : (venta > 0 ? (avanceEcon / venta) * 100 : 0);
 
       const node: MasterHierarchyNode = {
         key: item.id,
@@ -612,26 +689,16 @@ export function buildMasterHierarchyTree(
         proceso: item.proceso || refAct?.proceso || '',
         resp: item.resp || refAct?.resp || '',
         itemRef: item,
-        cantidadPresupuesto: cantPres,
-        precio,
-        step,
-        venta,
-        cantAcum,
-        avanceEcon,
-        saldoEcon,
-        pctAvance: Number(pctAvance.toFixed(2)),
-        cantidadesSemanales: cantSem,
-        avanceEconSemanales: econSem,
+        ...metricasHoja(item),
         totalLeavesCount: 1,
         directChildrenKeys: []
       };
 
       nodeMap.set(node.key, node);
       rootKeys.push(node.key);
-      allKeys.push(node.key);
     });
 
-    return { nodeMap, rootKeys, allKeys };
+    return { nodeMap, rootKeys };
   }
 
   // ── Register all hierarchy descriptions from Column A and activities ──
@@ -863,7 +930,6 @@ export function buildMasterHierarchyTree(
             directChildrenKeys: []
           };
           nodeMap.set(wbs, node);
-          allKeys.push(wbs);
         }
       }
     });
@@ -925,7 +991,6 @@ export function buildMasterHierarchyTree(
               directChildrenKeys: []
             };
             nodeMap.set(ancestorWbs, ancNode);
-            allKeys.push(ancestorWbs);
           }
         }
       }
@@ -945,23 +1010,9 @@ export function buildMasterHierarchyTree(
       }
 
       // Create Leaf Node
-      const cantPres = Number(item.cantidadPresupuesto) || 0;
-      const precio = Number(item.precio) || 0;
-      const step = stepDeFila(item.step);
-      const venta = ventaDeFila(item);
-
       const matchedAct = actividadById.get((item.activityId || '').toLowerCase()) ||
                          actividadById.get((item.id || '').toLowerCase()) ||
                          actividadByWbs.get(cleanWbs.toLowerCase());
-
-      let cantAcum = Object.values(item.cantidadesSemanales || {}).reduce((s: number, val: any) => s + (Number(val) || 0), 0) as number;
-      let avanceEconSum = Object.values(item.ventasSemanales || {}).reduce((s: number, val: any) => s + (Number(val) || 0), 0) as number;
-      const cantSem = { ...(item.cantidadesSemanales || {}) } as Record<string, number>;
-      const econSem = { ...(item.ventasSemanales || {}) } as Record<string, number>;
-
-      const avanceEcon = avanceEconSum;
-      const saldoEcon = Math.max(0, venta - avanceEcon);
-      const pctAvance = cantPres > 0 ? (cantAcum / cantPres) * 100 : (venta > 0 ? (avanceEcon / venta) * 100 : 0);
 
       // Parent key for leaf item:
       // If item's WBS is p.1.1.05 and parts.length > 2:
@@ -1008,22 +1059,12 @@ export function buildMasterHierarchyTree(
         proceso: item.proceso || matchedAct?.proceso || '',
         resp: item.resp || matchedAct?.resp || '',
         itemRef: item,
-        cantidadPresupuesto: cantPres,
-        precio,
-        step,
-        venta,
-        cantAcum,
-        avanceEcon,
-        saldoEcon,
-        pctAvance: Number(pctAvance.toFixed(2)),
-        cantidadesSemanales: cantSem,
-        avanceEconSemanales: econSem,
+        ...metricasHoja(item),
         totalLeavesCount: 1,
         directChildrenKeys: []
       };
 
       nodeMap.set(leafKey, leafNode);
-      allKeys.push(leafKey);
     });
 
     // Partidas de actividades P6: cuelgan de su actividad (no de la WBS). La actividad P6 pasa
@@ -1114,7 +1155,6 @@ export function buildMasterHierarchyTree(
           directChildrenKeys: []
         };
         nodeMap.set(compKey, node);
-        allKeys.push(compKey);
       }
 
       // Nivel 3: Tipo
@@ -1148,7 +1188,6 @@ export function buildMasterHierarchyTree(
           directChildrenKeys: []
         };
         nodeMap.set(tipoKey, node);
-        allKeys.push(tipoKey);
       }
 
       // Nivel 4: Subcontratista
@@ -1182,7 +1221,6 @@ export function buildMasterHierarchyTree(
           directChildrenKeys: []
         };
         nodeMap.set(subcKey, node);
-        allKeys.push(subcKey);
       }
 
       // Nivel 5: Scap
@@ -1217,7 +1255,6 @@ export function buildMasterHierarchyTree(
           directChildrenKeys: []
         };
         nodeMap.set(scapKey, node);
-        allKeys.push(scapKey);
       }
 
       // Nivel 6: Unit
@@ -1252,24 +1289,9 @@ export function buildMasterHierarchyTree(
           directChildrenKeys: []
         };
         nodeMap.set(unitKey, node);
-        allKeys.push(unitKey);
       }
 
       // Leaf Node
-      const cantPres = Number(item.cantidadPresupuesto) || 0;
-      const precio = Number(item.precio) || 0;
-      const step = stepDeFila(item.step);
-      const venta = ventaDeFila(item);
-
-      let cantAcum = Object.values(item.cantidadesSemanales || {}).reduce((s: number, val: any) => s + (Number(val) || 0), 0) as number;
-      let avanceEconSum = Object.values(item.ventasSemanales || {}).reduce((s: number, val: any) => s + (Number(val) || 0), 0) as number;
-      const cantSem = { ...(item.cantidadesSemanales || {}) } as Record<string, number>;
-      const econSem = { ...(item.ventasSemanales || {}) } as Record<string, number>;
-
-      const avanceEcon = avanceEconSum;
-      const saldoEcon = Math.max(0, venta - avanceEcon);
-      const pctAvance = cantPres > 0 ? (cantAcum / cantPres) * 100 : (venta > 0 ? (avanceEcon / venta) * 100 : 0);
-
       const leafNode: MasterHierarchyNode = {
         key: leafKey,
         parentKey: unitKey,
@@ -1294,22 +1316,12 @@ export function buildMasterHierarchyTree(
         proceso: item.proceso || actRef?.proceso || '',
         resp: item.resp || actRef?.resp || '',
         itemRef: item,
-        cantidadPresupuesto: cantPres,
-        precio,
-        step,
-        venta,
-        cantAcum,
-        avanceEcon,
-        saldoEcon,
-        pctAvance: Number(pctAvance.toFixed(2)),
-        cantidadesSemanales: cantSem,
-        avanceEconSemanales: econSem,
+        ...metricasHoja(item),
         totalLeavesCount: 1,
         directChildrenKeys: []
       };
 
       nodeMap.set(leafKey, leafNode);
-      allKeys.push(leafKey);
     });
   }
 
@@ -1322,106 +1334,21 @@ export function buildMasterHierarchyTree(
     }
   });
 
-  // 4. Roll-up metric aggregation from bottom-up (leaves to roots)
-  const computeMetrics = (nodeKey: string): {
-    cantPres: number;
-    venta: number;
-    cantAcum: number;
-    avanceEcon: number;
-    saldoEcon: number;
-    cantSem: Record<string, number>;
-    econSem: Record<string, number>;
-    totalLeaves: number;
-    units: Set<string>;
-  } => {
-    const node = nodeMap.get(nodeKey);
-    if (!node) {
-      return {
-        cantPres: 0,
-        venta: 0,
-        cantAcum: 0,
-        avanceEcon: 0,
-        saldoEcon: 0,
-        cantSem: {},
-        econSem: {},
-        totalLeaves: 0,
-        units: new Set()
-      };
-    }
-
+  // 4. Subtotales de abajo hacia arriba; devuelve las unidades de sus partidas
+  const ceros = semanasEnCero(semanas);
+  const computeMetrics = (nodeKey: string): Set<string> => {
+    const node = nodeMap.get(nodeKey)!;
+    const unidades = new Set<string>();
     if (node.esHoja) {
-      const units = new Set<string>();
-      if (node.unidad) units.add(node.unidad.toUpperCase());
-      return {
-        cantPres: node.cantidadPresupuesto,
-        venta: node.venta,
-        cantAcum: node.cantAcum,
-        avanceEcon: node.avanceEcon,
-        saldoEcon: node.saldoEcon,
-        cantSem: { ...node.cantidadesSemanales },
-        econSem: { ...node.avanceEconSemanales },
-        totalLeaves: 1,
-        units
-      };
+      if (node.unidad) unidades.add(node.unidad.toUpperCase());
+      return unidades;
     }
-
-    let rolledCantPres = 0;
-    let rolledVenta = 0;
-    let rolledCantAcum = 0;
-    let rolledAvanceEcon = 0;
-    let rolledSaldoEcon = 0;
-    let rolledLeaves = 0;
-    const rolledCantSem: Record<string, number> = {};
-    const rolledEconSem: Record<string, number> = {};
-    const childUnits = new Set<string>();
-
-    node.directChildrenKeys.forEach(chKey => {
-      const ch = computeMetrics(chKey);
-      rolledCantPres += ch.cantPres;
-      rolledVenta += ch.venta;
-      rolledCantAcum += ch.cantAcum;
-      rolledAvanceEcon += ch.avanceEcon;
-      rolledSaldoEcon += ch.saldoEcon;
-      rolledLeaves += ch.totalLeaves;
-
-      ch.units.forEach(u => childUnits.add(u));
-
-      semanas.forEach(sem => {
-        rolledCantSem[sem.id] = (rolledCantSem[sem.id] || 0) + (ch.cantSem[sem.id] || 0);
-        rolledEconSem[sem.id] = (rolledEconSem[sem.id] || 0) + (ch.econSem[sem.id] || 0);
-      });
-    });
-
-    node.cantidadPresupuesto = rolledCantPres;
-    node.venta = rolledVenta;
-    node.cantAcum = rolledCantAcum;
-    node.avanceEcon = rolledAvanceEcon;
-    node.saldoEcon = Math.max(0, rolledVenta - rolledAvanceEcon);
-    node.pctAvance = rolledVenta > 0
-      ? Number(((rolledAvanceEcon / rolledVenta) * 100).toFixed(2))
-      : 0;
-    node.totalLeavesCount = rolledLeaves;
-    node.cantidadesSemanales = rolledCantSem;
-    node.avanceEconSemanales = rolledEconSem;
-
-    // Unit display: if all children share the same unit, keep it; otherwise show multiple or leave empty
-    if (childUnits.size === 1) {
-      node.unidad = Array.from(childUnits)[0];
-    } else if (childUnits.size > 1) {
-      node.unidad = 'Var.';
-    }
-
-    return {
-      cantPres: rolledCantPres,
-      venta: rolledVenta,
-      cantAcum: rolledCantAcum,
-      avanceEcon: rolledAvanceEcon,
-      saldoEcon: node.saldoEcon,
-      cantSem: rolledCantSem,
-      econSem: rolledEconSem,
-      totalLeaves: rolledLeaves,
-      units: childUnits
-    };
+    node.directChildrenKeys.forEach(k => computeMetrics(k).forEach(u => unidades.add(u)));
+    Object.assign(node, subtotalDeHijos(node, nodeMap, ceros));
+    // Si todas las partidas tienen la misma unidad se muestra; si no, «Var.»
+    if (unidades.size === 1) node.unidad = Array.from(unidades)[0];
+    else if (unidades.size > 1) node.unidad = 'Var.';
+    return unidades;
   };
 
   rootKeys.forEach(rKey => computeMetrics(rKey));
@@ -1446,7 +1373,7 @@ export function buildMasterHierarchyTree(
     return compareWbs(aNode.wbs, bNode.wbs);
   });
 
-  return { nodeMap, rootKeys: prunedRootKeys, allKeys };
+  return { nodeMap, rootKeys: prunedRootKeys };
 }
 
 export type TextFilterOperator = 'contains' | 'not_contains' | 'starts_with' | 'ends_with' | 'equals' | 'not_equals';
@@ -1772,21 +1699,15 @@ export interface MasterTableSummaryTotals {
  */
 export function calculateMasterTableSummary(
   leafNodes: MasterHierarchyNode[],
-  semanas: MasterCdoWeek[],
-  fallbackItems?: MasterCdoItem[]
+  semanas: MasterCdoWeek[]
 ): MasterTableSummaryTotals {
   let totalCantPresupuesto = 0;
   let totalVentaPresupuesto = 0;
   let totalCantAcumulada = 0;
   let totalAvanceEconomico = 0;
   let totalSaldoEconomico = 0;
-  const weeklyEconomicTotals: Record<string, number> = {};
-  const weeklyQtyTotals: Record<string, number> = {};
-
-  semanas.forEach(s => {
-    weeklyEconomicTotals[s.id] = 0;
-    weeklyQtyTotals[s.id] = 0;
-  });
+  const weeklyEconomicTotals = semanasEnCero(semanas);
+  const weeklyQtyTotals = semanasEnCero(semanas);
 
   if (leafNodes && leafNodes.length > 0) {
     leafNodes.forEach(node => {
@@ -1796,39 +1717,8 @@ export function calculateMasterTableSummary(
       totalAvanceEconomico += Number(node.avanceEcon) || 0;
       totalSaldoEconomico += Number(node.saldoEcon) || 0;
 
-      semanas.forEach(s => {
-        const wEcon = Number(node.avanceEconSemanales?.[s.id]) || 0;
-        const wQty = Number(node.cantidadesSemanales?.[s.id]) || 0;
-        weeklyEconomicTotals[s.id] = (weeklyEconomicTotals[s.id] || 0) + wEcon;
-        weeklyQtyTotals[s.id] = (weeklyQtyTotals[s.id] || 0) + wQty;
-      });
-    });
-  } else if (fallbackItems && fallbackItems.length > 0) {
-    fallbackItems.forEach(item => {
-      const cantPres = Number(item.cantidadPresupuesto) || 0;
-      const precio = Number(item.precio) || 0;
-      const step = stepDeFila(item.step);
-      const venta = ventaDeFila(item);
-
-      totalCantPresupuesto += cantPres;
-      totalVentaPresupuesto += venta;
-
-      let itemCantAcum = Object.values(item.cantidadesSemanales || {}).reduce((s: number, val: any) => s + (Number(val) || 0), 0) as number;
-      let itemAvanceEcon = Object.values(item.ventasSemanales || {}).reduce((s: number, val: any) => s + (Number(val) || 0), 0) as number;
-
-      semanas.forEach(s => {
-        const q = Number(item.cantidadesSemanales?.[s.id]) || 0;
-        let v = (item.ventasSemanales && typeof item.ventasSemanales[s.id] === 'number')
-          ? item.ventasSemanales[s.id]
-          : 0;
-
-        weeklyEconomicTotals[s.id] = (weeklyEconomicTotals[s.id] || 0) + v;
-        weeklyQtyTotals[s.id] = (weeklyQtyTotals[s.id] || 0) + q;
-      });
-
-      totalCantAcumulada += itemCantAcum;
-      totalAvanceEconomico += itemAvanceEcon;
-      totalSaldoEconomico += Math.max(0, venta - itemAvanceEcon);
+      sumarSemanas(weeklyEconomicTotals, node.avanceEconSemanales);
+      sumarSemanas(weeklyQtyTotals, node.cantidadesSemanales);
     });
   }
 
@@ -1837,7 +1727,7 @@ export function calculateMasterTableSummary(
     : 0;
 
   return {
-    count: leafNodes && leafNodes.length > 0 ? leafNodes.length : (fallbackItems?.length || 0),
+    count: leafNodes?.length || 0,
     totalCantPresupuesto,
     totalVentaPresupuesto,
     totalCantAcumulada,

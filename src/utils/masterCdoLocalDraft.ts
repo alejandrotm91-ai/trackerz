@@ -68,6 +68,46 @@ function openDB(): Promise<IDBDatabase> {
 }
 
 /**
+ * Guardar las ~18.700 partidas en cada edición detenía la pantalla ~0,1 s. Tras una copia completa, las ediciones
+ * siguientes se guardan en un registro aparte solo con las partidas distintas de esa copia; al leer se juntan.
+ * La «marca» dice cuál es la copia completa: si otra pestaña la reemplazó, se vuelve a guardar entera.
+ */
+interface CambiosBorrador extends Omit<LocalMasterDraft, 'items' | 'semanas'> { base: string; items: MasterCdoItem[] }
+const claveCambios = (id: string) => `${id}__cambios`;
+const claveMarca = (id: string) => `${id}__marca`;
+const MAX_CAMBIOS = 1000;
+let copiaCompleta: { planId: string; items: MasterCdoItem[]; semanas: MasterCdoWeek[]; updatedAt: string } | null = null;
+
+/** Partidas distintas de la última copia completa; null si hay que guardarla entera. */
+function cambiosDesdeCopia(planId: string, items: MasterCdoItem[], semanas: MasterCdoWeek[]): MasterCdoItem[] | null {
+  const c = copiaCompleta;
+  if (!c || c.planId !== planId || c.semanas !== semanas || c.items.length !== items.length) return null;
+  const out: MasterCdoItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    if (items[i] === c.items[i]) continue;
+    if (items[i].id !== c.items[i].id || out.length >= MAX_CAMBIOS) return null;
+    out.push(items[i]);
+  }
+  return out;
+}
+
+function guardarCambios(db: IDBDatabase, registro: CambiosBorrador): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    let vale = false;
+    const marca = store.get(claveMarca(registro.planId));
+    marca.onsuccess = () => {
+      vale = marca.result?.updatedAt === registro.base;
+      if (vale) store.put({ ...registro, planId: claveCambios(registro.planId) });
+    };
+    tx.oncomplete = () => resolve(vale);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+/**
  * Saves draft locally into IndexedDB with timestamp and sync flag
  */
 export async function saveLocalMasterDraft(
@@ -91,13 +131,21 @@ export async function saveLocalMasterDraft(
 
   try {
     const db = await openDB();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.put(draft);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+    const cambios = cambiosDesdeCopia(draft.planId, items, semanas);
+    const { semanas: _s, ...cabecera } = draft;
+    if (!cambios || !(await guardarCambios(db, { ...cabecera, items: cambios, base: copiaCompleta!.updatedAt }))) {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        store.put(draft);
+        store.put({ planId: claveMarca(draft.planId), updatedAt: draft.updatedAt });
+        store.delete(claveCambios(draft.planId));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+      copiaCompleta = { planId: draft.planId, items, semanas, updatedAt: draft.updatedAt };
+    }
   } catch (err) {
     console.warn('Could not save draft to IndexedDB:', err);
   }
@@ -130,8 +178,15 @@ export async function loadLocalMasterDraft(planId: string = 'master_cdo_default'
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(planId);
-      req.onsuccess = () => {
-        const draft: LocalMasterDraft | null = req.result || null;
+      const reqCambios = store.get(claveCambios(planId));
+      tx.oncomplete = () => {
+        let draft: LocalMasterDraft | null = req.result || null;
+        const cambios: CambiosBorrador | undefined = reqCambios.result;
+        if (draft && cambios && cambios.base === draft.updatedAt) {
+          const porId = new Map(cambios.items.map(i => [i.id, i]));
+          const { base: _b, items: _i, planId: _p, ...cabecera } = cambios;
+          draft = { ...draft, ...cabecera, items: draft.items.map(i => porId.get(i.id) ?? i) };
+        }
         if (draft && draft.schemaVersion !== MASTER_DRAFT_SCHEMA_VERSION) {
           console.info('Borrador del Master con estructura anterior: se ignora y se reconstruye.');
           resolve(null);
@@ -139,7 +194,7 @@ export async function loadLocalMasterDraft(planId: string = 'master_cdo_default'
         }
         resolve(draft);
       };
-      req.onerror = () => resolve(null);
+      tx.onerror = () => resolve(null);
     });
   } catch (err) {
     console.warn('Error reading from IndexedDB:', err);
@@ -156,9 +211,9 @@ export async function clearLocalMasterDraft(planId: string = 'master_cdo_default
     await new Promise<void>((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.delete(planId);
-      req.onsuccess = () => resolve();
-      req.onerror = () => resolve();
+      [planId, claveCambios(planId), claveMarca(planId)].forEach(k => store.delete(k));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
     });
     localStorage.removeItem('master_cdo_draft_meta');
   } catch (e) {

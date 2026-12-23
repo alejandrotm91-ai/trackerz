@@ -18,6 +18,7 @@ export function calculateMasterTotals(items: MasterCdoItem[], semanas: MasterCdo
   let totalAvanceEconomico = 0;
   let totalCantidadPresupuesto = 0;
   let totalCantidadEjecutada = 0;
+  const delPlan = new Set(semanas.map(w => w.id));
 
   // Una actividad P6 vale la suma de sus partidas: no se cuenta su propia fila.
   const actividadesP6 = new Set(
@@ -34,24 +35,16 @@ export function calculateMasterTotals(items: MasterCdoItem[], semanas: MasterCdo
     totalVentaPresupuesto += venta;
     totalCantidadPresupuesto += cantPres;
 
-    // Calculate executed quantities across all weeks
-    let itemCantEjecutada = 0;
-    if (item.cantidadesSemanales) {
-      for (const sem of semanas) {
-        const q = Number(item.cantidadesSemanales[sem.id]) || 0;
-        itemCantEjecutada += q;
-      }
-    }
+    // Solo las semanas del plan (las partidas guardan únicamente las que tienen dato)
+    const sumaSemanas = (r: Record<string, number> | undefined) => {
+      let t = 0;
+      for (const w in r) if (delPlan.has(w)) t += Number(r[w]) || 0;
+      return t;
+    };
+    const itemCantEjecutada = sumaSemanas(item.cantidadesSemanales);
 
     totalCantidadEjecutada += itemCantEjecutada;
-    let itemAvanceEcon = 0;
-    if (item.ventasSemanales) {
-      for (const sem of semanas) {
-        itemAvanceEcon += Number(item.ventasSemanales[sem.id]) || 0;
-      }
-    } else {
-      itemAvanceEcon = itemCantEjecutada * precio * step;
-    }
+    const itemAvanceEcon = item.ventasSemanales ? sumaSemanas(item.ventasSemanales) : itemCantEjecutada * precio * step;
     totalAvanceEconomico += itemAvanceEcon;
   }
 
@@ -267,8 +260,29 @@ export function initializeMasterCdoFromActividades(
   return { items, semanas };
 }
 
+/** Partidas tal como están en la nube y la versión (su updatedAt) a la que corresponden. */
+export interface VersionNube {
+  items: MasterCdoItem[];
+  updatedAt: string;
+}
+
+/** Partidas distintas de las de la nube; null si no son las mismas filas en el mismo orden (hay que enviarlas todas). */
+export function partidasCambiadas(enNube: MasterCdoItem[], items: MasterCdoItem[]): MasterCdoItem[] | null {
+  if (enNube.length !== items.length) return null;
+  const cambios: MasterCdoItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const a = enNube[i], b = items[i];
+    if (a === b) continue;
+    if (a.id !== b.id) return null;
+    if (JSON.stringify(a) !== JSON.stringify(b)) cambios.push(b);
+  }
+  return cambios;
+}
+
 /**
- * Guarda el Master CDO en D1 a través de la API del Worker
+ * Guarda el Master CDO en D1 a través de la API del Worker. `version` es la versión de la nube que se va a reemplazar:
+ * si otra persona guardó mientras tanto, el Worker no escribe nada y avisa. Si `enNube` es de esa versión, solo se
+ * envían las partidas que cambiaron.
  */
 export async function saveMasterCdoToCloud(
   planId: string,
@@ -276,11 +290,10 @@ export async function saveMasterCdoToCloud(
   items: MasterCdoItem[],
   semanas: MasterCdoWeek[],
   userName: string = 'Admin',
-  onProgress?: (pct: number, statusMsg: string) => void
+  version?: string,
+  enNube?: VersionNube | null
 ): Promise<string> {
   // Devuelve la fecha con la que quedó guardado en la nube
-  if (onProgress) onProgress(10, 'Preparando sincronización con SQL...');
-  
   const totales = calculateMasterTotals(items, semanas);
   
   const planData: MasterCdoPlanDoc = {
@@ -293,16 +306,15 @@ export async function saveMasterCdoToCloud(
     totales
   };
 
-  if (onProgress) onProgress(40, 'Enviando datos al servidor SQL...');
+  const cambios = version && enNube?.updatedAt === version ? partidasCambiadas(enNube.items, items) : null;
   const res = await apiFetch('/api/master-cdo/save', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ planId, planData, items })
+    body: JSON.stringify({ planId, planData, version, ...(cambios ? { cambios } : { items }) })
   });
   let updatedAt = planData.updatedAt;
   try { updatedAt = (await res.json())?.updatedAt || updatedAt; } catch { /* respuesta sin cuerpo */ }
 
-  if (onProgress) onProgress(100, '¡Guardado exitoso en SQL!');
   return updatedAt;
 }
 

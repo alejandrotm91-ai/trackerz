@@ -52,15 +52,15 @@ import {
   MasterHierarchyMode,
   MasterHierarchyNode,
   buildMasterHierarchyTree,
+  actualizarArbol,
+  ArbolMaster,
   calcularVenta,
   ventaSemanal,
   completarVentasSemanales,
   getVisibleHierarchyNodes,
-  getMatchingLeafNodes,
   getHierarchyRowStyles,
   extractWeekYear,
   getAvailableWeekYears,
-  calculateMasterTableSummary,
   MasterTableSummaryTotals
 } from '../utils/masterCdoHierarchy';
 import {
@@ -68,6 +68,7 @@ import {
   initializeMasterCdoFromActividades,
   repararDesdeExcel,
   saveMasterCdoToCloud,
+  VersionNube,
   loadLatestMasterCdoFromCloud,
   loadMasterCdoMetaFromCloud,
   parseMasterCdoFromExcel,
@@ -78,8 +79,10 @@ import {
   loadLocalMasterDraft,
   nubeMasReciente,
   RESPALDO_BORRADOR_ID,
-  clearLocalMasterDraft
 } from '../utils/masterCdoLocalDraft';
+
+/** Con la ventana WBS cerrada no se arma su árbol. */
+const SIN_ACTIVIDADES: Actividad[] = [];
 
 interface MasterTabProps {
   actividades: Actividad[];
@@ -111,7 +114,11 @@ export function MasterTab({
   // Las demás pestañas (p. ej. CDO vs Planilla) ven lo mismo que se edita aquí
   useEffect(() => { publicarMasterVivo(items); }, [items]);
   // Cant. Presup. y Step guardados con errores ya corregidos (16-dic-2026): se reparan con el Excel del Master
-  useEffect(() => { if (items.length && actividades?.length) setItems(prev => repararDesdeExcel(prev, actividades)); }, [items, actividades]);
+  // al cargar el Master, no en cada edición (si no, desharía una Cant. Presup. escrita a mano igual a la ejecutada)
+  const [carga, setCarga] = useState(0);
+  const cargarItems = (nuevos: MasterCdoItem[]) => { setItems(nuevos); setCarga(c => c + 1); };
+  const hayActividades = !!actividades?.length;
+  useEffect(() => { if (carga && hayActividades) setItems(prev => repararDesdeExcel(prev, actividades)); }, [carga, hayActividades]);
   const [semanas, setSemanas] = useState<MasterCdoWeek[]>([]);
   const [fileName, setFileName] = useState<string>('Master_CDO_Online.xlsx');
   const [planId, setPlanId] = useState<string>('master_cdo_default');
@@ -133,11 +140,11 @@ export function MasterTab({
     time: string;
     itemsCount: number;
   } | null>(null);
-  const [cloudSnapshot, setCloudSnapshot] = useState<{
-    items: MasterCdoItem[];
-    semanas: MasterCdoWeek[];
-    fileName: string;
-  } | null>(null);
+  // Lo que hay en la nube (partidas y su versión): al sincronizar solo se envían las que cambiaron desde ahí
+  const enNubeRef = useRef<VersionNube | null>(null);
+  // Lo último que se ve en M₃: si se editó algo mientras se sincronizaba, sigue pendiente
+  const enPantallaRef = useRef({ items, semanas });
+  enPantallaRef.current = { items, semanas };
   const [toastMessage, setToastMessage] = useState<{
     type: 'success' | 'info';
     text: string;
@@ -203,8 +210,14 @@ export function MasterTab({
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
   const [selectedYear, setSelectedYear] = useState<string>(() => String(new Date().getFullYear()));
 
+  // Al editar un valor solo se rehace la rama de esa partida; el árbol entero, cuando cambia lo que lo forma
+  const arbolRef = useRef<{ items: MasterCdoItem[]; semanas: MasterCdoWeek[]; actividades: Actividad[]; modo: MasterHierarchyMode; arbol: ArbolMaster } | null>(null);
   const { nodeMap, rootKeys } = useMemo(() => {
-    return buildMasterHierarchyTree(items, semanas, actividades, hierarchyMode);
+    const p = arbolRef.current;
+    const arbol = (p && p.semanas === semanas && p.actividades === actividades && p.modo === hierarchyMode
+      && actualizarArbol(p.arbol, p.items, items, semanas)) || buildMasterHierarchyTree(items, semanas, actividades, hierarchyMode);
+    arbolRef.current = { items, semanas, actividades, modo: hierarchyMode, arbol };
+    return arbol;
   }, [items, semanas, actividades, hierarchyMode]);
   
   // We don't have 'nodes' array natively returned anymore, so we build it flat or use rootKeys. 
@@ -311,7 +324,7 @@ export function MasterTab({
         setLoadingMsg(msg);
       });
       if (parsedData.items.length > 0) {
-        setItems(parsedData.items);
+        cargarItems(parsedData.items);
         setSemanas(parsedData.semanas);
         setFileName(file.name);
         setHasUnsavedCloudChanges(true);
@@ -375,7 +388,7 @@ export function MasterTab({
         if (!isMounted) return;
         baseNubeRef.current = localDraft.cloudUpdatedAt;
         cambioLocalRef.current = localDraft.updatedAt;
-        setItems(completarVentasSemanales(localDraft.items));
+        cargarItems(completarVentasSemanales(localDraft.items));
         setSemanas(localDraft.semanas || []);
         setFileName(localDraft.fileName || 'Master_CDO_Online.xlsx');
         setPlanId(localDraft.planId || 'master_cdo_default');
@@ -395,11 +408,7 @@ export function MasterTab({
         loadLatestMasterCdoFromCloud(undefined, 25000)
           .then(cloudData => {
             if (isMounted && cloudData) {
-              setCloudSnapshot({
-                items: cloudData.items,
-                semanas: cloudData.planDoc.semanas || [],
-                fileName: cloudData.planDoc.fileName || 'Master_CDO_Online.xlsx'
-              });
+              enNubeRef.current = { items: cloudData.items, updatedAt: cloudData.planDoc.updatedAt };
               setLastCloudSavedTime(cloudData.planDoc.updatedAt ? new Date(cloudData.planDoc.updatedAt).toLocaleTimeString() : 'Hoy');
             }
           })
@@ -423,14 +432,10 @@ export function MasterTab({
         if (!isMounted || cancelLoadRef.current) return;
 
         if (cloudData && cloudData.items && cloudData.items.length > 0) {
-          setCloudSnapshot({
-            items: cloudData.items,
-            semanas: cloudData.planDoc.semanas || [],
-            fileName: cloudData.planDoc.fileName || 'Master_CDO_Online.xlsx'
-          });
+          enNubeRef.current = { items: cloudData.items, updatedAt: cloudData.planDoc.updatedAt };
           baseNubeRef.current = cloudData.planDoc.updatedAt || undefined;
           cambioLocalRef.current = cloudData.planDoc.updatedAt || new Date().toISOString();
-          setItems(completarVentasSemanales(cloudData.items));
+          cargarItems(completarVentasSemanales(cloudData.items));
           setSemanas(cloudData.planDoc.semanas || []);
           setFileName(cloudData.planDoc.fileName || 'Master_CDO_Online.xlsx');
           setPlanId(cloudData.planDoc.id || 'master_cdo_default');
@@ -456,7 +461,7 @@ export function MasterTab({
       if (!isMounted) return;
       if (actividades && actividades.length > 0) {
         const seed = initializeMasterCdoFromActividades(actividades, mapaColumnasMes);
-        setItems(seed.items);
+        cargarItems(seed.items);
         setSemanas(seed.semanas);
         setFileName('Master_CDO_Proyecto_Actual.xlsx');
         setPlanId('master_cdo_default');
@@ -564,8 +569,8 @@ export function MasterTab({
     const nombre = pd.fileName || 'Master_CDO_Online.xlsx';
     baseNubeRef.current = pd.updatedAt || undefined;
     cambioLocalRef.current = pd.updatedAt || new Date().toISOString();
-    setCloudSnapshot({ items: cloudData.items, semanas: sem, fileName: nombre });
-    setItems(completarVentasSemanales(cloudData.items));
+    enNubeRef.current = { items: cloudData.items, updatedAt: pd.updatedAt };
+    cargarItems(completarVentasSemanales(cloudData.items));
     setSemanas(sem);
     setFileName(nombre);
     setPlanId(pd.id || 'master_cdo_default');
@@ -609,17 +614,21 @@ export function MasterTab({
         fileName,
         itemsToSave,
         semanasToSave,
-        userName
+        userName,
+        meta?.updatedAt,
+        enNubeRef.current
       );
+      enNubeRef.current = { items: itemsToSave, updatedAt: guardadoEn };
       baseNubeRef.current = guardadoEn;
       const timeStr = new Date().toLocaleTimeString();
-      setHasUnsavedCloudChanges(false);
-      setCloudSaveStatus('synced');
+      const { items: enPantalla, semanas: semanasEnPantalla } = enPantallaRef.current;
+      const alDia = enPantalla === itemsToSave && semanasEnPantalla === semanasToSave;
+      setHasUnsavedCloudChanges(!alDia);
+      setCloudSaveStatus(alDia ? 'synced' : 'pending');
       setLastCloudSavedTime(timeStr);
       setLocalDraftNotice(null);
 
-      // Mark local draft as synchronized
-      await saveLocalMasterDraft(currentId, fileName, itemsToSave, semanasToSave, true, guardadoEn);
+      await saveLocalMasterDraft(currentId, fileName, enPantalla, semanasEnPantalla, alDia, guardadoEn);
       setLastLocalSavedTime(timeStr);
 
       setToastMessage({
@@ -848,18 +857,7 @@ export function MasterTab({
     return semanas.filter(s => extractWeekYear(s) === yearToUse);
   }, [semanas, selectedYear, defaultYear]);
 
-  const tableSummaryTotals = useMemo(() => {
-    return calculateMasterTableSummary(nodes.filter(n => n.esHoja), semanas, items);
-  }, [nodes, semanas, items]);
-
-  const totales = useMemo(() => calculateMasterTotals(items, semanas), [items, semanas]); // ignoring the error on 653 expecting 2 arguments since it wasn't listed, or wait, error 653: Expected 2 arguments, but got 1.
-
-  // Derived filtered nodes based on active filters
-  const { filteredNodes, matchedLeaves } = useMemo(() => {
-    let currentLeaves = getMatchingLeafNodes(nodeMap, rootKeys, filterSubc, filterAvance, searchTerm);
-    
-    return { filteredNodes: nodes, matchedLeaves: currentLeaves };
-  }, [nodes, items, searchTerm, filterSubc, filterAvance]);
+  const totales = useMemo(() => calculateMasterTotals(items, semanas), [items, semanas]);
 
   const visibleNodes = useMemo(() => {
     // the method signature for getVisibleHierarchyNodes probably changed. Let's fallback to flat visible list.
@@ -886,7 +884,7 @@ export function MasterTab({
             if (!items || items.length === 0) {
               if (actividades && actividades.length > 0) {
                 const seed = initializeMasterCdoFromActividades(actividades, mapaColumnasMes);
-                setItems(seed.items);
+                cargarItems(seed.items);
                 setSemanas(seed.semanas);
                 setFileName('Master_CDO_Proyecto_Actual.xlsx');
                 setPlanId('master_cdo_default');
@@ -1088,7 +1086,6 @@ export function MasterTab({
         displayedWeeks={displayedWeeks}
         showAttributeCols={showAttributeCols}
         setShowAttributeCols={setShowAttributeCols}
-        tableSummaryTotals={tableSummaryTotals}
         onOpenWbsEditor={() => setIsWbsEditorOpen(true)}
         onSaveLocal={() => {
           const currentId = planId || 'master_cdo_default';
@@ -1102,7 +1099,7 @@ export function MasterTab({
       <WbsHierarchyEditor
         isOpen={isWbsEditorOpen}
         onClose={() => setIsWbsEditorOpen(false)}
-        actividades={actividades}
+        actividades={isWbsEditorOpen ? actividades : SIN_ACTIVIDADES}
         onUpdateActividad={onUpdateActividad}
         onAddActividad={onAddActividad}
         onDeleteActividad={onDeleteActividad}

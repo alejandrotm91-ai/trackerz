@@ -6,7 +6,7 @@ import { cabecerasSeguridad } from "./cabeceras";
 import { cloudRoutes, docRoutes, prefRoutes, notaRoutes } from "./cloud";
 import { gestionaRoutes } from "./gestiona";
 import { getDb } from "../db/index.ts";
-import { saveMasterPlanToDb, getMasterPlanFromDb, getMasterPlanMeta } from "../db/masterCdo.ts";
+import { saveMasterPlanToDb, ConflictoVersion, getMasterPlanFromDb, getMasterPlanMeta } from "../db/masterCdo.ts";
 import { analyze, equipmentAnalyze, cronoReport, periodoReport, type LegacyRes } from "./ai";
 
 const app = new Hono<AppEnv>();
@@ -65,16 +65,19 @@ app.post("/api/ai/periodo-report", requireAdmin, aiRoute(periodoReport, { max: 2
 // Master CDO Sync API
 app.post("/api/master-cdo/save", requireAdmin, async (c) => {
   try {
-    const { planId, planData, items } = await c.req.json();
-    if (!planId || !planData || !items) {
+    const { planId, planData, items, cambios, version } = await c.req.json();
+    if (!planId || !planData || (!Array.isArray(items) && !Array.isArray(cambios))) {
       return c.json({ error: "Missing required data" }, 400);
     }
     planData.updatedBy = c.get("user").username;
     // Hora del servidor: así las versiones de la nube se comparan con un solo reloj
     planData.updatedAt = new Date().toISOString();
-    await saveMasterPlanToDb(getDb(c.env.DB), planId, planData, items);
+    await saveMasterPlanToDb(getDb(c.env.DB), planId, planData, { items, cambios }, version);
     return c.json({ success: true, message: "Plan saved successfully", updatedAt: planData.updatedAt });
   } catch (error: any) {
+    if (error instanceof ConflictoVersion) {
+      return c.json({ error: "Otra persona guardó el Master mientras lo sincronizabas. No se sobrescribió nada: pulsa Cloud otra vez." }, 409);
+    }
     console.error("Failed to save master plan:", error);
     return c.json({ error: error.message || "Failed to save master plan" }, 500);
   }

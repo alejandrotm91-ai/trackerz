@@ -59,7 +59,6 @@ import {
   getHierarchyRowStyles,
   extractWeekYear,
   calculateMasterTableSummary,
-  MasterTableSummaryTotals,
   getVisibleHierarchyNodes,
   getMatchingLeafNodes
 } from '../utils/masterCdoHierarchy';
@@ -116,7 +115,6 @@ interface MasterXlsSheetViewProps {
   displayedWeeks: MasterCdoWeek[];
   showAttributeCols?: boolean;
   setShowAttributeCols?: (val: boolean) => void;
-  tableSummaryTotals?: MasterTableSummaryTotals;
   onOpenWbsEditor?: () => void;
   onSaveLocal?: () => void;
 }
@@ -202,7 +200,6 @@ export function MasterXlsSheetView({
   displayedWeeks,
   showAttributeCols: propShowAttributeCols,
   setShowAttributeCols: propSetShowAttributeCols,
-  tableSummaryTotals,
   onOpenWbsEditor,
   onSaveLocal
 }: MasterXlsSheetViewProps) {
@@ -302,7 +299,19 @@ export function MasterXlsSheetView({
   const semanaPlanned = semanaElegidaPG ?? semanaAutoPG;
   const fechaPlanned = hojaPG004 ? hojaPG004.semanas[semanaPlanned ?? hojaPG004.hasta] : undefined;
   const textoFechaPlanned = fechaPlanned ? new Date(`${fechaPlanned}T00:00:00Z`).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: '2-digit', timeZone: 'UTC' }).replace(/\./g, '') : '';
-  const plannedItem = useMemo(() => plannedPorPartida(items || [], planAFechaPorId(hojaPG004, semanaPlanned)), [items, hojaPG004, semanaPlanned]);
+  const planPG = useMemo(() => planAFechaPorId(hojaPG004, semanaPlanned), [hojaPG004, semanaPlanned]);
+  // El reparto solo depende de los Activity ID y de la Venta: al editar una cantidad semanal sirve el anterior
+  const repartoRef = useRef<{ items: MasterCdoItem[]; plan: Map<string, number>; res: Map<string, number> } | null>(null);
+  const plannedItem = useMemo(() => {
+    const p = repartoRef.current, ahora = items || [];
+    const igual = p && p.plan === planPG && p.items.length === ahora.length && ahora.every((b, i) => {
+      const a = p.items[i];
+      return a === b || (a.id === b.id && a.activityId === b.activityId && a.parentActivityId === b.parentActivityId && a.venta === b.venta);
+    });
+    const res = igual ? p.res : plannedPorPartida(ahora, planPG);
+    repartoRef.current = { items: ahora, plan: planPG, res };
+    return res;
+  }, [items, planPG]);
   const plannedNodoTodo = useMemo(() => {
     const m = new Map<string, number>();
     if (!nodeMap || !plannedItem.size) return m;
@@ -519,9 +528,12 @@ export function MasterXlsSheetView({
 
   // Subtotales de los niveles con filtros (decisión del 3-dic-2026): cada capítulo, subcapítulo, paquete o actividad p6
   // suma SOLO sus partidas que pasan los filtros (las mismas que la fila Σ), no todas las que cuelgan de él.
+  const hojasQuePasan = useMemo(
+    () => (nodeMap && rootKeys ? getMatchingLeafNodes(nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, { predicadoHoja }) : nodes.filter(n => n.esHoja)),
+    [nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja, nodes]);
   const subtotalesFiltrados = useMemo(() => {
-    if (!hayFiltroHoja || !nodeMap || !rootKeys) return null;
-    const hojas = getMatchingLeafNodes(nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, { predicadoHoja });
+    if (!hayFiltroHoja || !nodeMap) return null;
+    const hojas = hojasQuePasan;
     type Sub = { cantidadPresupuesto: number; venta: number; cantAcum: number; avanceEcon: number; planned: number; totalLeavesCount: number; cantidadesSemanales: Record<string, number>; avanceEconSemanales: Record<string, number> };
     const m = new Map<string, Sub>();
     for (const h of hojas) {
@@ -534,7 +546,7 @@ export function MasterXlsSheetView({
       }
     }
     return m;
-  }, [hayFiltroHoja, nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja, plannedItem]);
+  }, [hayFiltroHoja, nodeMap, hojasQuePasan, plannedItem]);
 
   const paginatedNodes = useMemo(() => {
     const vista = filteredNodes.slice(0, renderLimit);
@@ -761,21 +773,10 @@ export function MasterXlsSheetView({
   const sumaCantidades = (hojas: MasterHierarchyNode[]) => hojas.reduce((a, h) => {
     a.totalCantPres += Number(h.cantidadPresupuesto) || 0; a.totalCantAcum += Number(h.cantAcum) || 0; return a;
   }, { totalCantPres: 0, totalCantAcum: 0 });
-  const summaryTotals = useMemo(() => {
-    if (nodeMap && rootKeys) {
-      const matchingLeaves = getMatchingLeafNodes(
-        nodeMap,
-        rootKeys,
-        filterSubc,
-        filterAvance,
-        searchTerm,
-        { predicadoHoja }
-      );
-      return { ...calculateMasterTableSummary(matchingLeaves, semanas, items), totalPlanned: sumaPlanned(matchingLeaves), ...sumaCantidades(matchingLeaves) };
-    }
-    const leafNodes = filteredNodes.filter(n => n.esHoja);
-    return { ...calculateMasterTableSummary(leafNodes, semanas, items), totalPlanned: sumaPlanned(leafNodes), ...sumaCantidades(leafNodes) };
-  }, [nodeMap, rootKeys, filterSubc, filterAvance, searchTerm, predicadoHoja, semanas, items, filteredNodes, plannedItem]);
+  const summaryTotals = useMemo(
+    () => ({ ...calculateMasterTableSummary(hojasQuePasan, semanas), totalPlanned: sumaPlanned(hojasQuePasan), ...sumaCantidades(hojasQuePasan) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hojasQuePasan, semanas, plannedItem]);
 
   // In-cell editing
   const [editingCell, setEditingCell] = useState<{
