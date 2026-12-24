@@ -15,10 +15,12 @@ app.use("/api/*", cabecerasSeguridad);
 
 app.get("/api/health", (c) => c.json({ status: "ok" }));
 
-// Errores no controlados: se registran (wrangler tail) y se devuelve su mensaje, así el aviso del navegador dice la causa.
+// Errores no controlados: se registran (wrangler tail) y al admin se le devuelve su mensaje, así el aviso del navegador
+// dice la causa; a los demás, un aviso general.
 app.onError((err, c) => {
   console.error(`${c.req.method} ${c.req.path}:`, err?.stack || err);
-  return c.json({ error: err?.message || "Error interno." }, 500);
+  const detalle = c.get("user")?.role === "admin" ? err?.message : "";
+  return c.json({ error: detalle || "Error interno del servidor. Inténtalo de nuevo." }, 500);
 });
 
 app.route("/api/auth", authRoutes);
@@ -85,25 +87,15 @@ app.post("/api/master-cdo/save", requireAdmin, async (c) => {
 
 // Cabecera del Master en la nube (fecha y autor de la última sincronización) para saber si es más reciente
 app.get("/api/master-cdo/meta/:planId", requireAuth, async (c) => {
-  try {
-    const meta = await getMasterPlanMeta(getDb(c.env.DB), c.req.param("planId"));
-    if (!meta) return c.json({ error: "Plan not found" }, 404);
-    return c.json(meta);
-  } catch (error: any) {
-    console.error("Failed to load master plan meta:", error);
-    return c.json({ error: error.message || "Failed to load master plan meta" }, 500);
-  }
+  const meta = await getMasterPlanMeta(getDb(c.env.DB), c.req.param("planId"));
+  if (!meta) return c.json({ error: "Plan not found" }, 404);
+  return c.json(meta);
 });
 
 app.get("/api/master-cdo/load/:planId", requireAuth, async (c) => {
-  try {
-    const data = await getMasterPlanFromDb(getDb(c.env.DB), c.req.param("planId"));
-    if (!data) return c.json({ error: "Plan not found" }, 404);
-    return c.json(data);
-  } catch (error: any) {
-    console.error("Failed to load master plan:", error);
-    return c.json({ error: error.message || "Failed to load master plan" }, 500);
-  }
+  const data = await getMasterPlanFromDb(getDb(c.env.DB), c.req.param("planId"));
+  if (!data) return c.json({ error: "Plan not found" }, 404);
+  return c.json(data);
 });
 
 app.all("/api/*", (c) => c.json({ error: "Ruta no encontrada." }, 404));

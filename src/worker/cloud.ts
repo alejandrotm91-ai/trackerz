@@ -5,12 +5,14 @@ import { claveReservada } from "./limites";
 // Almacén en D1 para el cronograma ("master"), la matriz de personal ("personal") y el XER de
 // Primavera P6 ("p6", comprimido).
 // Subida: el navegador manda cada trozo por separado y al final "confirma" el plan;
-// recién ahí pasa a ser el plan vigente y se borran los anteriores.
-// El Worker guarda y devuelve el texto JSON tal cual, sin procesarlo.
+// recién ahí pasa a ser el plan vigente. Se conservan los anteriores más recientes (VERSIONES en total) para poder volver a uno.
+// El Worker guarda y devuelve el texto JSON tal cual: que sea JSON válido lo comprueba la base de datos al guardarlo.
 
 const KINDS = new Set(["master", "personal", "p6"]);
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_CHUNK_CHARS = 1_800_000; // D1 acepta filas de hasta 2 MB
+const VERSIONES = 3; // el plan vigente y los dos anteriores de cada tipo
+const NO_JSON = "El contenido enviado no es JSON válido.";
 
 export const cloudRoutes = new Hono<AppEnv>();
 
@@ -27,6 +29,26 @@ cloudRoutes.get("/:kind/active", requireAuth, async (c) => {
   ).bind(kind).first<{ id: string; meta: string }>();
   if (!row) return c.json({ error: "No hay datos publicados." }, 404);
   return c.body(`{"id":${JSON.stringify(row.id)},"meta":${row.meta}}`, 200, { "Content-Type": "application/json" });
+});
+
+// Versiones guardadas, de la más reciente (la vigente) a la más antigua
+cloudRoutes.get("/:kind/versiones", requireAdmin, async (c) => {
+  const kind = c.req.param("kind");
+  if (badParams(kind)) return c.json({ error: "Parámetros inválidos." }, 400);
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, meta, updated_at AS updatedAt FROM cloud_plans WHERE kind = ? ORDER BY updated_at DESC"
+  ).bind(kind).all<{ id: string; meta: string; updatedAt: string }>();
+  return c.json(results.map((r, i) => ({ id: r.id, updatedAt: r.updatedAt, vigente: i === 0, meta: JSON.parse(r.meta) })));
+});
+
+// Vuelve a poner como vigente una versión guardada (la que estaba vigente queda como anterior)
+cloudRoutes.post("/:kind/:planId/restaurar", requireAdmin, async (c) => {
+  const { kind, planId } = c.req.param();
+  if (badParams(kind, planId)) return c.json({ error: "Parámetros inválidos." }, 400);
+  const r = await c.env.DB.prepare("UPDATE cloud_plans SET updated_at = ? WHERE kind = ? AND id = ?")
+    .bind(new Date().toISOString(), kind, planId).run();
+  if (!r.meta.changes) return c.json({ error: "Esa versión ya no está guardada." }, 404);
+  return c.json({ ok: true, planId });
 });
 
 // Todos los trozos de una sección, como lista JSON: [trozo0, trozo1, ...]
@@ -48,13 +70,14 @@ cloudRoutes.put("/:kind/:planId/:section/:idx", requireAdmin, async (c) => {
   }
   const data = await c.req.text();
   if (!data || data.length > MAX_CHUNK_CHARS) return c.json({ error: "Trozo vacío o demasiado grande." }, 413);
-  await c.env.DB.prepare(
-    "INSERT OR REPLACE INTO cloud_chunks (kind, plan_id, section, idx, data) VALUES (?, ?, ?, ?, ?)"
+  const r = await c.env.DB.prepare(
+    "INSERT OR REPLACE INTO cloud_chunks (kind, plan_id, section, idx, data) SELECT ?1, ?2, ?3, ?4, ?5 WHERE json_valid(?5)"
   ).bind(kind, planId, section, idx, data).run();
+  if (!r.meta.changes) return c.json({ error: NO_JSON }, 400);
   return c.json({ ok: true });
 });
 
-// Confirma el plan (el cuerpo son sus metadatos) y borra los anteriores del mismo tipo.
+// Confirma el plan (el cuerpo son sus metadatos, un objeto JSON) y borra los del mismo tipo que ya no se conservan.
 cloudRoutes.post("/:kind/:planId/commit", requireAdmin, async (c) => {
   const { kind, planId } = c.req.param();
   if (badParams(kind, planId)) return c.json({ error: "Parámetros inválidos." }, 400);
@@ -62,22 +85,24 @@ cloudRoutes.post("/:kind/:planId/commit", requireAdmin, async (c) => {
   if (!meta || meta.length > MAX_CHUNK_CHARS) return c.json({ error: "Metadatos vacíos o demasiado grandes." }, 413);
   const now = new Date().toISOString();
   // 1) El plan nuevo pasa a ser el vigente (una sola sentencia pequeña).
-  await c.env.DB.prepare(
-    "INSERT OR REPLACE INTO cloud_plans (id, kind, meta, updated_at) VALUES (?, ?, ?, ?)"
+  const alta = await c.env.DB.prepare(
+    "INSERT OR REPLACE INTO cloud_plans (id, kind, meta, updated_at) SELECT ?1, ?2, ?3, ?4 WHERE CASE WHEN json_valid(?3) THEN json_type(?3) = 'object' ELSE 0 END"
   ).bind(planId, kind, meta, now).run();
-  // 2) Limpieza de los anteriores, plan por plan y trozo por trozo (el XER son filas de ~0,9 MB): si falla, el guardado
+  if (!alta.meta.changes) return c.json({ error: NO_JSON }, 400);
+  // 2) Limpieza de lo que ya no se conserva (versiones más antiguas y subidas que no se confirmaron), plan por plan y trozo por trozo (el XER son filas de ~0,9 MB): si falla, el guardado
   //    ya está hecho (el vigente es el más reciente) y lo que quede se borra en el siguiente guardado.
   const avisos: string[] = [];
   try {
+    const conservar = "SELECT id FROM cloud_plans WHERE kind = ?1 ORDER BY updated_at DESC LIMIT ?2";
     const { results } = await c.env.DB.prepare(
-      "SELECT plan_id, section, idx FROM cloud_chunks WHERE kind = ? AND plan_id != ?"
-    ).bind(kind, planId).all<{ plan_id: string; section: string; idx: number }>();
+      `SELECT plan_id, section, idx FROM cloud_chunks WHERE kind = ?1 AND plan_id NOT IN (${conservar})`
+    ).bind(kind, VERSIONES).all<{ plan_id: string; section: string; idx: number }>();
     for (const r of results) {
       try {
         await c.env.DB.prepare("DELETE FROM cloud_chunks WHERE plan_id = ? AND section = ? AND idx = ?").bind(r.plan_id, r.section, r.idx).run();
       } catch (e) { avisos.push(`chunk ${r.plan_id}/${r.section}/${r.idx}: ${(e as Error).message}`); }
     }
-    await c.env.DB.prepare("DELETE FROM cloud_plans WHERE kind = ? AND id != ?").bind(kind, planId).run();
+    await c.env.DB.prepare(`DELETE FROM cloud_plans WHERE kind = ?1 AND id NOT IN (${conservar})`).bind(kind, VERSIONES).run();
   } catch (e) { avisos.push((e as Error).message); }
   if (avisos.length) console.error(`commit ${kind}/${planId}: cleanup`, avisos.join(" | "));
   return c.json({ ok: true, planId, ...(avisos.length ? { cleanup: avisos.length } : {}) });
@@ -100,9 +125,10 @@ docRoutes.put("/:key", requireAdmin, async (c) => {
   if (!ID_RE.test(key) || claveReservada(key)) return c.json({ error: "Clave inválida." }, 400);
   const value = await c.req.text();
   if (!value || value.length > MAX_CHUNK_CHARS) return c.json({ error: "Documento vacío o demasiado grande." }, 413);
-  await c.env.DB.prepare(
-    "INSERT OR REPLACE INTO kv_docs (key, value, updated_at) VALUES (?, ?, ?)"
+  const r = await c.env.DB.prepare(
+    "INSERT OR REPLACE INTO kv_docs (key, value, updated_at) SELECT ?1, ?2, ?3 WHERE json_valid(?2)"
   ).bind(key, value, new Date().toISOString()).run();
+  if (!r.meta.changes) return c.json({ error: NO_JSON }, 400);
   return c.json({ ok: true });
 });
 
@@ -142,7 +168,7 @@ const ESTADOS_NOTA = new Set(["In Progress", "Completed", "No se ejecutará"]);
 const texto = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
 
 notaRoutes.get("/", requireAuth, async (c) => {
-  const r = await c.env.DB.prepare("SELECT value FROM kv_docs WHERE key LIKE ? ORDER BY key DESC LIMIT 5000").bind(`${PREF_NOTA}%`).all<{ value: string }>();
+  const r = await c.env.DB.prepare("SELECT value FROM kv_docs WHERE key >= ? AND key < ? ORDER BY key DESC LIMIT 5000").bind(PREF_NOTA, "nota_campo`").all<{ value: string }>();
   const notas = (r.results || []).map((x) => { try { return JSON.parse(x.value); } catch { return null; } }).filter(Boolean);
   return c.json(notas);
 });

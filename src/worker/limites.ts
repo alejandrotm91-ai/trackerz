@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { AppEnv } from "./auth";
+import { PREF_SESION } from "./sesiones";
 
 // Límites de uso (intentos de contraseña y consultas de IA): un contador por clave en kv_docs
 // (`limite_<…>`; value = usos, updated_at = inicio de la ventana). Se cuenta antes de comprobar nada y en
@@ -7,7 +8,7 @@ import type { AppEnv } from "./auth";
 export const PREF_LIMITE = "limite_";
 
 /** Prefijos de kv_docs con ruta propia o internos: /api/docs no los sirve ni los escribe. */
-const PREFIJOS_RESERVADOS = ["pref_", "nota_campo_", PREF_LIMITE];
+const PREFIJOS_RESERVADOS = ["pref_", "nota_campo_", PREF_LIMITE, PREF_SESION];
 export const claveReservada = (key: string) => PREFIJOS_RESERVADOS.some((p) => key.toLowerCase().startsWith(p));
 
 const MIN = 60_000;

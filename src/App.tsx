@@ -24,6 +24,7 @@ import { saveAIReportToCloud, loadAIReportFromCloud, AIReportData } from './util
 import { apiFetch } from './utils/api';
 import { TabViva } from './components/TabViva';
 import { borrarCacheNube } from './utils/cacheNube';
+import { borradorSinSincronizar, clearLocalMasterDraft } from './utils/masterCdoLocalDraft';
 import { olvidarPersonal } from './utils/personalVivo';
 
 // Cada pestaña es un archivo aparte: al entrar solo se descarga el Resumen y, con la pantalla ya dibujada, se van
@@ -917,8 +918,11 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    const sinSincronizar = borradorSinSincronizar();
+    if (sinSincronizar && isAdmin && !window.confirm('Tienes cambios de M₃ sin sincronizar con la nube: solo están en este navegador y seguirán aquí después de salir.\n\n¿Cerrar sesión de todos modos? (Cancelar para volver y pulsar Cloud en M₃)')) return;
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
     borrarCacheNube(); // lo descargado de la nube no queda en este navegador
+    if (sinSincronizar === false) clearLocalMasterDraft(); // ya está en la nube: tampoco queda aquí
     olvidarPersonal();
     setIsLoggedIn(false);
     setRole(null);

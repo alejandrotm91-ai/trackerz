@@ -3,6 +3,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { SignJWT, jwtVerify } from "jose";
 import type { Env } from "./env";
 import { comprobarConLimite, limpiarLimites, textoEspera } from "./limites";
+import { cerrarSesion, huellaClave, limpiarSesiones, sesionCerrada } from "./sesiones";
 
 // Inicio de sesión propio: usuario + contraseña comprobados en el Worker.
 // Las contraseñas viven como secretos de Cloudflare (nunca en el código):
@@ -35,22 +36,30 @@ export async function safeEqual(a: string, b: string): Promise<boolean> {
   return diff === 0;
 }
 
-async function readSession(c: any): Promise<AuthUser | null> {
+type Sesion = AuthUser & { jti: string; vence: number };
+
+async function readSession(c: Context<AppEnv>): Promise<Sesion | null> {
   const token = getCookie(c, COOKIE);
   if (!token) return null;
+  let payload;
   try {
-    const { payload } = await jwtVerify(token, secretKey(c.env));
-    if (typeof payload.sub !== "string" || (payload.role !== "admin" && payload.role !== "viewer")) return null;
-    return { username: payload.sub, role: payload.role };
+    ({ payload } = await jwtVerify(token, secretKey(c.env), { algorithms: ["HS256"] }));
   } catch {
     return null;
   }
+  const { sub, role, jti, exp } = payload;
+  if (typeof sub !== "string" || (role !== "admin" && role !== "viewer") || !jti || !exp) return null;
+  if (payload.clave !== await huellaClave(c.env, role)) return null;
+  if (await sesionCerrada(c.env.DB, jti)) return null;
+  return { username: sub, role, jti, vence: exp };
 }
+
+const datosUsuario = ({ username, role }: AuthUser): AuthUser => ({ username, role });
 
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const user = await readSession(c);
   if (!user) return c.json({ error: "Sesión no iniciada o vencida." }, 401);
-  c.set("user", user);
+  c.set("user", datosUsuario(user));
   await next();
 };
 
@@ -58,7 +67,7 @@ export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
   const user = await readSession(c);
   if (!user) return c.json({ error: "Sesión no iniciada o vencida." }, 401);
   if (user.role !== "admin") return c.json({ error: "Solo el administrador puede hacer esto." }, 403);
-  c.set("user", user);
+  c.set("user", datosUsuario(user));
   await next();
 };
 
@@ -82,11 +91,12 @@ authRoutes.post("/login", async (c) => {
     !!role && safeEqual(pass, role === "admin" ? c.env.ADMIN_PASSWORD : c.env.APP_PASSWORD));
   if (espera) return c.json({ error: textoEspera(espera) }, 429, { "Retry-After": String(espera) });
   if (!ok || !role) return c.json({ error: "Usuario o contraseña incorrectos." }, 401);
-  c.executionCtx.waitUntil(limpiarLimites(c.env.DB).catch((e) => console.error("limpiarLimites:", e)));
+  c.executionCtx.waitUntil(Promise.all([limpiarLimites(c.env.DB), limpiarSesiones(c.env.DB)]).catch((e) => console.error("limpieza al entrar:", e)));
 
-  const token = await new SignJWT({ role })
+  const token = await new SignJWT({ role, clave: await huellaClave(c.env, role) })
     .setProtectedHeader({ alg: "HS256" })
-    .setSubject(name)
+    .setSubject(cuenta) // siempre en minúsculas: «VISITOR» y «visitor» son el mismo usuario
+    .setJti(crypto.randomUUID())
     .setIssuedAt()
     .setExpirationTime(`${SESSION_DAYS}d`)
     .sign(secretKey(c.env));
@@ -97,16 +107,18 @@ authRoutes.post("/login", async (c) => {
     path: "/",
     maxAge: SESSION_DAYS * 24 * 60 * 60,
   });
-  return c.json({ username: name, role });
+  return c.json({ username: cuenta, role });
 });
 
 authRoutes.get("/me", async (c) => {
   const user = await readSession(c);
   if (!user) return c.json({ error: "Sin sesión." }, 401);
-  return c.json(user);
+  return c.json(datosUsuario(user));
 });
 
-authRoutes.post("/logout", (c) => {
+authRoutes.post("/logout", async (c) => {
+  const s = await readSession(c);
+  if (s) await cerrarSesion(c.env.DB, s.jti, s.vence);
   deleteCookie(c, COOKIE, { path: "/", secure: true });
   return c.json({ ok: true });
 });

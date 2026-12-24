@@ -220,3 +220,13 @@ export async function clearLocalMasterDraft(planId: string = 'master_cdo_default
     console.warn('Error clearing local draft:', e);
   }
 }
+
+/** ¿Está el borrador de M₃ de este navegador sin sincronizar con la nube? null si no hay borrador. */
+export function borradorSinSincronizar(): boolean | null {
+  try {
+    const meta = JSON.parse(localStorage.getItem('master_cdo_draft_meta') || 'null');
+    return meta && meta.planId !== RESPALDO_BORRADOR_ID ? !meta.isSyncedWithCloud : null;
+  } catch {
+    return null;
+  }
+}
