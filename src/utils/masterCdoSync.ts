@@ -3,12 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import * as XLSX from 'xlsx';
+import { XLSX, cargarXlsx } from './xlsxDiferido';
 import { MasterCdoItem, MasterCdoWeek, MasterCdoPlanDoc, MasterCdoTotals } from '../types/masterCdo';
 import { Actividad } from '../types';
 import { parseWbsAndDescription, stepDeFila, ventaDeFila, ventaSemanal } from './masterCdoHierarchy';
 import { parseFlexibleDate } from '../hooks/useMasterPlan';
 import { apiFetch } from './api';
+import { leerVersionNube } from './cacheNube';
 
 /**
  * Calculates master CDO totals
@@ -339,13 +340,11 @@ export async function loadLatestMasterCdoFromCloud(
   if (onProgress) onProgress(10, 'Conectando a base de datos SQL...');
   
   if (onProgress) onProgress(50, 'Descargando información desde SQL...');
-  const response = await apiFetch(`/api/master-cdo/load/${planId}`, undefined, [404]);
-  if (response.status === 404) {
-    return null; // Plan not found
-  }
-
-  if (onProgress) onProgress(90, 'Procesando datos recibidos...');
-  const data = await response.json();
+  const meta = await loadMasterCdoMetaFromCloud(planId);
+  if (!meta) return null; // Plan not found
+  // Si este navegador ya tiene esa versión (su fecha en la nube), no se vuelve a descargar
+  const url = `/api/master-cdo/load/${planId}`;
+  const data = meta.updatedAt ? await leerVersionNube('m3', meta.updatedAt, url) : await (await apiFetch(url)).json();
   
   if (onProgress) onProgress(100, '¡Descarga completa!');
   return data;
@@ -358,6 +357,7 @@ export async function parseMasterCdoFromExcel(
   if (onProgress) onProgress(10, 'Leyendo archivo Excel...');
   const arrayBuffer = await file.arrayBuffer();
   const data = new Uint8Array(arrayBuffer);
+  await cargarXlsx();
   const workbook = XLSX.read(data, { type: 'array' });
 
   if (onProgress) onProgress(30, 'Buscando hoja CDO...');
@@ -591,7 +591,7 @@ export async function parseMasterCdoFromExcel(
 /**
  * Exports current Master CDO to an Excel workbook (.xlsx)
  */
-export function exportMasterCdoToExcel(
+export async function exportMasterCdoToExcel(
   items: MasterCdoItem[],
   semanas: MasterCdoWeek[],
   fileName: string = 'Master_CDO_Avance_Semanal.xlsx'
@@ -629,14 +629,14 @@ export function exportMasterCdoToExcel(
     const venta = ventaDeFila(item);
 
     let sumCantEjecutada = 0;
-    const weeklyValues: number[] = [];
+    // Las semanas sin cantidad van vacías: con ceros son ~9 millones de celdas y la librería no puede escribir el archivo
+    const weeklyValues: (number | null)[] = [];
 
     semanas.forEach(sem => {
       const q = Number(item.cantidadesSemanales?.[sem.id]) || 0;
       const v = q * precio * step;
       sumCantEjecutada += q;
-      weeklyValues.push(q);
-      weeklyValues.push(Number(v.toFixed(2)));
+      weeklyValues.push(q || null, q ? Number(v.toFixed(2)) : null);
     });
 
     const avanceEconTotal = sumCantEjecutada * precio * step;
@@ -664,6 +664,7 @@ export function exportMasterCdoToExcel(
     aoaData.push(row);
   });
 
+  await cargarXlsx();
   const ws = XLSX.utils.aoa_to_sheet(aoaData);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'CDO');

@@ -1,5 +1,4 @@
 import { ReporteEstandar } from './ReporteEstandar';
-import { exportarReportePdf } from '../utils/exportReportePdf';
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Download, Sparkles, X, RefreshCw, Copy, Check, Clock, UserCheck, AlertTriangle, ShieldAlert, Calendar, BarChart2, LayoutGrid, Package, ChevronDown, ChevronUp } from 'lucide-react';
@@ -1197,7 +1196,7 @@ export const AIReportModal: React.FC<AIReportModalProps> = ({
       try {
         const fecha = new Date(report.updatedAt);
         const sello = isNaN(fecha.getTime()) ? '' : fecha.toISOString().slice(0, 10);
-        await exportarReportePdf(pdfRef.current, {
+        await (await import('../utils/exportReportePdf')).exportarReportePdf(pdfRef.current, {
           archivo: `Reporte_Inteligencia_${sello || 'trackerz'}.pdf`,
           titulo: 'Reporte de Inteligencia · Cronograma',
           subtitulo: `Fecha de corte: ${r.datos.fechaCorte} · Generado: ${isNaN(fecha.getTime()) ? '' : fecha.toLocaleDateString('es-ES')}`,

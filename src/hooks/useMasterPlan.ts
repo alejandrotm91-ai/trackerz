@@ -7,11 +7,10 @@ import { snapshotDeLibro } from '../utils/estadoEquiposDomain';
 import { guardarLocal, publicarEnNube } from '../utils/equiposVivo';
 import type { RawSnapshot } from '../types/estadoEquipos';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import * as XLSX from 'xlsx';
+import { XLSX, cargarXlsx } from '../utils/xlsxDiferido';
 import { Actividad, PlanillaItem, HijoP6 } from '../types';
 import { normalizeText, ctPf, isIgnoredFinishDate } from '../utils/helpers';
 import { loadLatestPlanFromCloud, savePlanToCloud } from '../utils/cloudSync';
-import { guardarCopiaPlan, leerCopiaPlan } from '../utils/localStorageBackup';
 import { parseWbsAndDescription, hasDirectoOrDSegment } from '../utils/masterCdoHierarchy';
 import { leerEnmiendasSabana } from '../utils/enmiendasSabana';
 import { columnasSabana } from '../utils/columnasSabana';
@@ -461,6 +460,10 @@ export function useMasterPlan(isLoggedIn = false) {
     setExpandedItems(new Set()); // Iniciar 100% colapsado
   }, [partidaSeleccionada]);
 
+  const avisarCuota = (err: unknown) => {
+    if (/quota|exhausted|limit|database/i.test(String(err))) setCloudQuotaExceeded(true);
+  };
+
   // Intentar cargar la última versión del plan desde la nube al iniciar la app
   useEffect(() => {
     if (!isLoggedIn) return;
@@ -514,10 +517,15 @@ export function useMasterPlan(isLoggedIn = false) {
           const fMeta = { 
             fileName: data.planMeta.fileName, 
             rowCount: data.planMeta.rowCount,
-            isCloud: true,
+            isCloud: !data.copia,
+            ...(data.copia ? { isBackup: true } : {}), // la nube no respondió: última versión guardada en este navegador
             updatedAt: data.planMeta.updatedAt
           };
           setFileData(fMeta);
+          if (data.copia) {
+            console.warn('La nube no respondió; se usa la última versión guardada en este navegador:', data.error);
+            avisarCuota(data.error);
+          }
 
           setCloudPlanData({
             actividades: recomputedActividades,
@@ -538,28 +546,8 @@ export function useMasterPlan(isLoggedIn = false) {
           setLoadingProgress(98);
           setLoadingPhase('Preparando la vista...');
           
-          // Copia en este navegador por si la nube no responde; solo si es un plan nuevo y con la pantalla ya dibujada
-          const copia = {
-            actividades: data.actividades,
-            planillaHojas: data.planillaHojas,
-            planillaPartidas: data.planillaPartidas,
-            planillaCDOvsS: data.planMeta.planillaCDOvsS || { F: {}, H: {} },
-            planillaTotales: data.planMeta.planillaTotales,
-            planillaEnmiendas: data.planMeta.planillaEnmiendas || [],
-            planillaTipRes: data.planMeta.planillaTipRes || [],
-            planillaInfo: data.planMeta.planillaInfo,
-            fileData: fMeta,
-            periodoSeleccionado: data.planMeta.periodoSeleccionado,
-            fechaCorteState: data.planMeta.fechaCorteState,
-            mapaColumnasMes: data.planMeta.mapaColumnasMes,
-            dataPlanificado: reconstructedPlan,
-            dataPlanificadoPG004: reconstructedPlanPG004,
-            hojaPG004: data.hojaPG004 || null
-          };
-          setTimeout(() => guardarCopiaPlan(copia, `${data.planMeta.updatedAt}|${data.planMeta.fileName}`), 5000);
-
           setLoadingProgress(100);
-          setLoadingPhase('¡Plan de control pre-cargado desde la nube!');
+          setLoadingPhase(data.copia ? '¡Copia guardada en este navegador cargada!' : '¡Plan de control pre-cargado desde la nube!');
           setTimeout(() => {
             setLoadingProgress(0);
             setLoadingPhase('');
@@ -570,104 +558,10 @@ export function useMasterPlan(isLoggedIn = false) {
           setLoadingPhase('');
         }
       } catch (err) {
-        console.warn('Error cargando plan desde la nube al iniciar, intentando copia de seguridad offline:', err);
-        const errStr = String(err);
-        if (errStr.toLowerCase().includes('quota') || errStr.toLowerCase().includes('exhausted') || errStr.toLowerCase().includes('limit') || errStr.toLowerCase().includes('database')) {
-          setCloudQuotaExceeded(true);
-        }
-        
-        // La copia de este navegador
-        const backup = await leerCopiaPlan();
-        if (backup) {
-          setLoadingProgress(20);
-          setLoadingPhase('Recuperando copia de seguridad local (offline)...');
-          await new Promise(resolve => setTimeout(resolve, 350));
-          
-          setLoadingProgress(55);
-          setLoadingPhase('Procesando datos del respaldo local...');
-          
-          const recomputedActividades = rebuildAggregatedDates(backup.actividades);
-          setActividades(recomputedActividades);
-          const computedLatestBackupPeriod = getLatestPeriodFromMap(backup.mapaColumnasMes);
-          if (computedLatestBackupPeriod) {
-            setPeriodoSeleccionado(computedLatestBackupPeriod);
-          } else {
-            setPeriodoSeleccionado(backup.periodoSeleccionado);
-          }
-          setFechaCorteState(new Date(backup.fechaCorteState));
-          setMapaColumnasMes(backup.mapaColumnasMes);
-          setPlanillaInfo(backup.planillaInfo);
-          setPlanillaHojas(backup.planillaHojas);
-          setPlanillaPartidas(backup.planillaPartidas);
-          setPlanillaTotales(backup.planillaTotales);
-          setPlanillaEnmiendas(backup.planillaEnmiendas || []);
-          setPlanillaTipRes(backup.planillaTipRes || []);
-          setPlanillaCDOvsS(backup.planillaCDOvsS || { F: {}, H: {} });
-          
-           const reconstructedPlan: Record<string, any> = {};
-           const reconstructedPlanPG004: Record<string, any> = {};
-           if (backup.dataPlanificado) {
-             Object.assign(reconstructedPlan, backup.dataPlanificado);
-           }
-           if (backup.dataPlanificadoPG004) {
-             Object.assign(reconstructedPlanPG004, backup.dataPlanificadoPG004);
-           }
-           
-           if (backup.actividades) {
-             backup.actividades.forEach((a: any) => {
-               if (a.activityId && a.planificadoPorFecha) {
-                 reconstructedPlan[a.activityId] = a.planificadoPorFecha;
-               }
-               if (a.activityId && a.planificadoPorFechaPG004) {
-                 reconstructedPlanPG004[a.activityId] = a.planificadoPorFechaPG004;
-               }
-             });
-           }
-           setDataPlanificado(reconstructedPlan);
-           setDataPlanificadoPG004(reconstructedPlanPG004);
-           setHojaPG004(backup.hojaPG004 || null);
-           
-           await new Promise(resolve => setTimeout(resolve, 350));
-           setLoadingProgress(80);
-           setLoadingPhase('Configurando interfaz con caché de contingencia local...');
-           
-           const fMeta = { 
-             fileName: backup.fileData.fileName, 
-             rowCount: backup.fileData.rowCount,
-             isCloud: false,
-             isBackup: true,
-             updatedAt: backup.fileData.updatedAt
-           };
-           setFileData(fMeta);
- 
-           setCloudPlanData({
-             actividades: recomputedActividades,
-             planillaHojas: backup.planillaHojas,
-             planillaPartidas: backup.planillaPartidas,
-             planillaCDOvsS: backup.planillaCDOvsS || { F: {}, H: {} },
-             planillaTotales: backup.planillaTotales,
-             planillaEnmiendas: backup.planillaEnmiendas || [],
-             planillaTipRes: backup.planillaTipRes || [],
-             planillaInfo: backup.planillaInfo,
-             fileData: fMeta,
-             dataPlanificado: reconstructedPlan,
-             dataPlanificadoPG004: reconstructedPlanPG004,
-             hojaPG004: backup.hojaPG004 || null
-           });
-          setSourceActive('cloud');
-          
-          await new Promise(resolve => setTimeout(resolve, 300));
-          
-          setLoadingProgress(100);
-          setLoadingPhase('¡Copia de seguridad local cargada correctamente!');
-          setTimeout(() => {
-            setLoadingProgress(0);
-            setLoadingPhase('');
-          }, 3500);
-        } else {
-          setLoadingProgress(0);
-          setLoadingPhase('');
-        }
+        console.warn('No se pudo cargar el plan de la nube y no hay copia en este navegador:', err);
+        avisarCuota(err);
+        setLoadingProgress(0);
+        setLoadingPhase('');
       }
     }
     loadInitialPlan();
@@ -836,8 +730,8 @@ export function useMasterPlan(isLoggedIn = false) {
   // Selector de base de Venta según el toggle
   const getVB = (i: any) => baseVenta === 'contrato' ? (i.ventaM || 0) : (i.venta || 0);
 
-  // Calcular valores reales de una partida/subpartida sumando sus items hoja
-  const calcularValoresReales = (item: any) => {
+  // Venta, plan y ejecutado de una partida con el período y la base de venta elegidos
+  const lectorPeriodo = () => {
     const filtrarPorPeriodo = periodoSeleccionado && periodoSeleccionado.anio !== 'TODOS';
     let anioFiltro: number | null = null, mesFiltro: number | null = null;
     if (filtrarPorPeriodo) {
@@ -873,6 +767,42 @@ export function useMasterPlan(isLoggedIn = false) {
       return suma;
     };
 
+    return { getPlanPeriodo, getEjecPeriodo };
+  };
+
+  // Totales de todos los niveles de la WBS en una sola pasada: cada partida que pasa los filtros suma en su ruta y en
+  // las de sus padres ('' = todo el proyecto). Se arman al pedir el primero y valen hasta que cambian los datos o un filtro.
+  const rutaWbs = (w: string) => (w || '').replace(/^p\d*\.?/, '');
+  const acumuladosPorNivel = useMemo(() => {
+    let niveles: Map<string, { venta: number; plan: number; ejec: number }> | null = null;
+    return () => {
+      if (niveles) return niveles;
+      niveles = new Map();
+      const { getPlanPeriodo, getEjecPeriodo } = lectorPeriodo();
+      for (const a of actividades) {
+        if (!a.esItemHoja) continue;
+        if (tipologiaSeleccionada && a.tipo !== tipologiaSeleccionada) continue;
+        if (componenteSeleccionado && (((a.componente || '').trim() || 'Sin Componente') !== componenteSeleccionado)) continue;
+        if (isRespFilterActive && !matchesRespFilter(a)) continue;
+        const venta = getVB(a), plan = getPlanPeriodo(a), ejec = getEjecPeriodo(a);
+        const sumar = (ruta: string) => {
+          const g = niveles!.get(ruta);
+          if (g) { g.venta += venta; g.plan += plan; g.ejec += ejec; } else niveles!.set(ruta, { venta, plan, ejec });
+        };
+        const ruta = rutaWbs(a.wbs);
+        sumar('');
+        if (!ruta) continue;
+        sumar(ruta);
+        for (let i = ruta.lastIndexOf('.'); i > 0; i = ruta.lastIndexOf('.', i - 1)) sumar(ruta.slice(0, i));
+      }
+      return niveles;
+    };
+  }, [actividades, tipologiaSeleccionada, componenteSeleccionado, filterResp, baseVenta, periodoSeleccionado, selectedPlanForGrid]);
+
+  // Calcular valores reales de una partida (los suyos) o de un nivel (la suma de sus partidas)
+  const calcularValoresReales = (item: any) => {
+    const { getPlanPeriodo, getEjecPeriodo } = lectorPeriodo();
+
     if (!item) {
       return { venta: 0, ventaPlan: 0, ventaEjecutada: 0, saldo: 0 };
     }
@@ -889,49 +819,12 @@ export function useMasterPlan(isLoggedIn = false) {
       };
     }
     
-    const cleanWbs = (w: string) => (w || '').replace(/^p\d*\.?/, '');
-    const partidaPath = cleanWbs(item.wbs || '');
-    
-    if (!partidaPath) {
-      let itemsHijos = actividades.filter(a => a.esItemHoja);
-      if (tipologiaSeleccionada) {
-        itemsHijos = itemsHijos.filter(a => a.tipo === tipologiaSeleccionada);
-      }
-      if (componenteSeleccionado) {
-        itemsHijos = itemsHijos.filter(a => ((a.componente || '').trim() || 'Sin Componente') === componenteSeleccionado);
-      }
-      if (isRespFilterActive) {
-        itemsHijos = itemsHijos.filter(a => matchesRespFilter(a));
-      }
-      const sumVenta = itemsHijos.reduce((sum, a) => sum + getVB(a), 0);
-      const sumPlan  = itemsHijos.reduce((sum, a) => sum + getPlanPeriodo(a), 0);
-      const sumEjec  = itemsHijos.reduce((sum, a) => sum + getEjecPeriodo(a), 0);
-      return {
-        venta: sumVenta,
-        ventaPlan: sumPlan,
-        ventaEjecutada: sumEjec,
-        saldo: sumEjec - sumPlan
-      };
-    }
-    
-    const itemsHijos = actividades.filter(a => {
-      if (!a.esItemHoja) return false;
-      if (tipologiaSeleccionada && a.tipo !== tipologiaSeleccionada) return false;
-      if (componenteSeleccionado && (((a.componente || '').trim() || 'Sin Componente') !== componenteSeleccionado)) return false;
-      if (isRespFilterActive && !matchesRespFilter(a)) return false;
-      
-      const itemPath = cleanWbs(a.wbs || '');
-      return itemPath === partidaPath || itemPath.startsWith(partidaPath + '.');
-    });
-    
-    const sumVenta = itemsHijos.reduce((sum, a) => sum + getVB(a), 0);
-    const sumPlan  = itemsHijos.reduce((sum, a) => sum + getPlanPeriodo(a), 0);
-    const sumEjec  = itemsHijos.reduce((sum, a) => sum + getEjecPeriodo(a), 0);
+    const g = acumuladosPorNivel().get(rutaWbs(item.wbs)) ?? { venta: 0, plan: 0, ejec: 0 };
     return {
-      venta: sumVenta,
-      ventaPlan: sumPlan,
-      ventaEjecutada: sumEjec,
-      saldo: sumEjec - sumPlan
+      venta: g.venta,
+      ventaPlan: g.plan,
+      ventaEjecutada: g.ejec,
+      saldo: g.ejec - g.plan
     };
   };
 
@@ -1891,6 +1784,7 @@ export function useMasterPlan(isLoggedIn = false) {
     try {
       await updateProgress(10, 'Parseando workbook Excel...');
       const data = new Uint8Array(arrayBuffer);
+      await cargarXlsx();
       const workbook = XLSX.read(data, { type: 'array' });
 
       // Estado de equipos de la pestaña Proceso, desde este mismo Master
@@ -3741,7 +3635,6 @@ export function useMasterPlan(isLoggedIn = false) {
 
               setLocalPlanData(backupData);
               setSourceActive('local');
-              guardarCopiaPlan(backupData);
             } catch (eCDO) {
               console.warn('CDO vs Sabana error:', eCDO);
             }
@@ -3889,7 +3782,7 @@ export function useMasterPlan(isLoggedIn = false) {
     URL.revokeObjectURL(url);
   };
 
-  const exportarVersionMeltOptimizada = () => {
+  const exportarVersionMeltOptimizada = async () => {
     // 1. Generate Metadata / Preliminary Calculations Sheet
     const totalActividades = actividades.length;
     const totalHojas = planillaHojas.length;
@@ -3996,6 +3889,7 @@ export function useMasterPlan(isLoggedIn = false) {
     }
 
     // Build the workbook using SheetJS
+    await cargarXlsx();
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(metaDashboard), "Resumen Optimización Carga");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(meltPlanificado), "Planificado Melt (Mensual)");

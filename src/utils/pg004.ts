@@ -7,7 +7,8 @@
  *
  * Se guarda compacta (`HojaPG004`) con el Master en la nube (sección `pg004` del plan) para la pestaña «pg-004» de M₃.
  */
-import * as XLSX from 'xlsx';
+import type { CellObject, WorkSheet } from 'xlsx';
+import { XLSX } from './xlsxDiferido';
 
 export interface FilaPG004 {
   /** p = proyecto, w = WBS, a = actividad */
@@ -58,7 +59,7 @@ const colIdx = (letras: string) => letras.toUpperCase().split('').reduce((a, ch)
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const numero = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : v == null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 
-export function leerHojaPG004(ws: XLSX.WorkSheet): HojaPG004 | null {
+export function leerHojaPG004(ws: WorkSheet): HojaPG004 | null {
   const filasXls: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true });
   const cab = filasXls[0] || [];
   const semanas: string[] = [];
@@ -71,7 +72,7 @@ export function leerHojaPG004(ws: XLSX.WorkSheet): HojaPG004 | null {
 
   // Rango de la columna G (p. ej. =SUM(I2:II2)); sin fórmula, todas las semanas
   let desde = 0, hasta = semanas.length - 1;
-  const fG = (ws['G2'] as XLSX.CellObject | undefined)?.f;
+  const fG = (ws['G2'] as CellObject | undefined)?.f;
   const mG = fG?.match(/SUM\(\s*\$?([A-Z]+)\$?\d+\s*:\s*\$?([A-Z]+)\$?\d+\s*\)/i);
   if (mG) {
     desde = Math.max(0, colIdx(mG[1]) - COL0);

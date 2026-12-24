@@ -658,7 +658,10 @@ export function MasterTab({
   };
 
   const handleExportExcel = () => {
-    exportMasterCdoToExcel(items, semanas, fileName);
+    exportMasterCdoToExcel(items, semanas, fileName).catch(e => {
+      console.error('Error al exportar M₃:', e);
+      alert(`No se pudo exportar el Excel: ${e?.message || e}`);
+    });
   };
 
   const handleUpdateItemQuantityFromXls = (itemId: string, weekId: string, qty: number) => {

@@ -5,7 +5,7 @@
  * los cambios propuestos (duraciones de la procura .D y del flete .E) como cambios sin guardar + F9.
  */
 import React from 'react';
-import * as XLSX from 'xlsx';
+import { XLSX, cargarXlsx } from '../../utils/xlsxDiferido';
 import { ChevronDown, ChevronRight, Download, Ship, Upload, X } from 'lucide-react';
 import type { ModeloP6 } from '../../utils/p6/modelo';
 import { calcularLlegadas, procuraSinMatriz, TEXTO_MOTIVO, type CambioLlegada, type FilaLlegada, type FilaSinMatriz, type TipoLlegada } from '../../utils/p6/llegadas';
@@ -116,7 +116,8 @@ export const DialogoLlegadas: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [res, tab]);
   const alternarSel = (fs: FilaLlegada[], marcar: boolean) => setQuitadas(q => { const n = new Set(q); fs.filter(f => f.cambios.length).forEach(f => (marcar ? n.delete(f.clave) : n.add(f.clave))); return n; });
-  const exportar = () => {
+  const exportar = async () => {
+    await cargarXlsx();
     if (!res) return;
     const url = URL.createObjectURL(new Blob([libro(res.filas, res.sinPareja, sinMatriz)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const a = document.createElement('a'); a.href = url; a.download = `Arrivals_vs_T3_${new Date().toISOString().slice(0, 10)}.xlsx`; a.click();

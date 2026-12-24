@@ -171,7 +171,7 @@ export const EXCEL_LEVEL_COLORS = [
   { bg: '#FDEEE8', fg: '#14212A', labelColor: '#C2410C', vContrato: '#14212A', vPlan: '#334155', vEjec: '#15803d', vSobre: '#b45309', borderColor: '#F4CBBB' }
 ];
 
-export const ControlSemanalTabla: React.FC<ControlSemanalTablaProps> = ({
+const ControlSemanalTablaBase: React.FC<ControlSemanalTablaProps> = ({
   actividades,
   dataPlanificadoPG004,
   baseVenta = 'venta',
@@ -775,7 +775,7 @@ export const ControlSemanalTabla: React.FC<ControlSemanalTablaProps> = ({
     return index;
   }, [dataPlanificadoPG004]);
 
-  const getItemWeekValues = React.useCallback((item: any) => {
+  const calcularItemWeekValues = React.useCallback((item: any) => {
     let vPlan = 0;
     let vEjec = 0;
 
@@ -877,6 +877,16 @@ export const ControlSemanalTabla: React.FC<ControlSemanalTablaProps> = ({
 
     return { vPlan, vEjec, vContrato, variacion, sobreEjecucion, rawVEjec };
   }, [isAllSelected, activeWeekSet, availableWeeks.length, dataPlanificadoPG004, planificadoPG004LowerIndex, modoEV, soloTablaYSemana]);
+
+  // Cada partida se calcula una vez por selección de semanas: los resúmenes, el orden y las filas usan el mismo valor
+  const getItemWeekValues = React.useMemo(() => {
+    const hechos = new Map<any, ReturnType<typeof calcularItemWeekValues>>();
+    return (item: any) => {
+      let v = hechos.get(item);
+      if (!v) { v = calcularItemWeekValues(item); hechos.set(item, v); }
+      return v;
+    };
+  }, [calcularItemWeekValues]);
 
   const getItemPrecio = React.useCallback((item: any): number => {
     if (item.precio && typeof item.precio === 'number' && item.precio > 0) {
@@ -1593,7 +1603,7 @@ export const ControlSemanalTabla: React.FC<ControlSemanalTablaProps> = ({
     );
   }, []);
 
-  const tot = React.useCallback((itemsArr: any[]) => {
+  const calcularTot = React.useCallback((itemsArr: any[]) => {
     let plan = 0;
     let ejec = 0;
     let contrato = 0;
@@ -1625,6 +1635,16 @@ export const ControlSemanalTabla: React.FC<ControlSemanalTablaProps> = ({
       maxBlFinish
     };
   }, [getItemWeekValues]);
+
+  // Los totales de un mismo grupo de partidas se piden al ordenar, al dibujar y al exportar: se suman una vez
+  const tot = React.useMemo(() => {
+    const hechos = new WeakMap<any[], ReturnType<typeof calcularTot>>();
+    return (itemsArr: any[]) => {
+      let t = hechos.get(itemsArr);
+      if (!t) { t = calcularTot(itemsArr); hechos.set(itemsArr, t); }
+      return t;
+    };
+  }, [calcularTot]);
 
   const getAccumulatedCheckSet = React.useCallback((itemsArr: any[]) => {
     let as = 0;
@@ -1754,8 +1774,10 @@ export const ControlSemanalTabla: React.FC<ControlSemanalTablaProps> = ({
 
   const compareHierarchy = React.useCallback((keyA: string, keyB: string, getItemsA: () => any[], getItemsB: () => any[]) => {
     let diff = 0;
-    const itemsA = getItemsA();
-    const itemsB = getItemsB();
+    // Por nombre no hacen falta las partidas de cada grupo ni sus totales
+    const porNombre = sortColumn === 'wbs' || sortColumn === 'descripcion';
+    const itemsA = porNombre ? [] : getItemsA();
+    const itemsB = porNombre ? [] : getItemsB();
     const totA = tot(itemsA);
     const totB = tot(itemsB);
 
@@ -5478,3 +5500,6 @@ export const ControlSemanalTabla: React.FC<ControlSemanalTablaProps> = ({
   </div>
   );
 };
+
+/** Solo se vuelve a dibujar si cambian sus datos (no en cada cambio de pestaña). */
+export const ControlSemanalTabla = React.memo(ControlSemanalTablaBase);

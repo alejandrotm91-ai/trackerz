@@ -11,7 +11,6 @@ import { CertificacionCard } from './CertificacionCard';
 import { MacWindow } from './MacWindow';
 import { PersonalTrendChart } from './PersonalTrendChart';
 import { usePersonalData } from '../hooks/usePersonalData';
-import { exportCaratulaToPdfA3 } from '../utils/exportCaratulaPdf';
 
 interface CaratulaTabProps {
   actividades: Actividad[];
@@ -187,7 +186,7 @@ const DialGauge: React.FC<{
   );
 };
 
-export const CaratulaTab: React.FC<CaratulaTabProps> = ({
+const CaratulaTabBase: React.FC<CaratulaTabProps> = ({
   actividades,
   esAdmin = false,
   stats,
@@ -584,7 +583,7 @@ export const CaratulaTab: React.FC<CaratulaTabProps> = ({
     if (isExportingPdf) return;
     try {
       setIsExportingPdf(true);
-      await exportCaratulaToPdfA3('caratula-container');
+      await (await import('../utils/exportCaratulaPdf')).exportCaratulaToPdfA3('caratula-container');
     } catch (err) {
       console.error('Error al exportar PDF:', err);
     } finally {
@@ -895,3 +894,6 @@ export const CaratulaTab: React.FC<CaratulaTabProps> = ({
     </div>
   );
 };
+
+/** Solo se vuelve a dibujar si cambian sus datos. */
+export const CaratulaTab = React.memo(CaratulaTabBase);

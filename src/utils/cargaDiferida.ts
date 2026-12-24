@@ -39,13 +39,13 @@ if (typeof window !== 'undefined') {
 }
 
 /** Muestra el error de una sección (en vez de dejar la app en blanco) con un botón para recargar. */
-export class LimiteDeError extends React.Component<{ nombre: string; children: React.ReactNode }, { error: Error | null }> {
+export class LimiteDeError extends React.Component<{ nombre: string; clase?: string; children: React.ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) { return { error }; }
   componentDidCatch(error: Error) { console.error(`Error en ${this.props.nombre}:`, error); }
   render() {
     if (!this.state.error) return this.props.children;
-    return React.createElement('div', { className: 'py-12 px-6 text-center text-sm text-[#5A6A74] space-y-3' },
+    return React.createElement('div', { className: `py-12 px-6 text-center text-sm text-[#5A6A74] space-y-3 ${this.props.clase || ''}` },
       React.createElement('p', { className: 'font-semibold text-[#14212A]' }, `No se pudo abrir ${this.props.nombre}.`),
       React.createElement('p', { className: 'text-xs font-mono break-all' }, this.state.error.message),
       React.createElement('button', {

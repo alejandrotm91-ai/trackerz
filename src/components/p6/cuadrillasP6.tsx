@@ -4,14 +4,10 @@
  */
 import React from 'react';
 import { X } from 'lucide-react';
-import { usePersonalVivo } from '../../utils/personalVivo';
-import { loadLatestPersonalPlanFromCloud } from '../../utils/cloudSync';
+import { cargarPersonalNube, usePersonalVivo } from '../../utils/personalVivo';
 import { cleanEmpresaName, standardizeFrente, standardizeActividad, clasificarTipoPersonal } from '../../utils/personalParser';
 import type { EstimacionCuadrilla, RegistroPersonal } from '../../utils/p6/cuadrillas';
 import { COMPOSICION, CUADRILLA_DISCIPLINA, DISCIPLINAS, FACTOR_LOCAL, type Disciplina } from '../../utils/p6/rendimientos';
-
-let cache: RegistroPersonal[] | null = null;
-let pedido: Promise<RegistroPersonal[]> | null = null;
 
 const normalizar = (rs: { fechaIso: string; empresa: string; frente: string; actividad: string; total: number }[]): RegistroPersonal[] =>
   rs.map(r => {
@@ -22,14 +18,13 @@ const normalizar = (rs: { fechaIso: string; empresa: string; frente: string; act
 /** Registros de la matriz de personal: los de la pestaña Personal si ya están, si no, de la nube. */
 export function useMatrizPersonal(activo: boolean): { registros: RegistroPersonal[] | null; cargando: boolean; origen: string } {
   const vivo = usePersonalVivo();
-  const [regs, setRegs] = React.useState<RegistroPersonal[] | null>(cache);
+  const [regs, setRegs] = React.useState<RegistroPersonal[] | null>(null);
   const [cargando, setCargando] = React.useState(false);
   const deVivo = React.useMemo(() => (vivo?.registros?.length ? normalizar(vivo.registros) : null), [vivo]);
   React.useEffect(() => {
     if (!activo || deVivo || regs) return;
     setCargando(true);
-    pedido ??= loadLatestPersonalPlanFromCloud().then(d => (cache = d ? normalizar(d.registros) : []));
-    pedido.then(r => setRegs(r)).catch(() => setRegs([])).finally(() => setCargando(false));
+    cargarPersonalNube().then(d => setRegs(d ? normalizar(d.registros) : [])).finally(() => setCargando(false));
   }, [activo, deVivo, regs]);
   return { registros: deVivo ?? regs, cargando, origen: deVivo ? (vivo?.fileName || 'Personal tab') : 'personnel matrix (cloud)' };
 }

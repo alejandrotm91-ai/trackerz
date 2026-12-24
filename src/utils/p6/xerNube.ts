@@ -3,6 +3,7 @@
  * El texto se comprime con gzip y se guarda en base64, en trozos de ~1 MB.
  */
 import { apiFetch } from '../api';
+import { leerPlanNube } from '../cacheNube';
 
 const TROZO = 1_000_000;
 
@@ -55,10 +56,8 @@ export async function guardarXerEnNube(texto: string, meta: Omit<MetaXer, 'guard
   return completa;
 }
 
+/** El XER vigente. T₃ y el visor de la pestaña Cronograma leen la misma copia: solo se descarga una vez por versión. */
 export async function leerXerDeNube(): Promise<{ texto: string; meta: MetaXer } | null> {
-  const r = await apiFetch('/api/cloud/p6/active', undefined, [404]);
-  if (r.status === 404) return null;
-  const { id, meta } = await r.json();
-  const trozos: string[] = await (await apiFetch(`/api/cloud/p6/${id}/xer`)).json();
-  return { texto: await descomprimir(trozos.join('')), meta };
+  const plan = await leerPlanNube('p6', () => ['xer']);
+  return plan ? { texto: await descomprimir(plan.partes.xer.join('')), meta: plan.meta } : null;
 }

@@ -63,3 +63,21 @@ export async function setIdbItems(valores: Record<string, unknown>): Promise<voi
     db.close();
   }
 }
+
+/** Borra las claves que empiezan por `prefijo` (y que cumplen `cuales`, si se indica). */
+export async function borrarIdbPrefijo(prefijo: string, cuales: (clave: string) => boolean = () => true): Promise<void> {
+  const db = await getDB();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.getAllKeys(IDBKeyRange.bound(prefijo, `${prefijo}\uffff`));
+      req.onsuccess = () => req.result.forEach(k => { if (cuales(String(k))) store.delete(k); });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}

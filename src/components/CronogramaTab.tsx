@@ -12,10 +12,10 @@ import { GanttTipologia } from './GanttTipologia';
 import { ControlSemanalTabla } from './ControlSemanalTabla';
 import { AnalisisProyectoCard } from './AnalisisProyectoCard';
 import { isIgnoredFinishDate } from '../utils/helpers';
-import { exportGanttToPdfA3 } from '../utils/exportGanttPdf';
 import { compareWbs, parseWbsAndDescription, DEFAULT_CHAPTER_DESCRIPTIONS, hasDirectoOrDSegment } from '../utils/masterCdoHierarchy';
 import { LEVEL_STYLES } from '../utils/nivelesJerarquia';
-const VisorGanttT3 = React.lazy(() => import('./VisorGanttT3'));
+import { lazyConRecarga } from '../utils/cargaDiferida';
+const VisorGanttT3 = lazyConRecarga(() => import('./VisorGanttT3'));
 import { hojasTarjetas, filtrarEstadoHolgura, filtrarTipo, etiquetaTarjetas } from '../utils/filtroTarjetasGantt';
 
 interface CronogramaTabProps {
@@ -622,7 +622,7 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
       setIsBlFinishFilterOpen(false);
       setIsGanttPAcDropdownOpen(false);
       setIsPythonMenuOpen(false);
-      await exportGanttToPdfA3('gantt-card-container');
+      await (await import('../utils/exportGanttPdf')).exportGanttToPdfA3('gantt-card-container');
     } catch (err) {
       console.error('Error al exportar GANTT a PDF:', err);
     } finally {
@@ -889,69 +889,30 @@ export const CronogramaTab: React.FC<CronogramaTabProps> = ({
 
     const cleanWbs = (w: string) => (w || '').replace(/^p\d*\.?/, '');
 
-    // 1. Map clean-to-original for fast closest parent finding
-    const nonLeavesCleaned = nonLeaves.map(p => ({
-      original: p,
-      clean: cleanWbs(p.wbs)
-    }));
-
-    // 2. Group sub-partidas by closest parent WBS using cleaned values to prevent prefix mismatches
-    nonLeaves.forEach(a => {
-      const childClean = cleanWbs(a.wbs);
-      if (!childClean) return;
-
-      let bestParent: any = null;
-      let bestParentCleanLength = -1;
-
-      nonLeavesCleaned.forEach(parentObj => {
-        const parentClean = parentObj.clean;
-        // The parent must be strictly shorter than the child to be a parent,
-        // and the child must start with the parent's clean path followed by a dot.
-        if (parentClean.length < childClean.length && childClean.startsWith(parentClean + '.')) {
-          if (parentClean.length > bestParentCleanLength) {
-            bestParentCleanLength = parentClean.length;
-            bestParent = parentObj.original;
-          }
-        }
-      });
-
-      if (bestParent) {
-        const pWbs = bestParent.wbs;
-        if (!subPartidasByParentWbs.has(pWbs)) {
-          subPartidasByParentWbs.set(pWbs, []);
-        }
-        subPartidasByParentWbs.get(pWbs)!.push(a);
-      }
+    // El padre de cada fila es el nivel existente con la ruta más larga que la contiene
+    const nivelPorRuta = new Map<string, any>();
+    nonLeaves.forEach(p => {
+      const ruta = cleanWbs(p.wbs);
+      if (!nivelPorRuta.has(ruta)) nivelPorRuta.set(ruta, p);
     });
-
-    // 3. Find closest parent for each leaf activity
-    actividades.forEach(a => {
-      if (a.esItemHoja) {
-        const leafClean = cleanWbs(a.wbs);
-        if (!leafClean) return;
-
-        let bestParent: any = null;
-        let bestParentCleanLength = -1;
-
-        nonLeavesCleaned.forEach(parentObj => {
-          const parentClean = parentObj.clean;
-          const isParent = leafClean === parentClean || leafClean.startsWith(parentClean + '.');
-          if (isParent) {
-            if (parentClean.length > bestParentCleanLength) {
-              bestParentCleanLength = parentClean.length;
-              bestParent = parentObj.original;
-            }
-          }
-        });
-
-        if (bestParent) {
-          const pWbs = bestParent.wbs;
-          if (!leavesByParentWbs.has(pWbs)) {
-            leavesByParentWbs.set(pWbs, []);
-          }
-          leavesByParentWbs.get(pWbs)!.push(a);
-        }
+    const padreDe = (ruta: string) => {
+      for (let i = ruta.lastIndexOf('.'); i >= 0; i = i > 0 ? ruta.lastIndexOf('.', i - 1) : -1) {
+        const p = nivelPorRuta.get(ruta.slice(0, i));
+        if (p) return p;
       }
+      return null;
+    };
+    const colgar = (mapa: Map<string, any[]>, padre: any, a: any) => {
+      const lista = mapa.get(padre.wbs);
+      if (lista) lista.push(a); else mapa.set(padre.wbs, [a]);
+    };
+
+    actividades.forEach(a => {
+      const ruta = cleanWbs(a.wbs);
+      if (!ruta) return;
+      // Una partida puede tener la misma WBS que su nivel; un nivel, solo cuelga de uno superior
+      const padre = (a.esItemHoja && nivelPorRuta.get(ruta)) || padreDe(ruta);
+      if (padre) colgar(a.esItemHoja ? leavesByParentWbs : subPartidasByParentWbs, padre, a);
     });
 
     const calculatedMinNivel = nonLeaves.length > 0 ? Math.min(...nonLeaves.map(a => a.nivel)) : 1;

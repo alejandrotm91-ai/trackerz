@@ -8,7 +8,7 @@
  * Toma las filas del Master en vivo: lo que se edita en la pestaña Master se ve aquí.
  */
 import React from 'react';
-import * as XLSX from 'xlsx';
+import { XLSX, cargarXlsx } from '../utils/xlsxDiferido';
 import { ChevronDown, ChevronRight, Download, Search } from 'lucide-react';
 import { ctTipoCfg } from '../utils/helpers';
 import { NIVELES_TABLA as NIVELES } from '../utils/nivelesJerarquia';
@@ -383,8 +383,9 @@ export const CdoVsPlanillaTab: React.FC<CdoVsPlanillaTabProps> = ({ hojas, grupo
     setOrden(o => (o.col === col ? { col, dir: (o.dir * -1) as 1 | -1 } : { col, dir: col === 'cod' || col === 'desc' ? 1 : -1 }));
 
   // ── Exportar a Excel (una fila por partida, como la hoja e.14) ──
-  const exportar = () => {
+  const exportar = async () => {
     if (!resultado) return;
+    await cargarXlsx();
     const filasX = unirPorPartida(resultado.leaves).filter(l => coincideBusqueda(l) && pasaEstado(l) && (!filtroTipo || claveTipo(l.tipo || '') === filtroTipo));
     const datos = ordenar(filasX).map(l => {
       const p = calcularDeltas(l, 'presupuesto');

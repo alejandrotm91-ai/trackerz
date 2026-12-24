@@ -6,7 +6,7 @@
  * exportan a Primavera.
  */
 import React from 'react';
-import * as XLSX from 'xlsx';
+import { XLSX, cargarXlsx } from '../../utils/xlsxDiferido';
 import { ChevronDown, ChevronRight, Download, Scissors, X } from 'lucide-react';
 import type { Actividad } from '../../types';
 import type { ModeloP6 } from '../../utils/p6/modelo';
@@ -149,7 +149,8 @@ export const DialogoCorte: React.FC<{
     for (const a of master) for (const k of Object.keys((a as unknown as { certificacionesPorFecha?: Record<string, number> }).certificacionesPorFecha || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && (!s || k < s)) s = k;
     return s;
   }, [master]);
-  const exportar = () => {
+  const exportar = async () => {
+    await cargarXlsx();
     const mmyy = fechaDatos ? `${fechaDatos.slice(5, 7)}${fechaDatos.slice(2, 4)}` : '';
     const nombre = `${/^p\d{4}$/i.test(proyecto) ? proyecto : `p${mmyy}`}_NotStarted_con_ejecucion.xlsx`;
     const datos = libroCorte(corte.iniciar, corte.cerrar, semana0, estVisibles);

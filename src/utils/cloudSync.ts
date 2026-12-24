@@ -10,6 +10,7 @@ import type { ReporteIA } from '../types/reporteIA';
 
 import { Actividad, PlanillaItem } from '../types';
 import { apiFetch } from './api';
+import { leerPlanNube } from './cacheNube';
 import type { HojaPG004 } from './pg004';
 
 const MAX_CHUNK_CHARS = 700_000; // ~1,4 MB en el peor caso; D1 acepta filas de hasta 2 MB
@@ -71,17 +72,6 @@ async function commitPlan(kind: Kind, planId: string, meta: any) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(meta),
   });
-}
-
-async function getActivePlan(kind: Kind): Promise<{ id: string; meta: any } | null> {
-  const res = await apiFetch(`/api/cloud/${kind}/active`, undefined, [404]);
-  if (res.status === 404) return null;
-  return res.json();
-}
-
-async function getSection(kind: Kind, planId: string, section: string): Promise<any[]> {
-  const res = await apiFetch(`/api/cloud/${kind}/${planId}/${section}`);
-  return res.json();
 }
 
 // Quita campos auxiliares pesados que la app reconstruye al cargar.
@@ -226,7 +216,7 @@ export async function savePlanToCloud(
 }
 
 /**
- * Carga el Master Plan vigente desde la nube.
+ * Carga el Master Plan vigente desde la nube (o de este navegador, si ya tiene esa versión; `copia`: la nube no respondió).
  */
 export async function loadLatestPlanFromCloud(
   onProgress?: ProgressFn
@@ -236,15 +226,20 @@ export async function loadLatestPlanFromCloud(
   planillaHojas: PlanillaItem[];
   planillaPartidas: PlanillaItem[];
   hojaPG004: HojaPG004 | null;
+  copia: boolean;
+  error?: unknown;
 } | null> {
   onProgress?.(15, 'Buscando el último Master Plan en la nube...');
-  const active = await getActivePlan('master');
-  if (!active) return null;
-  const planId = active.id;
-  const planMeta = active.meta;
-
-  onProgress?.(30, 'Descargando actividades del cronograma...');
-  const actividades: Actividad[] = (await getSection('master', planId, 'actividades')).flat();
+  const conPg004 = (meta: any) => !!meta.pg004?.semanas?.length; // si el Master se publicó con esa hoja
+  const plan = await leerPlanNube(
+    'master',
+    meta => ['actividades', 'planillaHojas', 'planillaPartidas', ...(conPg004(meta) ? ['pg004'] : [])],
+    { conCopia: true, onVigente: () => onProgress?.(30, 'Descargando cronograma y certificación...') }
+  );
+  if (!plan) return null;
+  const planMeta = plan.meta;
+  onProgress?.(72, 'Preparando datos...');
+  const actividades: Actividad[] = plan.partes.actividades.flat();
 
   // Ordenar por fila original del Excel
   actividades.sort((a, b) => {
@@ -252,8 +247,6 @@ export async function loadLatestPlanFromCloud(
     const idxB = parseInt(b.id.replace('row_', ''), 10) || 0;
     return idxA - idxB;
   });
-
-  onProgress?.(50, 'Descargando hojas de certificación...');
 
   // Re-hydrate dates from string format into JS Date objects, and restore compressed/falsy properties
   actividades.forEach(a => {
@@ -333,7 +326,7 @@ export async function loadLatestPlanFromCloud(
     a.p6Status = a.p6Status ?? '';
   });
 
-  const planillaHojas: PlanillaItem[] = (await getSection('master', planId, 'planillaHojas')).flat();
+  const planillaHojas: PlanillaItem[] = plan.partes.planillaHojas.flat();
   planillaHojas.sort((a, b) => {
     const idxA = parseInt(a.id.replace('p', ''), 10) || 0;
     const idxB = parseInt(b.id.replace('p', ''), 10) || 0;
@@ -356,8 +349,7 @@ export async function loadLatestPlanFromCloud(
     h.excE6 = h.excE6 ?? 0;
   });
 
-  onProgress?.(68, 'Descargando partidas de certificación...');
-  const planillaPartidas: PlanillaItem[] = (await getSection('master', planId, 'planillaPartidas')).flat();
+  const planillaPartidas: PlanillaItem[] = plan.partes.planillaPartidas.flat();
   planillaPartidas.sort((a, b) => {
     const idxA = parseInt(a.id.replace('p', ''), 10) || 0;
     const idxB = parseInt(b.id.replace('p', ''), 10) || 0;
@@ -383,15 +375,12 @@ export async function loadLatestPlanFromCloud(
   // La comparación CDO vs Planilla se calcula en el navegador desde el Master y la Planilla.
   if (!planMeta.planillaCDOvsS) planMeta.planillaCDOvsS = { desalineados: [] };
 
-  // Hoja pg-004 (si el Master se publicó con ella)
-  let hojaPG004: HojaPG004 | null = null;
-  if (planMeta.pg004?.semanas?.length) {
-    onProgress?.(72, 'Descargando hoja pg-004...');
-    const filas = (await getSection('master', planId, 'pg004')).flat();
-    if (filas.length) hojaPG004 = { semanas: planMeta.pg004.semanas, desde: planMeta.pg004.desde, hasta: planMeta.pg004.hasta, filas };
-  }
+  const filas = (plan.partes.pg004 || []).flat();
+  const hojaPG004: HojaPG004 | null = conPg004(planMeta) && filas.length
+    ? { semanas: planMeta.pg004.semanas, desde: planMeta.pg004.desde, hasta: planMeta.pg004.hasta, filas }
+    : null;
 
-  return { planMeta, actividades, planillaHojas, planillaPartidas, hojaPG004 };
+  return { planMeta, actividades, planillaHojas, planillaPartidas, hojaPG004, copia: plan.copia, error: plan.error };
 }
 
 export interface AIReportData {
@@ -510,31 +499,11 @@ export async function savePersonalPlanToCloud(
 }
 
 /**
- * Carga la matriz de personal vigente desde la nube.
+ * Carga la matriz de personal vigente desde la nube. En la app se usa a través de `cargarPersonalNube` (personalVivo.ts),
+ * que la comparte entre Personal, Resumen y T₃.
  */
-export async function loadLatestPersonalPlanFromCloud(
-  onProgress?: ProgressFn
-): Promise<{ planMeta: any; registros: any[] } | null> {
-  onProgress?.(15, 'Buscando datos de personal en la nube...');
-  let active: { id: string; meta: any } | null;
-  try {
-    active = await getActivePlan('personal');
-  } catch (error) {
-    console.warn('No se pudo consultar la matriz de personal en la nube:', error);
-    return null;
-  }
-  if (!active) return null;
-
-  onProgress?.(40, 'Descargando registros de personal...');
-  let registros: any[];
-  try {
-    registros = (await getSection('personal', active.id, 'chunks')).flat();
-  } catch (error) {
-    console.warn('Error descargando registros de personal:', error);
-    return null;
-  }
-  if (registros.length === 0) return null;
-
-  onProgress?.(100, 'Datos de personal listos');
-  return { planMeta: active.meta, registros };
+export async function loadLatestPersonalPlanFromCloud(): Promise<{ planMeta: any; registros: any[] } | null> {
+  const plan = await leerPlanNube('personal', () => ['chunks']);
+  const registros = plan?.partes.chunks.flat() || [];
+  return plan && registros.length ? { planMeta: plan.meta, registros } : null;
 }

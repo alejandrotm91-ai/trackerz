@@ -10,7 +10,6 @@ import type { Actividad } from '../types';
 import type { ReportePeriodoGuardado } from '../types/reportePeriodo';
 import { construirDatosPeriodo, datosParaIA, fechaCorta, semanasDisponibles, textoPeriodo, ultimaSemanaEjecutada } from '../utils/reportePeriodo';
 import { apiFetch, ApiError } from '../utils/api';
-import { exportarReportePdf } from '../utils/exportReportePdf';
 import { ReportePeriodo } from './ReportePeriodo';
 import { ClaveAdminDialog } from './ClaveAdminDialog';
 
@@ -118,7 +117,7 @@ export const ReportePeriodoModal: React.FC<Props> = ({ isOpen, onClose, activida
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       if (cancelado || !pdfRef.current) return;
       try {
-        await exportarReportePdf(pdfRef.current, {
+        await (await import('../utils/exportReportePdf')).exportarReportePdf(pdfRef.current, {
           archivo: `Avance_Obra_${datos.desde}_a_${datos.hasta}.pdf`,
           titulo: 'Reporte de avance de obra por período',
           subtitulo: `${textoPeriodo(datos.desde, datos.hasta, datos.semanas.length).replace(" → ", " a ")}${guardado ? ` · Generado: ${new Date(guardado.generadoEn).toLocaleDateString('es-ES')}` : ''}`,

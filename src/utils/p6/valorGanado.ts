@@ -185,11 +185,15 @@ export function actualizarValorGanado(m: ModeloP6, log: Cambio[] = []): { cambio
   // «Schedule Variance Calc.» = EV − PV (con «17.Planned Value»), con la misma regla: no se crean ceros nuevos
   const svUdf = udfPorEtiqueta(m, ETIQUETA_SV), pvUdf = udfPvId(m);
   if (svUdf && pvUdf) {
-    const pv = valoresNumUdf(m, pvUdf), svAntes = valoresNumUdf(m, svUdf);
+    // Se leen del mismo índice (sin volver a recorrer UDFVALUE)
+    const guardado = (id: string, campo: string): number | undefined => {
+      const fila = valores && idx.get(`${id}|${campo}`);
+      return fila ? Number(celda(valores, fila, 'udf_number')) || 0 : undefined;
+    };
     t.filas.forEach((f, i) => {
       const id = celda(t, f, 'task_id');
-      const sv = r2((ev.get(id) ?? 0) - (pv.get(id) ?? 0));
-      const antes = svAntes.get(id);
+      const sv = r2((ev.get(id) ?? 0) - (guardado(id, pvUdf) ?? 0));
+      const antes = guardado(id, svUdf);
       if (antes == null ? Math.abs(sv) < 0.005 : Math.abs(antes - sv) < 0.005) return;
       if (ponerUdf(m, i, svUdf, sv.toFixed(2), log, idx) == null) cambios++;
     });

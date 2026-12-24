@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { claveSinMayusculas } from '../utils/helpers';
 import React, { useMemo, useState } from 'react';
 import { Actividad } from '../types';
 import { GraficoCantidadesProgramadasScap } from './GraficoCantidadesProgramadasScap';
@@ -811,7 +812,7 @@ export const AnalisisProyectoCard: React.FC<AnalisisProyectoCardProps> = ({
         } else if (dataPlanificadoPG004[actIdUpper]) {
           actPlanPG004 = dataPlanificadoPG004[actIdUpper];
         } else {
-          const foundKey = Object.keys(dataPlanificadoPG004).find(k => k.trim().toUpperCase() === actIdUpper);
+          const foundKey = claveSinMayusculas(dataPlanificadoPG004, actIdUpper);
           if (foundKey) {
             actPlanPG004 = dataPlanificadoPG004[foundKey];
           }

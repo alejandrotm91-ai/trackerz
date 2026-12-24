@@ -1,3 +1,4 @@
+import { claveSinMayusculas } from '../utils/helpers';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   ResponsiveContainer,
@@ -475,7 +476,7 @@ export const GraficoCantidadesProgramadasScap: React.FC<GraficoCantidadesProgram
         } else if (dataPlanificadoPG004[actIdUpper]) {
           actPlanPG004 = dataPlanificadoPG004[actIdUpper];
         } else {
-          const foundKey = Object.keys(dataPlanificadoPG004).find(k => k.trim().toUpperCase() === actIdUpper);
+          const foundKey = claveSinMayusculas(dataPlanificadoPG004, actIdUpper);
           if (foundKey) {
             actPlanPG004 = dataPlanificadoPG004[foundKey];
           }

@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import * as XLSX from 'xlsx';
+import type { WorkBook } from 'xlsx';
+import { XLSX } from './xlsxDiferido';
 import { PersonalRegistro, TipoPersonal, PersonalResumenEmpresa } from '../types/personal';
 
 const MESES_ES: Record<string, number> = {
@@ -396,7 +397,7 @@ export function parsePersonalCsv(csvContent: string, defaultUbicacion = 'Merinos
 /**
  * Parsea un libro Excel XLSX con múltiples hojas (e.g. 'merinos', 'progreso', etc.) o una única hoja.
  */
-export function parsePersonalWorkbook(workbook: XLSX.WorkBook): PersonalRegistro[] {
+export function parsePersonalWorkbook(workbook: WorkBook): PersonalRegistro[] {
   const allRegistros: PersonalRegistro[] = [];
 
   const cleanColName = (cell: any): string => {

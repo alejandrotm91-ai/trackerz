@@ -165,3 +165,19 @@ export function agruparTipologias(filas: any[] | undefined): any[] {
   if (total) out.push(total);
   return out;
 }
+
+const indicesMayus = new WeakMap<object, Map<string, string>>();
+
+/** Clave de `dic` que coincide con `mayus` sin distinguir mayúsculas ni espacios (la primera), con un índice por diccionario. */
+export function claveSinMayusculas(dic: Record<string, unknown>, mayus: string): string | undefined {
+  let idx = indicesMayus.get(dic);
+  if (!idx) {
+    idx = new Map();
+    for (const k of Object.keys(dic)) {
+      const m = k.trim().toUpperCase();
+      if (!idx.has(m)) idx.set(m, k);
+    }
+    indicesMayus.set(dic, idx);
+  }
+  return idx.get(mayus);
+}

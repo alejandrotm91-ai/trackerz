@@ -5,14 +5,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { PersonalRegistro } from '../types/personal';
-import {
-  clasificarTipoPersonal,
-  cleanEmpresaName,
-  standardizeFrente,
-  standardizeActividad
-} from '../utils/personalParser';
-import { loadLatestPersonalPlanFromCloud } from '../utils/cloudSync';
-import { usePersonalVivo } from '../utils/personalVivo';
+import { cargarPersonalNube, normalizarPersonal, usePersonalVivo } from '../utils/personalVivo';
 
 export function usePersonalData() {
   const [registros, setRegistros] = useState<PersonalRegistro[]>([]);
@@ -22,43 +15,14 @@ export function usePersonalData() {
 
   useEffect(() => {
     let isMounted = true;
-    async function loadData() {
-      setIsLoading(true);
-      try {
-        const cloudData = await loadLatestPersonalPlanFromCloud();
-        if (!isMounted) return;
-
-        if (cloudData && cloudData.registros && cloudData.registros.length > 0) {
-          const hydrated = cloudData.registros.map(r => ({
-            ...r,
-            fechaDate: r.fechaIso ? new Date(`${r.fechaIso}T00:00:00`) : undefined
-          }));
-          setRegistros(hydrated);
-          setCurrentFileName(cloudData.planMeta?.fileName || 'Matriz_Personal_Nube.xlsx');
-          setIsCloudLoaded(true);
-        } else {
-          setRegistros([]);
-          setCurrentFileName('');
-          setIsCloudLoaded(false);
-        }
-      } catch (err) {
-        console.warn('Could not load remote personal plan, no hay datos de personal:', err);
-        if (isMounted) {
-          setRegistros([]);
-          setCurrentFileName('');
-          setIsCloudLoaded(false);
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    loadData();
-    return () => {
-      isMounted = false;
-    };
+    cargarPersonalNube().then(nube => {
+      if (!isMounted) return;
+      setRegistros(nube?.registros || []);
+      setCurrentFileName(nube?.fileName || '');
+      setIsCloudLoaded(!!nube);
+      setIsLoading(false);
+    });
+    return () => { isMounted = false; };
   }, []);
 
   // Si la pestaña Personal ya tiene datos (nube o Excel nuevo), se usan esos: así el Resumen
@@ -66,29 +30,7 @@ export function usePersonalData() {
   const vivo = usePersonalVivo();
   const fuente = vivo ? vivo.registros : registros;
 
-  const normalizedRegistros = useMemo(() => {
-    return fuente.map(r => {
-      const empresaEstandarizada = cleanEmpresaName(r.empresa);
-      const frenteEstandarizado = standardizeFrente(r.frente);
-      const actividadEstandarizada = standardizeActividad(r.actividad);
-      const tipoCalculado = clasificarTipoPersonal(frenteEstandarizado, empresaEstandarizada, actividadEstandarizada);
-      if (
-        r.empresa !== empresaEstandarizada ||
-        r.frente !== frenteEstandarizado ||
-        r.actividad !== actividadEstandarizada ||
-        r.tipo !== tipoCalculado
-      ) {
-        return {
-          ...r,
-          empresa: empresaEstandarizada,
-          frente: frenteEstandarizado,
-          actividad: actividadEstandarizada,
-          tipo: tipoCalculado
-        };
-      }
-      return r;
-    });
-  }, [fuente]);
+  const normalizedRegistros = useMemo(() => normalizarPersonal(fuente), [fuente]);
 
   const availableMeses: [string, string][] = useMemo(() => {
     const map = new Map<string, string>();

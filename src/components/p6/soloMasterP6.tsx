@@ -4,7 +4,7 @@
  * el Actual Cost = Venta Ex y los campos de usuario del Master. El admin los crea como cambios sin guardar + F9.
  */
 import React from 'react';
-import * as XLSX from 'xlsx';
+import { XLSX, cargarXlsx } from '../../utils/xlsxDiferido';
 import { ChevronDown, ChevronRight, Download, FilePlus2, X } from 'lucide-react';
 import type { Actividad } from '../../types';
 import type { ModeloP6 } from '../../utils/p6/modelo';
@@ -58,7 +58,8 @@ export const DialogoSoloMaster: React.FC<{
   };
   const alternarUna = (f: FilaSoloMaster) => alternarSel([f], !marcada(f));
   const total = (l: FilaSoloMaster[]) => l.reduce((s, f) => s + f.ventaEx, 0);
-  const exportar = () => {
+  const exportar = async () => {
+    await cargarXlsx();
     const url = URL.createObjectURL(new Blob([libro(res.crear, res.sinEjecucion)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const a = document.createElement('a'); a.href = url; a.download = `M3_only_${new Date().toISOString().slice(0, 10)}.xlsx`; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);

@@ -7,19 +7,11 @@ import { Marca3 } from './components/Marca3';
 import React from 'react';
 import { Upload, ChevronRight, ChevronDown, Building2, Download, Search, Filter, Lock, Unlock, User, FileSpreadsheet, AlertCircle, AlertTriangle, Check, Copy, Eye, EyeOff, Sparkles, Brain, RefreshCw, Globe, Server, FileText, ChevronsUpDown, ChevronsDownUp, Layers, X, CalendarRange } from 'lucide-react';
 import { useMasterPlan } from './hooks/useMasterPlan';
-import { CronogramaTab } from './components/CronogramaTab';
-import { PlanillaTab } from './components/PlanillaTab';
 import { LEVEL_STYLES } from './utils/nivelesJerarquia';
 import { agruparTipologias } from './utils/helpers';
 import { ComponenteResumen } from './components/ComponenteResumen';
 import { ResumenFinanciero } from './components/ResumenFinanciero';
 import { CaratulaTab } from './components/CaratulaTab';
-import { PersonalTab } from './components/PersonalTab';
-import { ProcesoTab } from './components/ProcesoTab';
-import { MasterTab } from './components/MasterTab';
-import { AIReportModal } from './components/AIReportModal';
-import { ReportePeriodoModal } from './components/ReportePeriodoModal';
-import { CronogramaP6 } from './components/p6/CronogramaP6';
 import { lazyConRecarga, LimiteDeError } from './utils/cargaDiferida';
 import { LogoHoja } from './components/LogoHoja';
 import { LogoIngreso } from './components/LogoIngreso';
@@ -30,6 +22,41 @@ import { reporteATexto } from './utils/reporteTexto';
 import type { ReporteIA } from './types/reporteIA';
 import { saveAIReportToCloud, loadAIReportFromCloud, AIReportData } from './utils/cloudSync';
 import { apiFetch } from './utils/api';
+import { TabViva } from './components/TabViva';
+import { borrarCacheNube } from './utils/cacheNube';
+import { olvidarPersonal } from './utils/personalVivo';
+
+// Cada pestaña es un archivo aparte: al entrar solo se descarga el Resumen y, con la pantalla ya dibujada, se van
+// trayendo las demás para que abran sin espera (T₃ solo para el admin). Los reportes, al abrirlos.
+const importar = {
+  cronograma: () => import('./components/CronogramaTab').then(m => ({ default: m.CronogramaTab })),
+  planilla: () => import('./components/PlanillaTab').then(m => ({ default: m.PlanillaTab })),
+  personal: () => import('./components/PersonalTab').then(m => ({ default: m.PersonalTab })),
+  proceso: () => import('./components/ProcesoTab').then(m => ({ default: m.ProcesoTab })),
+  master: () => import('./components/MasterTab').then(m => ({ default: m.MasterTab })),
+  p6: () => import('./components/p6/CronogramaP6').then(m => ({ default: m.CronogramaP6 })),
+};
+const CronogramaTab = lazyConRecarga(importar.cronograma);
+const PlanillaTab = lazyConRecarga(importar.planilla);
+const PersonalTab = lazyConRecarga(importar.personal);
+const ProcesoTab = lazyConRecarga(importar.proceso);
+const MasterTab = lazyConRecarga(importar.master);
+const CronogramaP6 = lazyConRecarga(importar.p6);
+const AIReportModal = lazyConRecarga(() => import('./components/AIReportModal').then(m => ({ default: m.AIReportModal })));
+const ReportePeriodoModal = lazyConRecarga(() => import('./components/ReportePeriodoModal').then(m => ({ default: m.ReportePeriodoModal })));
+
+/** Trae las pestañas de una en una, cuando el navegador está libre. */
+function precargarPestanas(conT3: boolean): () => void {
+  const lista = [importar.cronograma, () => import('./components/VisorGanttT3'), importar.planilla, importar.personal, importar.proceso, importar.master, ...(conT3 ? [importar.p6] : [])];
+  let parar = false;
+  const libre = (f: () => void) => { if (window.requestIdleCallback) window.requestIdleCallback(f, { timeout: 3000 }); else setTimeout(f, 200); };
+  const siguiente = (i: number) => {
+    if (parar || i >= lista.length) return;
+    libre(() => { if (!parar) lista[i]().then(() => siguiente(i + 1), () => { /* se vuelve a intentar al abrir la pestaña */ }); });
+  };
+  const t = window.setTimeout(() => siguiente(0), 1500);
+  return () => { parar = true; window.clearTimeout(t); };
+}
 
 export default function App() {
   const [isLoggedIn, setIsLoggedIn] = React.useState(false);
@@ -106,6 +133,16 @@ export default function App() {
       });
     }
   }, [pc.activeTab]);
+
+  const planCargado = pc.actividades.length > 0;
+  React.useEffect(() => {
+    if (isLoggedIn && planCargado) return precargarPestanas(isAdmin);
+  }, [isLoggedIn, planCargado, isAdmin]);
+
+  // Los reportes se montan la primera vez que se abren y quedan montados
+  const reportesAbiertos = React.useRef({ ia: false, periodo: false });
+  if (showAIReportModal) reportesAbiertos.current.ia = true;
+  if (showReportePeriodo) reportesAbiertos.current.periodo = true;
 
   // State for Avance Partidas Modal & Buscador WBS
   const [showAvancePartidasModal, setShowAvancePartidasModal] = React.useState(false);
@@ -881,6 +918,8 @@ export default function App() {
 
   const handleLogout = async () => {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+    borrarCacheNube(); // lo descargado de la nube no queda en este navegador
+    olvidarPersonal();
     setIsLoggedIn(false);
     setRole(null);
     setIsAdminUnlocked(false);
@@ -1944,7 +1983,7 @@ export default function App() {
         {/* ACTIVE TAB ROUTING (KEEP-ALIVE CACHING FOR ZERO-LAG TAB SWITCHING) */}
         <div id="active-tab-container" className="space-y-6">
           {visitedTabs.has('caratula') && (
-            <div id="tab-resumen-wrapper" className="ht-theme" style={{ display: pc.activeTab === 'caratula' ? 'block' : 'none' }}>
+            <TabViva id="tab-resumen-wrapper" nombre="Resumen" activa={pc.activeTab === 'caratula'}>
               <CaratulaTab
                 esAdmin={isAdmin}
                 actividades={pc.actividades}
@@ -1960,19 +1999,19 @@ export default function App() {
                 planillaTipRes={tipologiasAgrupadas}
                 planillaHojas={pc.planillaHojas}
               />
-            </div>
+            </TabViva>
           )}
 
           {visitedTabs.has('personal') && (
-            <div className="ht-theme" style={{ display: pc.activeTab === 'personal' ? 'block' : 'none' }}>
+            <TabViva nombre="Personal" activa={pc.activeTab === 'personal'}>
               <PersonalTab />
-            </div>
+            </TabViva>
           )}
 
           {visitedTabs.has('proceso') && (
-            <div className="ht-theme" style={{ display: pc.activeTab === 'proceso' ? 'block' : 'none' }}>
+            <TabViva nombre="Proceso" activa={pc.activeTab === 'proceso'}>
               <ProcesoTab />
-            </div>
+            </TabViva>
           )}
 
           {/* Gestiona: actividades y reuniones de obra. Se monta solo mientras la pestaña está abierta. */}
@@ -1985,7 +2024,7 @@ export default function App() {
           )}
 
           {visitedTabs.has('master') && (
-            <div className="ht-theme" style={{ display: pc.activeTab === 'master' ? 'block' : 'none' }}>
+            <TabViva nombre="M₃" activa={pc.activeTab === 'master'}>
               <MasterTab
                 actividades={pc.actividades}
                 hojaPG004={pc.hojaPG004}
@@ -2022,17 +2061,17 @@ export default function App() {
                   }, 0);
                 }}
               />
-            </div>
+            </TabViva>
           )}
 
-          {visitedTabs.has('economico') && (
-            <div className="ht-theme" style={{ display: pc.activeTab === 'economico' ? 'block' : 'none' }}>
+          {pc.activeTab === 'economico' && (
+            <div className="ht-theme">
               {renderAvancePartidasContent()}
             </div>
           )}
 
           {visitedTabs.has('cronograma') && (
-            <div id="tab-cronograma-wrapper" className="ht-theme" style={{ display: pc.activeTab === 'cronograma' ? 'block' : 'none' }}>
+            <TabViva id="tab-cronograma-wrapper" nombre="Cronograma" activa={pc.activeTab === 'cronograma'}>
               <CronogramaTab
                 actividades={pc.actividades}
                 statsCronograma={pc.statsCronograma}
@@ -2109,11 +2148,11 @@ export default function App() {
                 setFechaCorteState={pc.setFechaCorteState}
                 isLoggedIn={isLoggedIn}
               />
-            </div>
+            </TabViva>
           )}
 
           {visitedTabs.has('planilla') && (
-            <div className="ht-theme" style={{ display: pc.activeTab === 'planilla' ? 'block' : 'none' }}>
+            <TabViva nombre="Certificación" activa={pc.activeTab === 'planilla'}>
               <PlanillaTab
                 planillaInfo={pc.planillaInfo}
                 planillaCDOvsS={pc.planillaCDOvsS}
@@ -2141,7 +2180,7 @@ export default function App() {
                 expandedYears={pc.expandedYears}
                 setExpandedYears={pc.setExpandedYears}
               />
-            </div>
+            </TabViva>
           )}
         </div>
         </>
@@ -2155,23 +2194,25 @@ export default function App() {
         onConfirmar={confirmarClaveReporte}
         onCancelar={() => setClaveReporte({ abierto: false, error: '', verificando: false })}
       />
-      {showP6 && isAdmin && <CronogramaP6 isAdmin={isAdmin} username={username} actividadesMaster={pc.actividades} hojasPlanilla={pc.planillaHojas} hojaPG004={pc.hojaPG004} onClose={() => setShowP6(false)} />}
-      <ReportePeriodoModal
+      {showP6 && isAdmin && <LimiteDeError nombre="T₃" clase="fixed inset-0 z-50 bg-white"><React.Suspense fallback={<div className="fixed inset-0 z-50 bg-white flex items-center justify-center text-xs text-[#5A6A74]">Loading T₃…</div>}><CronogramaP6 isAdmin={isAdmin} username={username} actividadesMaster={pc.actividades} hojasPlanilla={pc.planillaHojas} hojaPG004={pc.hojaPG004} onClose={() => setShowP6(false)} /></React.Suspense></LimiteDeError>}
+      <React.Suspense fallback={null}>
+      {reportesAbiertos.current.periodo && <ReportePeriodoModal
         isOpen={showReportePeriodo}
         onClose={() => setShowReportePeriodo(false)}
         actividades={pc.actividades || []}
         dataPlanificadoPG004={pc.dataPlanificadoPG004}
         isAdmin={isAdmin}
         username={username}
-      />
-      <AIReportModal
+      />}
+      {reportesAbiertos.current.ia && <AIReportModal
         isOpen={showAIReportModal}
         onClose={() => setShowAIReportModal(false)}
         report={aiReportData}
         isAdmin={isAdmin}
         onUpdateReport={handleGenerateAIReport}
         isGenerating={isGeneratingAIReport}
-      />
+      />}
+      </React.Suspense>
 
       {/* Modal Avance de Partidas */}
       {showAvancePartidasModal && (

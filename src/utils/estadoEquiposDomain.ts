@@ -1,4 +1,5 @@
-import * as XLSX from 'xlsx';
+import type { WorkBook, WorkSheet } from 'xlsx';
+import { XLSX, cargarXlsx } from './xlsxDiferido';
 import { StageKey, Stage, Equipo, Agg, StageAgg, RawSnapshot, AguaSection } from '../types/estadoEquipos';
 
 export const STG: StageKey[] = ['D', 'E', 'F'];
@@ -661,12 +662,12 @@ function sIso(v: any): string | null {
   return `${y}-${m[2]}-${m[1]}`;
 }
 
-function cellV(ws: XLSX.WorkSheet, r: number, c: number): any {
+function cellV(ws: WorkSheet, r: number, c: number): any {
   const x = ws[XLSX.utils.encode_cell({ r, c })];
   return x ? x.v : null;
 }
 
-function findHdr(ws: XLSX.WorkSheet, names: string[], maxR = 8) {
+function findHdr(ws: WorkSheet, names: string[], maxR = 8) {
   if (!ws['!ref']) return null;
   const rg = XLSX.utils.decode_range(ws['!ref']);
   for (let r = rg.s.r; r <= Math.min(rg.e.r, rg.s.r + maxR); r++) {
@@ -682,6 +683,7 @@ function findHdr(ws: XLSX.WorkSheet, names: string[], maxR = 8) {
 
 export async function readMaster(file: File): Promise<{ rows: any[][]; wk: string | null; name: string }> {
   const buf = await file.arrayBuffer();
+  await cargarXlsx();
   const wb = XLSX.read(buf, {
     type: 'array',
     sheets: ['cdo', 'CDO'],
@@ -697,7 +699,7 @@ export async function readMaster(file: File): Promise<{ rows: any[][]; wk: strin
  * Extrae las partidas de equipos (02.Procura_Eq., 03.Flete_Eq., 04.Precom_Eq. y válvulas) de un
  * libro del Master ya leído. Lo usan el botón de carga de Proceso y la carga general del Master.
  */
-export function leerEquiposDeLibro(wb: XLSX.WorkBook, name: string): { rows: any[][]; wk: string | null; name: string } {
+export function leerEquiposDeLibro(wb: WorkBook, name: string): { rows: any[][]; wk: string | null; name: string } {
   const ws = wb.Sheets.cdo || wb.Sheets.CDO || wb.Sheets[wb.SheetNames.find(n => n.toLowerCase() === 'cdo') || wb.SheetNames[0]];
   if (!ws) throw new Error('No se encontró la pestaña cdo en el archivo.');
 
@@ -795,7 +797,7 @@ export function leerEquiposDeLibro(wb: XLSX.WorkBook, name: string): { rows: any
 }
 
 /** Snapshot de equipos listo para Proceso a partir de un libro del Master. */
-export function snapshotDeLibro(wb: XLSX.WorkBook, name: string): RawSnapshot {
+export function snapshotDeLibro(wb: WorkBook, name: string): RawSnapshot {
   const { rows, wk } = leerEquiposDeLibro(wb, name);
   return {
     meta: { master: name, masterWeek: wk || 'S/F', built: new Date().toISOString().slice(0, 10), cargado: new Date().toISOString() },

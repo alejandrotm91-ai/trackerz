@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import * as XLSX from 'xlsx';
+import { XLSX, cargarXlsx } from '../utils/xlsxDiferido';
 import {
   Users,
   Building2,
@@ -38,7 +38,7 @@ import {
   Database,
   Briefcase
 } from 'lucide-react';
-import { publicarPersonalVivo } from '../utils/personalVivo';
+import { cargarPersonalNube, normalizarPersonal, publicarPersonalVivo } from '../utils/personalVivo';
 import { PersonalRegistro, PersonalResumenEmpresa } from '../types/personal';
 import {
   clasificarTipoPersonal,
@@ -51,8 +51,7 @@ import {
   cleanEmpresaName
 } from '../utils/personalParser';
 import {
-  savePersonalPlanToCloud,
-  loadLatestPersonalPlanFromCloud
+  savePersonalPlanToCloud
 } from '../utils/cloudSync';
 import { PersonalTrendChart } from './PersonalTrendChart';
 import { CollapsibleHierarchyDropdown } from './CollapsibleHierarchyDropdown';
@@ -67,47 +66,17 @@ export function PersonalTab() {
   const [isCloudLoaded, setIsCloudLoaded] = useState<boolean>(false);
   const [isLoadingCloud, setIsLoadingCloud] = useState<boolean>(true);
 
-  // On mount: Load latest personal data from the cloud.
+  // Al abrir: la matriz de la nube (la misma lectura que usa el Resumen)
   useEffect(() => {
     let isMounted = true;
-    async function loadCloudData() {
-      setIsLoadingCloud(true);
-      try {
-        const cloudData = await loadLatestPersonalPlanFromCloud();
-        if (!isMounted) return;
-
-        if (cloudData && cloudData.registros && cloudData.registros.length > 0) {
-          // Re-hydrate any dates if needed
-          const hydrated = cloudData.registros.map(r => ({
-            ...r,
-            fechaDate: r.fechaIso ? new Date(`${r.fechaIso}T00:00:00`) : undefined
-          }));
-          setRegistros(hydrated);
-          setCurrentFileName(cloudData.planMeta?.fileName || 'Matriz_Personal_Nube.xlsx');
-          setIsCloudLoaded(true);
-        } else {
-          setRegistros([]);
-          setCurrentFileName('');
-          setIsCloudLoaded(false);
-        }
-      } catch (err) {
-        console.warn('No se pudo leer la matriz de personal de la nube:', err);
-        if (isMounted) {
-          setRegistros([]);
-          setCurrentFileName('');
-          setIsCloudLoaded(false);
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoadingCloud(false);
-        }
-      }
-    }
-
-    loadCloudData();
-    return () => {
-      isMounted = false;
-    };
+    cargarPersonalNube().then(nube => {
+      if (!isMounted) return;
+      setRegistros(nube?.registros || []);
+      setCurrentFileName(nube?.fileName || '');
+      setIsCloudLoaded(!!nube);
+      setIsLoadingCloud(false);
+    });
+    return () => { isMounted = false; };
   }, []);
 
   // Compartir con el Resumen lo que hay cargado (nube o Excel nuevo) cada vez que cambia
@@ -163,29 +132,7 @@ export function PersonalTab() {
   // 5. Frente contiene "campamento", "bodega", "puerta norte", "puerta sur" (Columna D) -> Personal Indirecto
   // 6. Actividad contiene "Mediciones de Topografia" / "Topografia" (Columna E) -> Directo si es Licosa, Indirecto para las demás empresas
   // 7. Demás casos -> Personal Directo
-  const normalizedRegistros = useMemo(() => {
-    return registros.map(r => {
-      const empresaEstandarizada = cleanEmpresaName(r.empresa);
-      const frenteEstandarizado = standardizeFrente(r.frente);
-      const actividadEstandarizada = standardizeActividad(r.actividad);
-      const tipoCalculado = clasificarTipoPersonal(frenteEstandarizado, empresaEstandarizada, actividadEstandarizada);
-      if (
-        r.empresa !== empresaEstandarizada ||
-        r.frente !== frenteEstandarizado ||
-        r.actividad !== actividadEstandarizada ||
-        r.tipo !== tipoCalculado
-      ) {
-        return {
-          ...r,
-          empresa: empresaEstandarizada,
-          frente: frenteEstandarizado,
-          actividad: actividadEstandarizada,
-          tipo: tipoCalculado
-        };
-      }
-      return r;
-    });
-  }, [registros]);
+  const normalizedRegistros = useMemo(() => normalizarPersonal(registros), [registros]);
 
   // Available options for filters
   const availableUbicaciones = useMemo(() => {
@@ -1015,6 +962,7 @@ export function PersonalTab() {
         nuevosRegistros = parsePersonalCsv(text, 'Merinos');
       } else {
         // Excel (.xlsx, .xls, etc.)
+        await cargarXlsx();
         try {
           const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
           nuevosRegistros = parsePersonalWorkbook(workbook);
@@ -1282,8 +1230,9 @@ export function PersonalTab() {
   };
 
   // Download template Excel
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
     try {
+      await cargarXlsx();
       const wb = XLSX.utils.book_new();
       
       // Hoja Merinos
